@@ -7,6 +7,23 @@
 
 ---
 
+## [未发布] — 2026-11-27 — 用例生成拆分为软件测试用例与单元测试用例
+
+### 变更 — 现有用例生成更名为「软件测试用例」，新增「单元测试用例」入口
+
+- **`frontend/src/components/Layout.tsx`** — 用例生成模块侧边菜单「生成测试用例」改为「软件测试用例」；新增「单元测试用例」菜单项（`/casegen/unit`），菜单选中态同步识别该路径
+- **`frontend/src/pages/casegen/CaseGenPage.tsx`** — 页面标题由「生成测试用例」改为「软件测试用例」，向导步骤与用例生成逻辑保持不变
+- **`frontend/src/App.tsx`** — 新增 `/casegen/unit` 路由指向单元测试用例页面
+
+### 新增 — 单元测试用例：输入路径扫描被测源码目录
+
+- **`backend/app/api/casegen_routes.py`** — 新增 `POST /api/casegen/unit-test/source-scan`：按用户输入的后端本机路径递归扫描目录，识别 C / C++ / CUDA / Python / Java / TS 等代码文件，返回相对路径、语言、大小与行数，并按语言汇总文件数 / 行数；跳过 `.git`、`node_modules`、`build` 等依赖、构建产物与隐藏目录，限制 20 层深度与 5000 个文件（超出标记 `truncated`），单文件超过 20MB 或单次扫描读取总量超过 200MB 时不再统计行数；遍历与统计放线程池执行，不阻塞事件循环
+- **`frontend/src/types/casegen.ts` / `frontend/src/api/casegenApi.ts`** — 新增 `SourceCodeFile` / `SourceLanguageStat` / `SourceScanResult` 类型与 `scanSourceDirectory()` API
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 页面新增「被测源码目录」路径输入与「扫描目录」按钮（路径在后端机器上解析，不上传源码）；扫描后展示目录、文件数、总行数、总大小与语言分布，文件清单支持按语言筛选、按路径搜索、按行数 / 大小排序；用例生成与导出仍待后续实现
+- **`backend/tests/test_unit_source_scan.py`** — 新增测试：目录路径解析（空路径 / 不存在 / 相对路径）、代码文件识别与行数统计、依赖与构建产物及隐藏目录跳过、文件数上限截断、空目录、接口返回结构
+
+---
+
 ## [未发布] — 2026-11-26 — 修复同一用例 ID 的日志互相覆盖
 
 ### 修复 — 只选部分用例下载时「备注」里出现其它用例的日志

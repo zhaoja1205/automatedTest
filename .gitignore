@@ -27,6 +27,8 @@ Thumbs.db
 dist/
 build/
 *.egg-info/
+# 启动脚本记录的依赖安装标记（本机状态，不入库）
+.deps_installed
 
 # Environment
 .env

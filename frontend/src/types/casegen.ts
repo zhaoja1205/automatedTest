@@ -600,6 +600,42 @@ export const DEFAULT_FAULT_TEST_OPTIONS: FaultTestOptions = {
   requirement_id: 'PREDEV_024-R001',
 }
 
+/** 单元测试用例：扫描到的单个代码文件 */
+export interface SourceCodeFile {
+  /** 相对于被测源码目录的路径，使用 '/' 分隔 */
+  relative_path: string
+  name: string
+  extension: string
+  /** 识别出的语言，例如 C++ / Python */
+  language: string
+  /** 文件大小（字节） */
+  size: number
+  /** 行数；超过 20MB 的文件不统计，为 null */
+  line_count: number | null
+}
+
+/** 单元测试用例：按语言汇总的扫描统计 */
+export interface SourceLanguageStat {
+  language: string
+  file_count: number
+  line_count: number
+}
+
+/** 单元测试用例：源码目录扫描结果 */
+export interface SourceScanResult {
+  /** 解析后的绝对路径 */
+  path: string
+  /** 目录名 */
+  root_name: string
+  file_count: number
+  total_size: number
+  total_lines: number
+  /** 文件数超过上限时只返回前 N 个 */
+  truncated: boolean
+  files: SourceCodeFile[]
+  languages: SourceLanguageStat[]
+}
+
 /** 生成出的测试用例 */
 export interface GeneratedCase {
   key: string

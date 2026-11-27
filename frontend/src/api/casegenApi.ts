@@ -2,7 +2,11 @@
  * 生成测试用例模块 API。
  */
 import api from './axios'
-import type { PlatformConfigParseResult, SensorConfigParseResult } from '../types/casegen'
+import type {
+  PlatformConfigParseResult,
+  SensorConfigParseResult,
+  SourceScanResult,
+} from '../types/casegen'
 
 /** 读取并解析平台配置文件（predev_mixgroup_platform.json） */
 export const parsePlatformConfig = (path: string) =>
@@ -21,6 +25,17 @@ export const parseSensorConfig = (paths: string[]) =>
     '/casegen/sensor-config/parse',
     { paths },
     { timeout: 30000 },
+  )
+
+/**
+ * 扫描被测源码目录：由后端直接读取本机目录，识别其中的代码文件。
+ * 不会上传或复制源码，仅返回文件清单与统计。
+ */
+export const scanSourceDirectory = (path: string) =>
+  api.post<SourceScanResult>(
+    '/casegen/unit-test/source-scan',
+    { path },
+    { timeout: 60000 },
   )
 
 /** 导出请求体 */

@@ -4,6 +4,7 @@
 当前提供平台配置文件（predev_mixgroup_platform.json）的读取与解析，
 用于第二步选择平台配置并推导硬件拓扑。
 """
+import asyncio
 import json
 import os
 from typing import Optional
@@ -725,6 +726,210 @@ async def export_generated_cases(req: ExportCasesRequest):
         "stability_count": len(stability_cases),
         "fault_count": len(fault_cases),
     }
+
+
+# ============================================================================
+# 单元测试用例：扫描被测源码目录
+# ============================================================================
+
+class ScanSourceDirectoryRequest(BaseModel):
+    """被测源码目录扫描请求，path 为后端所在机器上的本地路径。"""
+    path: str
+
+
+# 参与识别的代码文件扩展名 → 语言（用于前端分组统计与展示）
+_SOURCE_LANGUAGE_BY_EXT = {
+    ".c": "C",
+    ".h": "C/C++",
+    ".cpp": "C++",
+    ".cc": "C++",
+    ".cxx": "C++",
+    ".c++": "C++",
+    ".hpp": "C++",
+    ".hh": "C++",
+    ".hxx": "C++",
+    ".cu": "CUDA",
+    ".cuh": "CUDA",
+    ".py": "Python",
+    ".java": "Java",
+    ".kt": "Kotlin",
+    ".kts": "Kotlin",
+    ".cs": "C#",
+    ".go": "Go",
+    ".rs": "Rust",
+    ".swift": "Swift",
+    ".m": "Objective-C",
+    ".mm": "Objective-C++",
+    ".js": "JavaScript",
+    ".mjs": "JavaScript",
+    ".cjs": "JavaScript",
+    ".jsx": "JavaScript",
+    ".ts": "TypeScript",
+    ".tsx": "TypeScript",
+    ".rb": "Ruby",
+    ".php": "PHP",
+    ".scala": "Scala",
+    ".sh": "Shell",
+    ".bash": "Shell",
+}
+
+# 扫描时跳过的目录：依赖、构建产物、版本库等不属于被测代码
+_SKIP_DIR_NAMES = frozenset({
+    ".git", ".hg", ".svn",
+    ".idea", ".vscode", ".cache",
+    "node_modules", "bower_components",
+    "third_party", "third-party",
+    "build", "out", "dist",
+    "cmake-build-debug", "cmake-build-release",
+    "venv", ".venv", "__pycache__",
+})
+
+_MAX_SCAN_FILES = 5000                      # 单次最多返回的代码文件数
+_MAX_SCAN_DIR_DEPTH = 20                    # 最大递归目录层级，防止误选根目录
+_MAX_LINE_COUNT_BYTES = 20 * 1024 * 1024    # 超过 20MB 的文件不统计行数
+_MAX_TOTAL_LINE_COUNT_BYTES = 200 * 1024 * 1024  # 单次扫描用于统计行数的读取总量上限
+_LINE_COUNT_CHUNK_BYTES = 1024 * 1024
+
+
+def _resolve_source_dir(path: str) -> str:
+    """把用户输入的源码目录解析为绝对路径；相对路径相对于 backend/ 目录。"""
+    path = (path or "").strip()
+    if not path:
+        raise HTTPException(status_code=400, detail="请提供被测源码目录路径")
+
+    path = os.path.expanduser(path)
+    if not os.path.isabs(path):
+        path = os.path.join(_BACKEND_ROOT, path)
+    path = os.path.abspath(path)
+
+    if not os.path.isdir(path):
+        raise HTTPException(status_code=404, detail=f"源码目录不存在: {path}")
+    if not os.access(path, os.R_OK):
+        raise HTTPException(status_code=403, detail=f"没有权限读取源码目录: {path}")
+    return path
+
+
+def _count_file_lines(abs_path: str, size: int) -> Optional[int]:
+    """按二进制分块统计行数，大文件（>20MB）返回 None 表示未统计。"""
+    if size > _MAX_LINE_COUNT_BYTES:
+        return None
+    try:
+        line_count = 0
+        ends_with_newline = False
+        with open(abs_path, "rb") as f:
+            while True:
+                chunk = f.read(_LINE_COUNT_CHUNK_BYTES)
+                if not chunk:
+                    break
+                line_count += chunk.count(b"\n")
+                ends_with_newline = chunk.endswith(b"\n")
+    except OSError:
+        return None
+
+    if size == 0:
+        return 0
+    # 最后一行没有换行符时也要计入
+    return line_count if ends_with_newline else line_count + 1
+
+
+def _scan_source_directory(root: str) -> dict:
+    """递归扫描 root，返回识别到的代码文件、语言分布与汇总统计。"""
+    files: list[dict] = []
+    truncated = False
+    # 行数统计需要逐个读取文件内容；预算耗尽后只返回文件清单，不再统计行数，
+    # 避免误选到超大目录时扫描接口长时间无响应。
+    line_count_budget = _MAX_TOTAL_LINE_COUNT_BYTES
+
+    for current, dirs, names in os.walk(root):
+        rel_dir = os.path.relpath(current, root)
+        depth = 0 if rel_dir == "." else len(rel_dir.split(os.sep))
+
+        # 就地裁剪待遍历目录：跳过依赖 / 构建产物 / 隐藏目录，并限制递归深度
+        dirs[:] = sorted(
+            name
+            for name in dirs
+            if name not in _SKIP_DIR_NAMES
+            and not name.startswith(".")
+            and not os.path.islink(os.path.join(current, name))
+        )
+        if depth >= _MAX_SCAN_DIR_DEPTH:
+            dirs[:] = []
+
+        for name in names:
+            extension = os.path.splitext(name)[1].lower()
+            language = _SOURCE_LANGUAGE_BY_EXT.get(extension)
+            if not language:
+                continue
+
+            abs_path = os.path.join(current, name)
+            try:
+                size = os.path.getsize(abs_path)
+            except OSError:
+                continue
+
+            if line_count_budget > 0:
+                line_count = _count_file_lines(abs_path, size)
+                line_count_budget -= size
+            else:
+                line_count = None
+
+            relative_path = os.path.relpath(abs_path, root).replace(os.sep, "/")
+            files.append({
+                "relative_path": relative_path,
+                "name": name,
+                "extension": extension,
+                "language": language,
+                "size": size,
+                "line_count": line_count,
+            })
+
+            if len(files) >= _MAX_SCAN_FILES:
+                truncated = True
+                break
+
+        if truncated:
+            break
+
+    files.sort(key=lambda item: item["relative_path"].lower())
+
+    language_stats: dict[str, dict] = {}
+    total_size = 0
+    total_lines = 0
+    for file in files:
+        total_size += file["size"]
+        if file["line_count"] is not None:
+            total_lines += file["line_count"]
+        stat = language_stats.setdefault(file["language"], {
+            "language": file["language"],
+            "file_count": 0,
+            "line_count": 0,
+        })
+        stat["file_count"] += 1
+        if file["line_count"] is not None:
+            stat["line_count"] += file["line_count"]
+
+    return {
+        "path": root,
+        "root_name": os.path.basename(root.rstrip(os.sep)) or root,
+        "file_count": len(files),
+        "total_size": total_size,
+        "total_lines": total_lines,
+        "truncated": truncated,
+        "files": files,
+        "languages": sorted(
+            language_stats.values(),
+            key=lambda item: (-item["file_count"], item["language"]),
+        ),
+    }
+
+
+@router.post("/unit-test/source-scan")
+async def scan_unit_test_source_directory(req: ScanSourceDirectoryRequest):
+    """扫描被测源码目录，识别其中的代码文件（后端直接读取本地目录）。"""
+    root = _resolve_source_dir(req.path)
+    # 目录遍历与行数统计是同步 I/O，放到线程池避免阻塞事件循环
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, _scan_source_directory, root)
 
 
 @router.get("/download/{filename}")
