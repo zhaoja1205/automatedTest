@@ -9,6 +9,11 @@ import type {
   UnitModuleDivisionResult,
   UnitTestScaffoldResult,
 } from '../types/casegen'
+import type {
+  UnitScriptResult,
+  UnitTestReport,
+  UnitTestTree,
+} from '../types/unitRun'
 
 /** 读取并解析平台配置文件（predev_mixgroup_platform.json） */
 export const parsePlatformConfig = (path: string) =>
@@ -72,6 +77,55 @@ export const generateUnitTestScaffold = (data: {
     '/casegen/unit-test/generate-scaffold',
     data,
     { timeout: 300000 },
+  )
+
+/**
+ * 扫描单元测试目录：识别 类别 / 器件 / 用例 分层与每个用例的 doc/ 报告摘要。
+ * 目录在后端机器上解析。
+ */
+export const scanUnitTestTree = (directory: string) =>
+  api.post<UnitTestTree>(
+    '/casegen/unit-test/scan',
+    { directory },
+    { timeout: 60000 },
+  )
+
+/**
+ * 运行单个用例：执行用例目录内的 run.sh（build + gtest + coverage），
+ * 返回退出码、运行日志与解析后的 doc/ 报告。
+ */
+export const runUnitTestCase = (data: {
+  case_directory: string
+  extra_includes?: string
+  extra_defines?: string
+}) =>
+  api.post<UnitScriptResult>(
+    '/casegen/unit-test/run',
+    data,
+    { timeout: 960000 },
+  )
+
+/** 清除单个用例的构建产物与报告产物（build/ 与 doc/）。 */
+export const clearUnitTestCase = (caseDirectory: string) =>
+  api.post<UnitScriptResult>(
+    '/casegen/unit-test/clear',
+    { case_directory: caseDirectory },
+    { timeout: 300000 },
+  )
+
+/** 解析单个用例 doc/ 下的 gtest XML、覆盖率与未覆盖报告。 */
+export const getUnitTestReport = (caseDirectory: string) =>
+  api.get<UnitTestReport>(
+    '/casegen/unit-test/report',
+    { params: { case_directory: caseDirectory }, timeout: 60000 },
+  )
+
+/** 读取 doc/ 下单个产物文件内容（日志 / XML / Markdown 在线预览）。 */
+export const getUnitTestArtifactText = (caseDirectory: string, name: string) =>
+  api.post<string>(
+    '/casegen/unit-test/artifact-text',
+    { case_directory: caseDirectory, name },
+    { timeout: 30000, responseType: 'text' },
   )
 
 /** 导出请求体 */
