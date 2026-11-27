@@ -23,7 +23,7 @@ import {
   ReloadOutlined,
 } from '@ant-design/icons'
 import { UnitCaseReport } from './UnitCaseReport'
-import { caseStatusTag } from './UnitCaseTree'
+import { caseStatusTag, hasNoTestCases } from './UnitCaseTree'
 import type { UnitTestCaseInfo, UnitTestReport } from '../../types/unitRun'
 
 const { Text, Title } = Typography
@@ -145,6 +145,15 @@ export function UnitCaseDetail({
             description="无法执行运行 / 清除脚本，请确认该目录由「单元测试用例 → 生成测试目录」生成。"
           />
         ) : null}
+        {caseInfo.has_script && hasNoTestCases(caseInfo) ? (
+          <Alert
+            style={{ marginTop: 12 }}
+            type="warning"
+            showIcon
+            message="用例代码仍为空"
+            description="test_*.cpp 还是空占位，运行只会验证编译链路与工具链，不会执行测试断言；点击运行时会再次确认。"
+          />
+        ) : null}
       </div>
 
       <Collapse
@@ -202,9 +211,9 @@ export function UnitCaseDetail({
           {caseInfo.test_files.length ? (
             <Space size={[6, 4]} wrap>
               {caseInfo.test_files.map(file => (
-                <Tag key={file.name} color="blue">
+                <Tag key={file.name} color={file.is_empty ? 'gold' : 'blue'}>
                   {file.name}
-                  {file.lines >= 0 ? `（${file.lines} 行）` : ''}
+                  {file.is_empty ? '（空）' : file.lines >= 0 ? `（${file.lines} 行）` : ''}
                 </Tag>
               ))}
             </Space>

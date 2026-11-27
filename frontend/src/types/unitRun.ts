@@ -152,6 +152,8 @@ export interface UnitTestCaseInfo {
     name: string
     size: number
     lines: number
+    /** 仍是空占位（0 字节或只有空白字符） */
+    is_empty: boolean
     modified_at: string | null
   }[]
   summary: UnitCaseSummary

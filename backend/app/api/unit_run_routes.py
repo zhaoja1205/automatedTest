@@ -182,6 +182,19 @@ def _count_lines(path: str, size: int) -> int:
         return -1
 
 
+def _file_is_empty(path: str, size: int) -> bool:
+    """测试用例文件是否还是空占位（0 字节或只有空白字符）。"""
+    if size <= 0:
+        return True
+    if size > 1024 * 1024:
+        return False
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+            return not handle.read().strip()
+    except OSError:
+        return False
+
+
 # ---------------------------------------------------------------------------
 # doc/ 产物解析
 # ---------------------------------------------------------------------------
@@ -617,6 +630,7 @@ def _build_case_info(
                 "name": entry.name,
                 "size": stat.st_size,
                 "lines": _count_lines(entry.path, stat.st_size),
+                "is_empty": _file_is_empty(entry.path, stat.st_size),
                 "modified_at": _iso(stat.st_mtime),
             })
             if len(test_files) >= _MAX_TEST_FILES:

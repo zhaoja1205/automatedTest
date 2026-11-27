@@ -16,6 +16,7 @@ import {
   Drawer,
   Empty,
   Input,
+  Modal,
   Row,
   Space,
   Tag,
@@ -40,6 +41,7 @@ import {
   UnitCaseTree,
   UnitCaseTreeEmpty,
   flattenCases,
+  hasNoTestCases,
 } from '../../components/unittest/UnitCaseTree'
 import { UnitCaseDetail } from '../../components/unittest/UnitCaseDetail'
 import type {
@@ -206,6 +208,48 @@ export default function UnitTestRunPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  /**
+   * 运行入口：用例代码为空占位时先弹确认框，避免用户误以为跑过了用例。
+   */
+  const requestRun = (target: UnitTestCaseInfo) => {
+    if (runningDirectory || clearingDirectory) {
+      message.warning('请等待当前用例执行 / 清除结束')
+      return
+    }
+    if (!hasNoTestCases(target)) {
+      void handleRun(target)
+      return
+    }
+    const emptyNames = (target.test_files ?? []).map(file => file.name)
+    Modal.confirm({
+      title: '用例代码仍为空',
+      content: (
+        <div>
+          <p>
+            当前用例的 {emptyNames.length > 0 ? '用例文件' : '测试代码'} 还是空占位，
+            运行只会完成编译链路与工具链自检，不会执行任何测试断言。
+          </p>
+          {emptyNames.length > 0 ? (
+            <p>
+              空文件：
+              {emptyNames.map(name => (
+                <Tag key={name} color="gold">
+                  {name}
+                </Tag>
+              ))}
+            </p>
+          ) : null}
+          <p>建议先在「单元测试用例」页面生成并补全用例，再回来运行。</p>
+        </div>
+      ),
+      okText: '仍要运行',
+      cancelText: '取消',
+      onOk: () => {
+        void handleRun(target)
+      },
+    })
+  }
+
   const handleRun = async (target: UnitTestCaseInfo) => {
     if (runningDirectory || clearingDirectory) {
       message.warning('请等待当前用例执行 / 清除结束')
@@ -353,7 +397,7 @@ export default function UnitTestRunPage() {
                 runningDirectory={runningDirectory}
                 clearingDirectory={clearingDirectory}
                 onSelect={handleSelect}
-                onRun={caseInfo => void handleRun(caseInfo)}
+                onRun={caseInfo => requestRun(caseInfo)}
                 onClear={caseInfo => void handleClear(caseInfo)}
               />
             </Card>
@@ -371,7 +415,7 @@ export default function UnitTestRunPage() {
                   extraDefines={extraDefines}
                   onExtraIncludesChange={setExtraIncludes}
                   onExtraDefinesChange={setExtraDefines}
-                  onRun={() => void handleRun(selectedCase)}
+                  onRun={() => requestRun(selectedCase)}
                   onClear={() => void handleClear(selectedCase)}
                   onRefreshReport={() => void handleRefreshReport()}
                 />

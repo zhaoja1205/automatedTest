@@ -12,18 +12,18 @@
 ### 新增 — 单元测试执行页面
 
 - **`backend/app/api/unit_run_routes.py`** — 新增单元测试执行路由（挂载于 `/api/casegen/unit-test`）：
-  - `POST /scan`：扫描测试目录，按目录结构识别 `1_类别 / 1.1_器件 / 1.1.1_用例` 三级 Module 分层（支持直接传入单个用例目录，或用例内的 `doc/`、`build/` 等目录自动回到所属用例），返回每个用例的源文件、`test_*.cpp` 文件、脚本 / Makefile 状态与 `doc/` 报告摘要（用例总数、通过 / 失败 / 跳过、行 / 函数 / 分支覆盖率、未覆盖条数、lcov HTML 是否存在），以及整个目录的汇总统计
+  - `POST /scan`：扫描测试目录，按目录结构识别 `1_类别 / 1.1_器件 / 1.1.1_用例` 三级 Module 分层（支持直接传入单个用例目录，或用例内的 `doc/`、`build/` 等目录自动回到所属用例），返回每个用例的源文件、`test_*.cpp` 文件（含行数与是否仍为空占位）、脚本 / Makefile 状态与 `doc/` 报告摘要（用例总数、通过 / 失败 / 跳过、行 / 函数 / 分支覆盖率、未覆盖条数、lcov HTML 是否存在），以及整个目录的汇总统计
   - `POST /run`：调用用例目录内的 `run.sh`（build + gtest + coverage），支持 `EXTRA_INCLUDES` / `EXTRA_DEFINES` 编译参数，同一用例并发运行返回 409；执行完成后返回退出码、耗时、运行日志与解析后的完整报告
   - `POST /clear`：调用用例 `Makefile` 的 `clean` / `clean-doc` 并兜底删除残留，清除 `build/` 与 `doc/`，不影响 `mirror/` 与用例代码；返回清除日志与已清除目录
   - `GET /report`：解析 `doc/` 下的 `test_results.xml`（套件 / 用例状态、失败信息、文件与行号）、`coverage_summary.txt`（行 / 函数 / 分支百分比）、`coverage_uut.info`（按文件与函数的覆盖明细）、`UNCOVERED_REPORT.md`（固定 Markdown 表格：序号 / 范围类型 / 文件 / 函数 / 行号 / 分支条件 / 未覆盖代码或条件 / 未覆盖原因 / 建议补充用例 / 优先级），并列出全部产物与 lcov HTML 报告地址
   - `POST /artifact-text` / `GET /files/{token}/{path}`：doc 产物在线预览（大小与扩展名限制）与 lcov HTML 报告（含 css / 图片等静态资源）访问；测试目录以随机 token 登记，路径校验限制在登记目录内
 - **`backend/app/main.py`** — 注册单元测试执行路由；`/api/casegen/unit-test/files/` 作为静态产物服务放行 `X-Session-ID`（浏览器 `window.open` 无法携带自定义 header）
 - **`frontend/src/types/unitRun.ts` / `frontend/src/api/casegenApi.ts`** — 新增扫描 / 运行 / 清除 / 报告 / 产物预览类型与 API
-- **`frontend/src/pages/unittest/UnitTestRunPage.tsx`** — 单元测试执行页面：测试目录输入与扫描（记住上次目录并自动扫描）、左侧 Module 分层树（类别 / 器件 / 用例，节点显示通过 / 失败 / 未运行 / 缺 `run.sh` 状态，每个用例节点直接提供运行 / 清除按钮）、右侧用例详情；自动加载报告，运行 / 清除后刷新报告与树统计；切换用例时丢弃过期报告响应
-- **`frontend/src/components/unittest/UnitCaseDetail.tsx`** — 用例详情：运行、清除（二次确认）、刷新报告、打开 lcov HTML 报告；可选 `EXTRA_INCLUDES` / `EXTRA_DEFINES` 构建参数（本地保存）；展示被测源文件、`test_*.cpp` 行数、测试目录与报告生成时间；无报告时提示运行 `run.sh` 后生成
+- **`frontend/src/pages/unittest/UnitTestRunPage.tsx`** — 单元测试执行页面：测试目录输入与扫描（记住上次目录并自动扫描）、左侧 Module 分层树（类别 / 器件 / 用例，节点显示通过 / 失败 / 空用例 / 无用例 / 未运行 / 缺 `run.sh` 状态，每个用例节点直接提供运行 / 清除按钮）；用例代码仍为空占位时点击运行先弹确认框（列出空文件并说明只做编译与工具链自检），避免误以为已执行过用例、右侧用例详情；自动加载报告，运行 / 清除后刷新报告与树统计；切换用例时丢弃过期报告响应
+- **`frontend/src/components/unittest/UnitCaseDetail.tsx`** — 用例详情：运行、清除（二次确认）、刷新报告、打开 lcov HTML 报告；可选 `EXTRA_INCLUDES` / `EXTRA_DEFINES` 构建参数（本地保存）；展示被测源文件、`test_*.cpp` 行数（空文件以橙色「（空）」标注）、测试目录与报告生成时间；用例代码为空时顶部给出警告提示；无报告时提示运行 `run.sh` 后生成
 - **`frontend/src/components/unittest/UnitCaseReport.tsx`** — 报告可视化：用例总数 / 通过 / 失败 / 跳过统计，行 / 函数 / 分支覆盖率进度条；「用例结果」表格（状态、用例名、套件、文件:行、耗时、失败信息）、「覆盖率明细」表格（按源文件 + 可展开的函数覆盖情况）、「未覆盖报告」表格（按固定列渲染、优先级标签、无表格时回退展示原文）、「产物与日志」表格（类型 / 大小 / 时间 / 在线预览 / 打开产物）
-- **`frontend/src/components/unittest/UnitCaseTree.tsx`** — Module 分层树组件与状态标签，每个用例节点内嵌运行 / 清除按钮（运行中 / 清除中显示 loading，缺 `run.sh` 时禁用运行，清除前二次确认），扫描后自动展开全部类别 / 器件
-- **`backend/tests/test_unit_test_run.py`** — 新增测试：三级分层与单用例目录扫描、用例摘要、gtest XML / coverage summary / lcov / UNCOVERED_REPORT 解析、`run.sh` 执行与报告返回、未扫描 / 缺脚本拒绝、清除 build 与 doc、产物预览与路径越界拒绝
+- **`frontend/src/components/unittest/UnitCaseTree.tsx`** — Module 分层树组件与状态标签，每个用例节点内嵌运行 / 清除按钮（运行中 / 清除中显示 loading，缺 `run.sh` 时禁用运行，清除前二次确认）；新增 `hasNoTestCases` 判断与「空用例」「无用例」标签（报告存在但用例数为 0 时不再显示为通过），扫描后自动展开全部类别 / 器件
+- **`backend/tests/test_unit_test_run.py`** — 新增测试：三级分层与单用例目录扫描、用例摘要、gtest XML / coverage summary / lcov / UNCOVERED_REPORT 解析、`run.sh` 执行与报告返回、未扫描 / 缺脚本拒绝、清除 build 与 doc、产物预览与路径越界拒绝、空 `test_*.cpp` 识别（0 字节与含内容文件区分）
 
 ---
 

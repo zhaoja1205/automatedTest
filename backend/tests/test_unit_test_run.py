@@ -73,12 +73,16 @@ def _write(path: Path, content: str) -> None:
     path.write_text(content, encoding="utf-8")
 
 
-def _make_case(root: Path, rel: str = "1_Serializer/1.1_demo/1.1.1_demo") -> Path:
+def _make_case(
+    root: Path,
+    rel: str = "1_Serializer/1.1_demo/1.1.1_demo",
+    test_content: str = "// gtest placeholder\n",
+) -> Path:
     case = root / rel
     (case / "mirror").mkdir(parents=True)
     (case / "doc").mkdir(parents=True)
     (case / "mirror" / "demo.cpp").write_text("int f() { return 0; }\n", encoding="utf-8")
-    (case / "test_demo.cpp").write_text("// gtest placeholder\n", encoding="utf-8")
+    (case / "test_demo.cpp").write_text(test_content, encoding="utf-8")
     (case / "Makefile").write_text(
         "clean:\n\t@rm -rf build\nclean-doc:\n\t@rm -rf doc\n", encoding="utf-8")
     (case / "run.sh").write_text(
@@ -140,7 +144,24 @@ def test_scan_builds_three_level_hierarchy(tmp_path):
     assert case["has_script"] is True
     assert case["source_files"] == ["demo.cpp"]
     assert case["test_files"][0]["name"] == "test_demo.cpp"
+    assert case["test_files"][0]["is_empty"] is False
     assert case["summary"]["has_report"] is False
+
+
+def test_scan_marks_empty_test_files(tmp_path):
+    root = tmp_path / "test_root"
+    empty_case = _make_case(root, "1_Serializer/1.1_demo/1.1.1_empty", test_content="")
+    filled_case = _make_case(root, "1_Serializer/1.1_demo/1.1.2_filled")
+
+    tree = _scan(root)
+    cases = {
+        case["label"]: case
+        for case in tree["categories"][0]["devices"][0]["cases"]
+    }
+    assert cases["empty"]["test_files"][0]["is_empty"] is True
+    assert cases["empty"]["test_files"][0]["size"] == 0
+    assert cases["filled"]["test_files"][0]["is_empty"] is False
+    assert filled_case.exists()
 
 
 def test_scan_accepts_single_case_directory(tmp_path):

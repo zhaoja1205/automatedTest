@@ -29,13 +29,26 @@ export function flattenCases(tree: UnitTestTree | null): UnitTestCaseInfo[] {
   return cases
 }
 
-/** 用例状态标签：失败 > 通过 > 未运行 > 缺脚本。 */
+/** 用例代码是否还是空占位（没有 test_*.cpp 或全部为空）。 */
+export function hasNoTestCases(caseInfo: UnitTestCaseInfo): boolean {
+  const files = caseInfo.test_files ?? []
+  if (files.length === 0) return true
+  return files.every(file => file.is_empty)
+}
+
+/** 用例状态标签：失败 > 空用例 > 通过 > 未运行 > 缺脚本。 */
 export function caseStatusTag(caseInfo: UnitTestCaseInfo) {
   const summary = caseInfo.summary
   if (summary.failed > 0) {
     return <Tag color="red">失败 {summary.failed}</Tag>
   }
+  if (hasNoTestCases(caseInfo)) {
+    return <Tag color="gold">空用例</Tag>
+  }
   if (summary.has_report) {
+    if (summary.tests === 0) {
+      return <Tag color="orange">无用例</Tag>
+    }
     return <Tag color="green">通过 {summary.passed}</Tag>
   }
   if (!caseInfo.has_script) {
