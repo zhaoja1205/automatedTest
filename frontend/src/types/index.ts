@@ -96,6 +96,10 @@ export interface WorkspaceConfig {
   run_prerequisites: boolean
   auto_save: boolean
   output_dir: string
+  /** 单元测试模块默认测试目录 */
+  unit_test_root: string
+  /** 单元测试报告默认「测试环境」 */
+  unit_test_environment: string
 }
 
 export interface ExecutionTask {

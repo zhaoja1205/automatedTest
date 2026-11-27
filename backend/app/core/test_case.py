@@ -210,6 +210,9 @@ class WorkspaceConfig(BaseModel):
     run_prerequisites: bool = True
     auto_save: bool = True
     output_dir: str = "output"
+    # 单元测试模块：默认测试目录与报告中的「测试环境」默认值
+    unit_test_root: str = ""
+    unit_test_environment: str = "host gtest + stubs"
 
 
 # 旧版按供应商配置的值 → 协议（兼容已持久化的 ai_provider）

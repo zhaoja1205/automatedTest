@@ -44,6 +44,7 @@ import {
   hasNoTestCases,
 } from '../../components/unittest/UnitCaseTree'
 import { UnitCaseDetail } from '../../components/unittest/UnitCaseDetail'
+import { loadStoredWorkspace } from '../../utils/workspaceStorage'
 import type {
   UnitScriptResult,
   UnitTestCaseInfo,
@@ -198,10 +199,11 @@ export default function UnitTestRunPage() {
     }
   }, [loadReport, selectedDirectory])
 
-  // 首次进入时自动扫描上次使用的测试目录
+  // 首次进入时自动扫描上次使用的测试目录；没有记录时使用工作区配置的默认目录
   useEffect(() => {
-    const saved = readStorage(DIRECTORY_KEY)
+    const saved = readStorage(DIRECTORY_KEY) || loadStoredWorkspace()?.unit_test_root || ''
     if (saved) {
+      setDirectory(saved)
       void runScan(saved, false)
     }
     // 仅在页面首次挂载时执行

@@ -11,6 +11,7 @@
 | `stubs/` | 参考 `unit_test/tests/cdi_br24h128/stubs` 的 mock / 头文件 shadow 模板，仅作为后续补充时的参考资料，生成时不复制 |
 | `Makefile.template` | 每个源文件测试目录的 Makefile 模板 |
 | `run.sh.template` | build + gtest + coverage 执行脚本模板 |
+| `单元测试用例模板.xlsx` | 单元测试报告导出模板：封面、修改控制、简介、Outline、覆盖率统计与 Module 用例表；导出时按源文件复制 Module 表并填写数据，不再新建工作簿 |
 
 ## 生成时的复制规则
 

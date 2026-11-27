@@ -14,6 +14,7 @@ import type {
   UnitTestReport,
   UnitTestTree,
 } from '../types/unitRun'
+import type { UnitReport, UnitReportRequest } from '../types/unitReport'
 
 /** 读取并解析平台配置文件（predev_mixgroup_platform.json） */
 export const parsePlatformConfig = (path: string) =>
@@ -126,6 +127,22 @@ export const getUnitTestArtifactText = (caseDirectory: string, name: string) =>
     '/casegen/unit-test/artifact-text',
     { case_directory: caseDirectory, name },
     { timeout: 30000, responseType: 'text' },
+  )
+
+/** 生成单元测试报告：按源文件解析 CASE_BEGIN 用例表并关联 gtest 结果。 */
+export const buildUnitTestReport = (data: UnitReportRequest) =>
+  api.post<UnitReport>(
+    '/casegen/unit-report/build',
+    data,
+    { timeout: 120000 },
+  )
+
+/** 导出单元测试报告 Excel（汇总 + 每个源文件一张表）。 */
+export const exportUnitTestReport = (data: UnitReportRequest) =>
+  api.post<Blob>(
+    '/casegen/unit-report/export',
+    data,
+    { timeout: 300000, responseType: 'blob' },
   )
 
 /** 导出请求体 */

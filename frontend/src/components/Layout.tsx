@@ -19,6 +19,8 @@ import {
   CodeOutlined,
   CodeSandboxOutlined,
   PlayCircleOutlined,
+  FileDoneOutlined,
+  SettingOutlined,
 } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
@@ -59,10 +61,12 @@ const REPORT_SIDER_MENUS = [
   { key: '/records/reports', icon: <BarChartOutlined />, label: '测试报告' },
 ]
 
-/** 「单元测试」模块侧边菜单：单元测试用例生成 + 单元测试执行（运行界面规划中） */
+/** 「单元测试」模块侧边菜单：用例生成 / 执行 / 报告 / 工作区配置 */
 const UNIT_SIDER_MENUS = [
   { key: '/casegen/unit', icon: <CodeSandboxOutlined />, label: '单元测试用例' },
   { key: '/unittest/run', icon: <PlayCircleOutlined />, label: '单元测试执行' },
+  { key: '/unittest/report', icon: <FileDoneOutlined />, label: '单元测试报告' },
+  { key: '/unittest/config', icon: <SettingOutlined />, label: '单元测试配置' },
 ]
 
 /** 「ASPICE 文档」模块侧边菜单 */
@@ -142,6 +146,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/records/reports')) return '/records/reports'
     if (path.startsWith('/records/runs') || path.startsWith('/records/compare')) return '/records/runs'
     // 单元测试模块
+    if (path.startsWith('/unittest/report')) return '/unittest/report'
+    if (path.startsWith('/unittest/config')) return '/unittest/config'
     if (path.startsWith('/unittest/run')) return '/unittest/run'
     if (path.startsWith('/casegen/unit')) return '/casegen/unit'
     // 软件测试模块（用例生成）
