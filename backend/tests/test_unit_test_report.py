@@ -196,11 +196,13 @@ def test_report_export_uses_project_template(tmp_path):
     cover = workbook["文件封面Cover"]
     assert cover["A15"].value == "Software Unit Test Case软件单元测试用例"
 
-    # 每个有效源文件对应一张模板 Module 表，空用例文件不导出
+    # 每个源文件对应一张模板 Module 表，没有测试的文件也导出空表
     module_sheets = [name for name in workbook.sheetnames if name.startswith("Module")]
-    assert module_sheets == ["Module1.1.1", "Module1.1.2"]
+    assert module_sheets == [
+        "Module1.1.1_demo.cpp", "Module1.1.2_fallback.cpp", "Module1.1.3_empty.cpp",
+    ]
 
-    sheet = workbook["Module1.1.1"]
+    sheet = workbook["Module1.1.1_demo.cpp"]
     headers = [sheet.cell(9, column).value for column in range(1, 22)]
     assert headers == [
         "Case 序号", "详细设计ID", "Unit", "Function", "Test Suite",
@@ -234,9 +236,36 @@ def test_report_export_uses_project_template(tmp_path):
     assert coverage["G3"].value == "88.5%"
 
     # 第二个模块表的行数与用例数一致（模板空行已清理）
-    fallback = workbook["Module1.1.2"]
+    fallback = workbook["Module1.1.2_fallback.cpp"]
     assert fallback.cell(10, 6).value == "OnlyMacro"
     assert fallback.max_row == 10
+
+    empty = workbook["Module1.1.3_empty.cpp"]
+    assert empty["A10"].value is None
+    assert empty["P2"].value == 0
+    assert empty.max_row == 10
+    assert empty["A10"].border.left.style == "thin"
+
+    # Outline 2.2 Test object：B 为大单元格，右侧按 Module 层级填充
+    outline = workbook["Outline"]
+    assert outline["B10"].value == "2.2Test object"
+    assert outline["C10"].value == "Module 1: Demo"
+    assert outline["D10"].value == "Module 1.1: dev"
+    assert outline["H10"].value == "Module 1.1.1: demo.cpp"
+    assert outline["H11"].value == "Module 1.1.2: fallback.cpp"
+    assert outline["H12"].value == "Module 1.1.3: empty.cpp"
+    assert outline["L10"].value == "Run"
+    assert outline.max_row == 14
+    assert outline["C13"].value.startswith("Software compilers")
+    assert outline["C14"].value.startswith("Detailed Design ID")
+    ranges = {str(rng) for rng in outline.merged_cells.ranges}
+    assert {
+        "B10:B12", "C10:C12", "D10:G12", "H10:K10", "H11:K11", "H12:K12",
+        "C13:R13", "C14:R14",
+    } <= ranges
+    assert outline.row_dimensions[10].height == 45.6
+    assert outline.row_dimensions[13].height == 45.0
+    assert outline.row_dimensions[14].height == 70.0
 
 
 def test_export_moves_coverage_note_for_multiple_files(tmp_path):
@@ -263,7 +292,7 @@ def test_export_extends_rows_with_full_borders(tmp_path):
 
     report = _build_report(UnitReportRequest(directory=str(root)))
     workbook = __import__("openpyxl").load_workbook(_export_workbook(report))
-    sheet = workbook["Module1.1.5"]
+    sheet = workbook["Module1.1.5_many.cpp"]
 
     assert sheet.cell(21, 1).value == 12
     assert sheet.max_row == 21
@@ -274,3 +303,72 @@ def test_export_extends_rows_with_full_borders(tmp_path):
             assert cell.border.right.style == "thin"
             assert cell.border.top.style == "thin"
             assert cell.border.bottom.style == "thin"
+
+
+def test_export_outline_keeps_only_needed_module_rows(tmp_path):
+    root = tmp_path / "outline_root"
+    case = root / "2_Driver" / "2.1_ic" / "2.1.1_uut"
+    test_source = ""
+    for index, (function, case_name) in enumerate((
+            ("SetConfig", "Config_A"),
+            ("GetErrorSize", "ErrorSize_B"),
+            ("GetErrorInfo", "ErrorInfo_C"),
+    )):
+        block = _BLOCK.replace("Function: Run", f"Function: {function}").format(
+            case_no=index + 1, design_id=f"DD-10{index}", case_name=case_name,
+            precondition="初始化完成", environment="host gtest + stubs",
+            case_type="正常", priority="P0",
+            test_input=f"input={index}", expected_result="返回 OK",
+        )
+        test_source += block + f"TEST_F(DemoTest, {case_name})\n{{\n    EXPECT_TRUE(true);\n}}\n\n"
+    _write(case / "test_uut.cpp", test_source)
+
+    report = _build_report(UnitReportRequest(directory=str(root)))
+    workbook = __import__("openpyxl").load_workbook(_export_workbook(report))
+    outline = workbook["Outline"]
+
+    assert outline["C10"].value == "Module 2: Driver"
+    assert outline["D10"].value == "Module 2.1: ic"
+    assert outline["H10"].value == "Module 2.1.1: uut.cpp"
+    assert [outline.cell(10, column).value for column in (12, 13, 14)] == [
+        "SetConfig", "GetErrorSize", "GetErrorInfo",
+    ]
+    # 模板中多余的 2.2 模块行全部删除，说明行直接紧随其后
+    assert outline.max_row == 12
+    assert "D10:G10" in {str(rng) for rng in outline.merged_cells.ranges}
+    assert "H10:K10" in {str(rng) for rng in outline.merged_cells.ranges}
+    assert "C11:R11" in {str(rng) for rng in outline.merged_cells.ranges}
+    assert "C12:R12" in {str(rng) for rng in outline.merged_cells.ranges}
+
+
+def test_export_keeps_empty_module_table_and_outline_for_untested_file(tmp_path):
+    root = tmp_path / "empty_root"
+    case = root / "1_Demo" / "1.1_dev" / "1.1.1_empty"
+    _write(case / "test_empty.cpp", "")
+
+    report = _build_report(UnitReportRequest(directory=str(root), tester="张三"))
+    workbook = __import__("openpyxl").load_workbook(_export_workbook(report))
+
+    assert [name for name in workbook.sheetnames if name.startswith("Module")] == [
+        "Module1.1.1_empty.cpp",
+    ]
+    sheet = workbook["Module1.1.1_empty.cpp"]
+    assert sheet["A9"].value == "Case 序号"
+    assert sheet.max_row == 10
+    assert sheet["A10"].value is None
+    assert sheet["P2"].value == 0
+    assert sheet["Q7"].value == "0.0%"
+    assert sheet["A10"].border.left.style == "thin"
+
+    outline = workbook["Outline"]
+    assert outline["B10"].value == "2.2Test object"
+    assert outline["C10"].value == "Module 1: Demo"
+    assert outline["D10"].value == "Module 1.1: dev"
+    assert outline["H10"].value == "Module 1.1.1: empty.cpp"
+    assert outline["L10"].value is None
+    assert outline.max_row == 12
+    ranges = {str(rng) for rng in outline.merged_cells.ranges}
+    assert {"D10:G10", "H10:K10", "C11:R11", "C12:R12"} <= ranges
+
+    coverage = workbook["覆盖率结果统计Coverage Statistics"]
+    assert [coverage.cell(3, column).value for column in range(1, 10)] == [None] * 9

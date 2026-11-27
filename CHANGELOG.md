@@ -13,7 +13,7 @@
 
 - **`backend/app/api/unit_report_routes.py`** — 新增单元测试报告路由（挂载于 `/api/casegen/unit-report`）：
   - `POST /build`：扫描测试目录中的 `test_*.cpp`，解析每个 `TEST` / `TEST_F` 上方的 `CASE_BEGIN` / `CASE_END` 注释块（Case 序号、详细设计ID、Unit、Function、Test Suite、Test Case、测试用例设计方法、测试方法、测试先决条件、测试环境、Case Type、Priority、Test Input、Expected Result），关联用例 `doc/test_results.xml` 得到「实际输出」「判定结论」「备注」，按源文件生成用例表；缺少注释块时回退按 `TEST` 宏生成基础行并给出提示，空占位文件返回空表；测试人员与测试日期可传入，测试日期留空时取 gtest 报告文件日期，测试环境留空字段使用配置的默认环境
-  - `POST /export`：读取项目内置模板 `backend/app/templates/unit_test/单元测试用例模板.xlsx`（封面、文件修改控制、简介、Outline、覆盖率结果统计、Module 用例表）并填写数据，不再从头新建工作簿；每个有效源文件复制一张 Module 表（沿用模板 21 列：19 个用例字段 + 测试日志链接 + BugID），写入用例行（超过模板预留行数时复制整行 A~U 样式，未填写的单元格同样带边框）、清理多余空行、按状态填写 Total / Pass / Fail / N/A / Block / Total test cases 统计；覆盖率统计表按 `doc/coverage_summary.txt` 填写行 / 函数 / 分支覆盖率和命中数，并在脚注前插入多行；空用例文件不导出
+  - `POST /export`：读取项目内置模板 `backend/app/templates/unit_test/单元测试用例模板.xlsx`（封面、文件修改控制、简介、Outline、覆盖率结果统计、Module 用例表）并填写数据，不再从头新建工作簿；每个源文件（包括没有测试用例的空文件）复制一张 Module 表（页签命名为 `Module<编号>_<源文件名>`，如 `Module1.1.1_demo.cpp`，超过 Excel 31 字符上限时截断；沿用模板 21 列：19 个用例字段 + 测试日志链接 + BugID），写入用例行（超过模板预留行数时复制整行 A~U 样式，未填写的单元格同样带边框）、清理多余空行；空用例文件保留一行带边框的空白数据行并生成空表，按状态填写 Total / Pass / Fail / N/A / Block / Total test cases 统计；覆盖率统计表只针对有用例的文件，按 `doc/coverage_summary.txt` 填写行 / 函数 / 分支覆盖率和命中数，并在脚注前插入多行；Outline 页「2.2 Test object」按 Module 层级填写（空测试文件也会加入）：B 列保留为合并大单元格，C 列 = 类别（Module 1），D:G = 器件（Module 1.1），H:K = Module 编号 + 源文件名（Module 1.1.x: demo.cpp），L:R = 被测函数（按行依次排列），并删除模板中多余的模块行及对应合并区域，2.3 / 2.4 说明行自动上移且恢复原行高 / 样式
 - **`frontend/src/pages/unittest/UnitTestReportPage.tsx`** — 新增单元测试报告页面：输入测试目录（默认取配置 / 上次使用目录并自动生成）、测试人员、默认测试环境与报告日期；按源文件逐张表格展示全部 19 列字段（Case 序号、详细设计ID、Unit、Function、Test Suite、Test Case、测试用例设计方法、测试方法、测试先决条件、测试环境、Case Type、Priority、Test Input、Expected Result、实际输出、判定结论、备注、测试人员、测试日期），支持关键字搜索、按判定结论筛选、显示 / 隐藏无用例文件、导出 Excel；顶部汇总源文件数、用例总数与通过 / 失败 / 跳过 / 未执行
 - **`frontend/src/pages/unittest/UnitTestConfigPage.tsx`** — 新增「单元测试配置」页面：配置测试人员（写入报告「测试人员」列）、单元测试默认目录（报告页与执行页的初始路径）、默认测试环境（用例注释未填写时兜底）；采用完整工作区配置合并保存，不影响软件测试配置
 - **`backend/app/core/test_case.py` / `frontend/src/types/index.ts`** — 工作区配置新增 `unit_test_root`（默认测试目录）与 `unit_test_environment`（默认测试环境）
@@ -21,7 +21,7 @@
 - **`frontend/src/components/Layout.tsx` / `frontend/src/App.tsx`** — 「单元测试」侧边菜单新增「单元测试报告」（`/unittest/report`）与「单元测试配置」（`/unittest/config`）及对应路由
 - **`frontend/src/pages/unittest/UnitTestRunPage.tsx`** — 没有上次使用的目录时，自动扫描工作区配置中的单元测试默认目录
 - **`backend/app/templates/unit_test/单元测试用例模板.xlsx`** — 新增项目内置单元测试报告模板（来源：`/home/tstj/下载/单元测试用例模板.xlsx`），导出报告时直接在模板的 Module 表与覆盖率统计表中填写
-- **`backend/tests/test_unit_test_report.py`** — 新增测试：CASE_BEGIN 字段解析与 gtest 结果关联、测试环境兜底、未执行 / 跳过 / 失败结论、无注释块回退、空用例文件、无 test 文件报错、模板页面保留、每个源文件复制 Module 表、模板表头 / 统计区 / 覆盖率统计填写、多文件时脚注合并区移动、扩充行整行边框
+- **`backend/tests/test_unit_test_report.py`** — 新增测试：CASE_BEGIN 字段解析与 gtest 结果关联、测试环境兜底、未执行 / 跳过 / 失败结论、无注释块回退、空用例文件、无 test 文件报错、模板页面保留、每个源文件复制 Module 表、模板表头 / 统计区 / 覆盖率统计填写、Outline 按 Module 层级填写（含空测试文件）与多余行删除、无测试文件生成空 Module 表、多文件时脚注合并区移动、扩充行整行边框
 
 ---
 

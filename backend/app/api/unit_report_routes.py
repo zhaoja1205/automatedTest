@@ -418,13 +418,19 @@ def _module_sheet_title(item: dict, used: set[str]) -> str:
     leaf = os.path.basename(
         (item.get("relative_directory") or "").rstrip("/")) or item.get("unit", "")
     matched = re.match(r"^(\d+(?:\.\d+)*)_", leaf)
-    base = f"Module{matched.group(1)}" if matched else f"Module_{item.get('unit', 'Unit')}"
-    base = re.sub(r"[\[\]:*?/\\]", "_", base)[:31] or "Module"
+    source = os.path.basename(
+        str(item.get("unit") or item.get("test_file") or "Unit").replace("\\", "/"))
+    source = re.sub(r"[\[\]:*?/\\]", "_", source) or "Unit"
+    prefix = f"Module{matched.group(1)}" if matched else "Module"
+    base = f"{prefix}_{source}"
+    if len(base) > 31:
+        base = base[:31].rstrip("_")
     title = base
     suffix = 1
     while title in used:
         suffix += 1
-        title = f"{base[:28]}_{suffix}"
+        tail = f"_{suffix}"
+        title = f"{base[:31 - len(tail)]}{tail}"
     used.add(title)
     return title
 
@@ -464,10 +470,12 @@ def _fill_module_sheet(sheet, item: dict, title: str) -> None:
                 value = int(value)
             sheet.cell(excel_row, column, value)
 
-    if len(rows) < _MODULE_TEMPLATE_DATA_ROWS:
+    # 无用例的源文件也保留一行带边框的空白数据行，让报告里仍能看到完整空表
+    kept_rows = max(len(rows), 1)
+    if kept_rows < _MODULE_TEMPLATE_DATA_ROWS:
         sheet.delete_rows(
-            _MODULE_FIRST_DATA_ROW + len(rows),
-            _MODULE_TEMPLATE_DATA_ROWS - len(rows),
+            _MODULE_FIRST_DATA_ROW + kept_rows,
+            _MODULE_TEMPLATE_DATA_ROWS - kept_rows,
         )
 
     total = int(totals.get("cases") or 0)
@@ -489,8 +497,180 @@ def _fill_module_sheet(sheet, item: dict, title: str) -> None:
     sheet["Q7"] = _percent(passed, total)
 
 
+_OUTLINE_TABLE_START = 10
+_OUTLINE_TEMPLATE_TABLE_ROWS = 22   # 模板 10~31 行
+_OUTLINE_FUNCTION_COLUMNS = (12, 13, 14, 15, 16, 17, 18)  # L~R
+_OUTLINE_FUNCTIONS_PER_ROW = 7
+
+
+def _hierarchy_labels(item: dict) -> tuple[str, str, str]:
+    """从相对目录的编号名称生成 类别 / 器件 / 用例 三级 Module 标签。"""
+    series: list[tuple[str, str]] = []
+    for part in (item.get("relative_directory") or "").split("/"):
+        matched = re.match(r"^(\d+(?:\.\d+)*)_(.*)$", part)
+        if matched:
+            series.append((matched.group(1), matched.group(2)))
+    unit = item.get("unit") or "Unit"
+    category = (f"Module {series[0][0]}: {series[0][1]}"
+                if len(series) > 0 else f"Module: {unit}")
+    device = (f"Module {series[1][0]}: {series[1][1]}"
+              if len(series) > 1 else category)
+    source = (f"Module {series[2][0]}: {unit}"
+              if len(series) > 2 else f"Module: {unit}")
+    return category, device, source
+
+
+def _unique_functions(item: dict) -> list[str]:
+    names: list[str] = []
+    for row in item.get("rows") or []:
+        name = str(row.get("function") or "").strip()
+        if name and name.upper() != "N/A" and name not in names:
+            names.append(name)
+    return names
+
+
+def _outline_layout(items: list[dict]) -> list[dict]:
+    layout: list[dict] = []
+    cursor = _OUTLINE_TABLE_START
+    for item in items:
+        functions = _unique_functions(item)
+        blocks = max(1, -(-len(functions) // _OUTLINE_FUNCTIONS_PER_ROW))
+        rows = blocks
+        category, device, source = _hierarchy_labels(item)
+        layout.append({
+            "start": cursor,
+            "end": cursor + rows - 1,
+            "rows": rows,
+            "category": category,
+            "device": device,
+            "source": source,
+            "functions": functions,
+        })
+        cursor += rows
+    return layout
+
+
+def _fill_outline_sheet(workbook, items: list[dict]) -> None:
+    """填充 Outline 的 2.2 Test object：按 Module 分层写入右侧单元格，并删除多余行。"""
+    from copy import copy
+
+    sheet = workbook["Outline"]
+    layout = _outline_layout(items)
+    needed_rows = layout[-1]["end"] - _OUTLINE_TABLE_START + 1
+
+    # 记录 2.2 表格下方两行说明文字的样式 / 行高 / 内容
+    tool_rows: list[dict] = []
+    for offset, source_row in enumerate((32, 33)):
+        cells = []
+        for column in range(3, 19):
+            cell = sheet.cell(source_row, column)
+            cells.append((copy(cell._style), cell.value))
+        tool_rows.append({
+            "height": sheet.row_dimensions[source_row].height,
+            "cells": cells,
+        })
+
+    # 解除 2.2 表格及下方说明行的全部合并，便于删除 / 插入行
+    for rng in list(sheet.merged_cells.ranges):
+        if rng.min_row >= _OUTLINE_TABLE_START:
+            try:
+                sheet.unmerge_cells(str(rng))
+            except (ValueError, KeyError):
+                pass
+
+    delta = needed_rows - _OUTLINE_TEMPLATE_TABLE_ROWS
+    if delta > 0:
+        sheet.insert_rows(32, delta)
+    elif delta < 0:
+        sheet.delete_rows(_OUTLINE_TABLE_START + needed_rows, -delta)
+    if delta > 0:
+        new_tool_row = 32 + delta
+        new_ref_row = 33 + delta
+    else:
+        new_tool_row = _OUTLINE_TABLE_START + needed_rows
+        new_ref_row = new_tool_row + 1
+
+    # 恢复说明行的样式 / 行高（delete_rows / insert_rows 不会移动单元格样式）
+    for offset, saved in enumerate(tool_rows):
+        row_index = new_tool_row + offset
+        for index, column in enumerate(range(3, 19)):
+            style, _value = saved["cells"][index]
+            sheet.cell(row_index, column)._style = copy(style)
+        if saved["height"]:
+            sheet.row_dimensions[row_index].height = saved["height"]
+
+    base_style = copy(sheet.cell(_OUTLINE_TABLE_START, 12)._style)
+    for row_index in range(_OUTLINE_TABLE_START, _OUTLINE_TABLE_START + needed_rows):
+        sheet.row_dimensions[row_index].height = 45.6
+        for column in range(2, 19):
+            cell = sheet.cell(row_index, column)
+            cell._style = copy(base_style)
+            cell.value = None
+
+    # 填充分层：C=类别，D:G=器件，H:K=用例（源文件），L~R=函数名
+    for entry in layout:
+        sheet.cell(entry["start"], 3, entry["category"])
+        sheet.cell(entry["start"], 4, entry["device"])
+        sheet.cell(entry["start"], 8, entry["source"])
+        functions = entry["functions"]
+        for block in range(entry["rows"]):
+            row_index = entry["start"] + block
+            chunk = functions[block * _OUTLINE_FUNCTIONS_PER_ROW:
+                              (block + 1) * _OUTLINE_FUNCTIONS_PER_ROW]
+            for index, name in enumerate(chunk):
+                sheet.cell(row_index, _OUTLINE_FUNCTION_COLUMNS[index], name)
+
+    # 合并单元格：B 大单元格 + 类别 / 器件 / 源文件分层
+    sheet["B10"] = "2.2Test object"
+    if needed_rows > 1:
+        sheet.merge_cells(
+            start_row=_OUTLINE_TABLE_START, start_column=2,
+            end_row=_OUTLINE_TABLE_START + needed_rows - 1, end_column=2)
+
+    category_groups: list[dict] = []
+    device_groups: list[dict] = []
+    for entry in layout:
+        if category_groups and category_groups[-1]["label"] == entry["category"]:
+            category_groups[-1]["end"] = entry["end"]
+        else:
+            category_groups.append({"label": entry["category"],
+                                    "start": entry["start"],
+                                    "end": entry["end"]})
+        if device_groups and device_groups[-1]["label"] == entry["device"]:
+            device_groups[-1]["end"] = entry["end"]
+        else:
+            device_groups.append({"label": entry["device"],
+                                  "start": entry["start"],
+                                  "end": entry["end"]})
+
+    for group in category_groups:
+        if group["start"] != group["end"]:
+            sheet.merge_cells(
+                start_row=group["start"], start_column=3,
+                end_row=group["end"], end_column=3)
+    for group in device_groups:
+        sheet.merge_cells(
+            start_row=group["start"], start_column=4,
+            end_row=group["end"], end_column=7)
+    for entry in layout:
+        sheet.merge_cells(
+            start_row=entry["start"], start_column=8,
+            end_row=entry["end"], end_column=11)
+
+    sheet.merge_cells(
+        start_row=new_tool_row, start_column=3,
+        end_row=new_tool_row, end_column=18)
+    sheet.merge_cells(
+        start_row=new_ref_row, start_column=3,
+        end_row=new_ref_row, end_column=18)
+
+
 def _fill_coverage_sheet(workbook, items: list[dict]) -> None:
     sheet = workbook["覆盖率结果统计Coverage Statistics"]
+    if not items:
+        for column in range(1, 10):
+            sheet.cell(3, column).value = None
+        return
     extra_rows = len(items) - 1
     if extra_rows > 0:
         # 先解除脚注合并，再插入数据行；insert_rows 不会移动合并单元格
@@ -549,9 +729,9 @@ def _export_workbook(report: dict) -> io.BytesIO:
             detail=f"单元测试报告模板不存在: {_TEMPLATE_PATH}",
         )
 
-    items = [item for item in report.get("files") or [] if item.get("rows")]
+    items = list(report.get("files") or [])
     if not items:
-        raise HTTPException(status_code=400, detail="没有可写入报告的测试用例")
+        raise HTTPException(status_code=400, detail="没有可写入报告的测试文件")
 
     workbook = load_workbook(_TEMPLATE_PATH)
     module_template = workbook[_MODULE_SHEET_NAME]
@@ -565,7 +745,9 @@ def _export_workbook(report: dict) -> io.BytesIO:
     for sheet, item, title in zip(module_sheets, items, titles):
         _fill_module_sheet(sheet, item, title)
 
-    _fill_coverage_sheet(workbook, items)
+    _fill_outline_sheet(workbook, items)
+    # 覆盖率统计只为有用例 / 有覆盖率数据的文件生成数据行
+    _fill_coverage_sheet(workbook, [item for item in items if item.get("rows")])
 
     buffer = io.BytesIO()
     workbook.save(buffer)
