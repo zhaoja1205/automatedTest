@@ -685,6 +685,33 @@ export interface UnitModuleDivisionResult {
   _from_cache?: boolean
 }
 
+/** 单元测试用例：前端可编辑的 Module 器件（id 用于手动调整时稳定定位） */
+export interface UnitEditableDevice {
+  id: string
+  name: string
+  files: string[]
+}
+
+/** 单元测试用例：前端可编辑的第一级类别 */
+export interface UnitEditableCategory {
+  key: string
+  devices: UnitEditableDevice[]
+}
+
+/** 单元测试用例：前端可编辑的三级划分结构 */
+export interface UnitEditableDivision {
+  categories: UnitEditableCategory[]
+  unassigned: string[]
+}
+
+/** 单元测试用例：划分来源信息（AI 模型 / token / 缓存 / 已失效文件） */
+export interface UnitDivisionInfo {
+  model: string
+  tokens: number
+  fromCache: boolean
+  invalidFiles: string[]
+}
+
 /** 生成出的测试用例 */
 export interface GeneratedCase {
   key: string

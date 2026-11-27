@@ -7,6 +7,21 @@
 
 ---
 
+## [未发布] — 2026-11-27 — 单元测试用例改为向导流程并新增草稿箱与自动保存
+
+### 变更 — 单元测试用例按步骤推进
+
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 页面由整页平铺改为与「软件测试用例」一致的步骤向导：`源码目录 → 被测文件 → Module 划分`，顶部 `Steps` 可点击跳转，底部提供「上一步 / 保存草稿 / 下一步（完成）」；向后跳步会校验前置条件（未扫描目录不能进入文件选择、未勾选文件不能进入 Module 划分），扫描成功后自动进入「被测文件」步骤；步骤内容按当前步骤条件渲染，扫描结果与手动调整状态在步骤间切换时保留
+
+### 新增 — 单元测试用例草稿箱
+
+- **`frontend/src/utils/casegen/unitStorage.ts`** — 新增单元测试模块的 sessionStorage 持久化：自动保存键 `casegen.unit.autosave`、草稿键 `casegen.unit.drafts`（与软件测试用例草稿相互独立）；自动保存防抖 400ms，提供 `flushUnitAutoSave()` 在页面关闭 / 切后台时立即落盘
+- **`frontend/src/components/casegen/UnitDraftBox.tsx`** — 新增单元测试专用草稿箱：保存当前完整状态（目录、扫描结果、勾选文件、三级 Module 划分与手动调整）、显示步骤 / 文件数 / 器件数与目录摘要，支持恢复、重命名、删除
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 页面启动时从 sessionStorage 恢复全部编辑状态（当前步骤、路径、扫描结果、语言筛选、搜索关键字、被测文件勾选、目录展开状态、Module 划分与 AI 划分信息），恢复后自动继续保存；任意编辑变化自动写入 sessionStorage，刷新页面不会丢失；顶部新增「草稿箱」抽屉与「清空」按钮（清空当前编辑内容并清除自动保存，不影响草稿箱）
+- **`frontend/src/types/casegen.ts`** — 新增可编辑三级划分类型 `UnitEditableDevice` / `UnitEditableCategory` / `UnitEditableDivision` 与 `UnitDivisionInfo`，供页面、存储与草稿箱共用
+
+---
+
 ## [未发布] — 2026-11-27 — 用例生成拆分为软件测试用例与单元测试用例
 
 ### 变更 — 现有用例生成更名为「软件测试用例」，新增「单元测试用例」入口

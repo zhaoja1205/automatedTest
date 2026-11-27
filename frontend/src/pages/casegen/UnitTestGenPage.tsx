@@ -1,8 +1,8 @@
 /**
- * 单元测试用例 — 页面。
+ * 单元测试用例 — 向导页面。
  *
- * 流程：输入被测源码目录 → 后端识别代码文件并展示文件树 → 勾选被测文件
- *      → 调用 AI 按「固定类别 → 器件 → 文件」三级划分 Module → 手动调整。
+ * 流程：源码目录 → 被测文件 → Module 划分（AI 三级划分 + 手动调整）。
+ * 当前编辑状态与草稿箱均保存在 sessionStorage，刷新页面不会丢失。
  * 待实现：按划分结果生成单元测试用例、预览与导出。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -12,12 +12,15 @@ import {
   Button,
   Card,
   Descriptions,
+  Divider,
+  Drawer,
   Dropdown,
   Empty,
   Input,
   Popconfirm,
   Select,
   Space,
+  Steps,
   Tag,
   Tree,
   Typography,
@@ -37,14 +40,37 @@ import {
 } from '@ant-design/icons'
 import { isAxiosError } from 'axios'
 import { divideUnitModules, scanSourceDirectory } from '../../api/casegenApi'
+import UnitDraftBox from '../../components/casegen/UnitDraftBox'
 import type {
   SourceCodeFile,
   SourceScanResult,
+  UnitDivisionInfo,
+  UnitEditableDivision,
   UnitModuleDivisionResult,
 } from '../../types/casegen'
 import { UNIT_MODULE_CATEGORIES } from '../../types/casegen'
+import type { UnitAutoSaveData } from '../../utils/casegen/unitStorage'
+import {
+  autosaveUnitState,
+  clearUnitAutoSave,
+  flushUnitAutoSave,
+  loadUnitAutoSave,
+} from '../../utils/casegen/unitStorage'
 
 const { Title, Paragraph, Text } = Typography
+
+const STEPS = [
+  { title: '源码目录', description: '输入本机目录并扫描代码文件' },
+  { title: '被测文件', description: '按文件树勾选被测文件' },
+  { title: 'Module 划分', description: 'AI 三级划分并手动调整' },
+]
+
+/** 各步骤在 STEPS 中的下标，避免魔法数字 */
+const STEP_INDEX = {
+  source: 0,
+  files: 1,
+  division: 2,
+} as const
 
 /** 扫描返回的代码文件上限，与后端 _MAX_SCAN_FILES 保持一致 */
 const MAX_SCAN_FILES = 5000
@@ -76,31 +102,18 @@ const LANGUAGE_COLORS: Record<string, string> = {
   Shell: 'default',
 }
 
-/** 可编辑的 Module 划分结构（前端本地状态，便于手动调整） */
-interface EditableDevice {
-  id: string
-  name: string
-  files: string[]
-}
-
-interface EditableCategory {
-  key: string
-  devices: EditableDevice[]
-}
-
-interface EditableDivision {
-  categories: EditableCategory[]
-  unassigned: string[]
-}
-
-interface DivisionInfo {
-  model: string
-  tokens: number
-  fromCache: boolean
-  invalidFiles: string[]
-}
-
 let deviceIdSequence = 0
+
+/** 恢复草稿后把器件 id 序号推到已有最大值，避免新增器件与恢复的器件 id 冲突 */
+function syncDeviceIdSequence(division: UnitEditableDivision | null): void {
+  if (!division) return
+  for (const category of division.categories) {
+    for (const device of category.devices) {
+      const match = /^module-device-(\d+)$/.exec(device.id)
+      if (match) deviceIdSequence = Math.max(deviceIdSequence, Number(match[1]))
+    }
+  }
+}
 
 function nextDeviceId(): string {
   deviceIdSequence += 1
@@ -230,7 +243,7 @@ function buildTreeData(
 function createDivisionFromResult(
   response: UnitModuleDivisionResult,
   selectedPaths: string[],
-): EditableDivision {
+): UnitEditableDivision {
   const selected = new Set(selectedPaths)
   const categories = UNIT_MODULE_CATEGORIES.map((category) => {
     const found = response.modules.find((item) => item.category === category)
@@ -252,7 +265,7 @@ function createDivisionFromResult(
 }
 
 /** 手动创建空白划分：全部文件先放到未分配 */
-function createEmptyDivision(selectedPaths: string[]): EditableDivision {
+function createEmptyDivision(selectedPaths: string[]): UnitEditableDivision {
   return {
     categories: UNIT_MODULE_CATEGORIES.map((category) => ({ key: category, devices: [] })),
     unassigned: [...selectedPaths],
@@ -260,17 +273,42 @@ function createEmptyDivision(selectedPaths: string[]): EditableDivision {
 }
 
 export default function UnitTestGenPage() {
-  const [path, setPath] = useState('')
+  // ── 自动保存 / 草稿恢复 ────────────────────────────────────────────
+  // 首次渲染时只读取一次 sessionStorage，之后由各状态初始化函数使用同一份快照，
+  // 避免扫描结果较大时重复解析 JSON。
+  const [initialSnapshot] = useState(() => loadUnitAutoSave())
+  const [current, setCurrent] = useState(() =>
+    Math.min(Math.max(initialSnapshot?.current ?? 0, 0), STEP_INDEX.division),
+  )
+  const skipAutosaveRef = useRef(false)
+  const [showDraftBox, setShowDraftBox] = useState(false)
+
+  const [path, setPath] = useState(() => initialSnapshot?.path ?? '')
   const [scanning, setScanning] = useState(false)
-  const [result, setResult] = useState<SourceScanResult | null>(null)
-  const [languageFilter, setLanguageFilter] = useState('all')
-  const [keyword, setKeyword] = useState('')
-  const [selectedPaths, setSelectedPaths] = useState<string[]>([])
-  const [expandedKeys, setExpandedKeys] = useState<string[]>([])
+  const [result, setResult] = useState<SourceScanResult | null>(
+    () => initialSnapshot?.scanResult ?? null,
+  )
+  const [languageFilter, setLanguageFilter] = useState(
+    () => initialSnapshot?.languageFilter ?? 'all',
+  )
+  const [keyword, setKeyword] = useState(() => initialSnapshot?.keyword ?? '')
+  const [selectedPaths, setSelectedPaths] = useState<string[]>(
+    () => initialSnapshot?.selectedPaths ?? [],
+  )
+  const [expandedKeys, setExpandedKeys] = useState<string[]>(() => {
+    const saved = initialSnapshot?.expandedKeys
+    if (saved && saved.length > 0) return saved
+    return collectDirectoryKeys(initialSnapshot?.scanResult?.files ?? [])
+  })
 
   // ── Module 划分 ────────────────────────────────────────────────────
-  const [division, setDivision] = useState<EditableDivision | null>(null)
-  const [divisionInfo, setDivisionInfo] = useState<DivisionInfo | null>(null)
+  const [division, setDivision] = useState<UnitEditableDivision | null>(() => {
+    syncDeviceIdSequence(initialSnapshot?.division ?? null)
+    return initialSnapshot?.division ?? null
+  })
+  const [divisionInfo, setDivisionInfo] = useState<UnitDivisionInfo | null>(
+    () => initialSnapshot?.divisionInfo ?? null,
+  )
   const [dividing, setDividing] = useState(false)
   // AI 请求期间用户可能继续增删勾选，回来后按最新勾选结果裁剪划分
   const selectedPathsRef = useRef<string[]>(selectedPaths)
@@ -382,6 +420,143 @@ export default function UnitTestGenPage() {
     return { deviceCount, assignedCount, unassignedCount: division.unassigned.length }
   }, [division])
 
+  // ── 自动保存 / 草稿 ────────────────────────────────────────────────
+
+  /** 当前状态的完整快照，自动保存与草稿箱共用 */
+  const buildSnapshot = useCallback(
+    (): UnitAutoSaveData => ({
+      current,
+      path,
+      scanResult: result,
+      languageFilter,
+      keyword,
+      selectedPaths,
+      expandedKeys,
+      division,
+      divisionInfo,
+      timestamp: Date.now(),
+    }),
+    [
+      current,
+      path,
+      result,
+      languageFilter,
+      keyword,
+      selectedPaths,
+      expandedKeys,
+      division,
+      divisionInfo,
+    ],
+  )
+
+  // 任意编辑状态变化后防抖写入 sessionStorage；「清空」后的第一次变更跳过，
+  // 避免清空后又立刻把空快照写回存储。
+  useEffect(() => {
+    if (skipAutosaveRef.current) {
+      skipAutosaveRef.current = false
+      return
+    }
+    autosaveUnitState(buildSnapshot())
+  }, [buildSnapshot])
+
+  // 页面关闭 / 切到后台时立即落盘，避免防抖窗口内的最后修改丢失
+  useEffect(() => {
+    const handleBeforeUnload = () => flushUnitAutoSave()
+    const handleVisibility = () => {
+      if (document.visibilityState === 'hidden') flushUnitAutoSave()
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      document.removeEventListener('visibilitychange', handleVisibility)
+      flushUnitAutoSave()
+    }
+  }, [])
+
+  /** 从草稿 / 自动保存快照恢复页面状态 */
+  const applySnapshot = useCallback((snapshot: UnitAutoSaveData) => {
+    setCurrent(Math.min(Math.max(snapshot.current ?? 0, 0), STEP_INDEX.division))
+    setPath(snapshot.path ?? '')
+    setResult(snapshot.scanResult ?? null)
+    setLanguageFilter(snapshot.languageFilter ?? 'all')
+    setKeyword(snapshot.keyword ?? '')
+    setSelectedPaths(snapshot.selectedPaths ?? [])
+    const savedExpanded = snapshot.expandedKeys ?? []
+    setExpandedKeys(
+      savedExpanded.length > 0
+        ? savedExpanded
+        : collectDirectoryKeys(snapshot.scanResult?.files ?? []),
+    )
+    syncDeviceIdSequence(snapshot.division ?? null)
+    setDivision(snapshot.division ?? null)
+    setDivisionInfo(snapshot.divisionInfo ?? null)
+  }, [])
+
+  const handleRestoreDraft = useCallback(
+    (snapshot: UnitAutoSaveData) => {
+      applySnapshot(snapshot)
+      setShowDraftBox(false)
+      message.success('已恢复草稿，可继续调整')
+    },
+    [applySnapshot],
+  )
+
+  /** 向导步骤跳转：向后跨越步骤时校验前置条件 */
+  const handleStepChange = (target: number) => {
+    if (target === current) return
+    if (target < current) {
+      setCurrent(target)
+      return
+    }
+    if (target >= STEP_INDEX.files) {
+      if (!result) {
+        message.warning('请先扫描被测源码目录')
+        return
+      }
+      if (result.file_count === 0) {
+        message.warning('目录下未识别到代码文件，请更换目录后重新扫描')
+        return
+      }
+    }
+    if (target >= STEP_INDEX.division && selectedPaths.length === 0) {
+      message.warning('请先在「被测文件」步骤勾选需要划分的文件')
+      return
+    }
+    setCurrent(target)
+  }
+
+  const handleNext = () => {
+    if (current >= STEPS.length - 1) {
+      // 立即写入最新快照，避免防抖窗口内的最后修改丢失
+      autosaveUnitState(buildSnapshot())
+      flushUnitAutoSave()
+      message.success('Module 划分已完成并自动保存；用例生成与导出待后续版本实现')
+      return
+    }
+    handleStepChange(current + 1)
+  }
+
+  const handlePrev = () => {
+    if (current > 0) setCurrent((previous) => previous - 1)
+  }
+
+  /** 清空当前编辑内容（不影响草稿箱中手动保存的草稿） */
+  const handleClearAll = () => {
+    skipAutosaveRef.current = true
+    clearUnitAutoSave()
+    setCurrent(STEP_INDEX.source)
+    setPath('')
+    setResult(null)
+    setLanguageFilter('all')
+    setKeyword('')
+    setSelectedPaths([])
+    setExpandedKeys([])
+    setDivision(null)
+    setDivisionInfo(null)
+    message.success('已清空当前编辑内容')
+  }
+
   const handleScan = async () => {
     const trimmed = path.trim()
     if (!trimmed) {
@@ -396,10 +571,14 @@ export default function UnitTestGenPage() {
       setKeyword('')
       setSelectedPaths([])
       setExpandedKeys(collectDirectoryKeys(res.data.files))
+      setDivision(null)
+      setDivisionInfo(null)
       if (res.data.file_count === 0) {
         message.warning('目录下未识别到代码文件')
       } else {
         message.success(`已识别 ${res.data.file_count} 个代码文件`)
+        // 扫描成功后直接进入「被测文件」步骤，下一步勾选文件
+        setCurrent(STEP_INDEX.files)
       }
     } catch (error) {
       message.error(errorMessage(error, '扫描源码目录失败'))
@@ -654,45 +833,96 @@ export default function UnitTestGenPage() {
   return (
     <div>
       <Card style={{ marginBottom: 12 }}>
-        <div>
-          <Space align="center" size={8}>
-            <Title level={4} style={{ margin: 0 }}>单元测试用例</Title>
-            <Tag color="processing">开发中</Tag>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+          <div>
+            <Space align="center" size={8}>
+              <Title level={4} style={{ margin: 0 }}>单元测试用例</Title>
+              <Tag color="processing">开发中</Tag>
+            </Space>
+            <Paragraph type="secondary" style={{ margin: '8px 0 0' }}>
+              按向导分阶段完成 Module 划分：输入被测源码目录 → 勾选被测文件 → AI 三级划分 Module 并手动调整。
+              当前编辑内容自动保存在 sessionStorage，刷新页面不会丢失；也可在草稿箱中保存命名快照。用例生成与导出待后续版本实现。
+            </Paragraph>
+          </div>
+          <Space>
+            <Button onClick={() => setShowDraftBox(true)}>📋 草稿箱</Button>
+            <Popconfirm
+              title="清空当前编辑内容？"
+              description="扫描结果、被测文件选择与 Module 划分都会清空；草稿箱中手动保存的草稿不受影响"
+              okText="清空"
+              cancelText="取消"
+              onConfirm={handleClearAll}
+            >
+              <Button danger>清空</Button>
+            </Popconfirm>
           </Space>
-          <Paragraph type="secondary" style={{ margin: '8px 0 0' }}>
-            输入被测源码目录路径，由后端直接读取本机目录并识别其中的代码文件；扫描结果按文件树展示，可勾选被测文件，下一步调用 AI 按「固定类别 → 器件 → 文件」三级划分 Module。用例生成与导出待后续版本实现。
-          </Paragraph>
         </div>
       </Card>
 
-      <Card style={{ marginBottom: 12 }}>
-        <Space direction="vertical" size={8} style={{ width: '100%' }}>
-          <Text strong>被测源码目录</Text>
-          <Space.Compact style={{ width: '100%' }}>
-            <Input
-              value={path}
-              onChange={(e) => setPath(e.target.value)}
-              onPressEnter={() => void handleScan()}
-              prefix={<FolderOpenOutlined />}
-              placeholder="源码目录绝对路径，例如 /home/user/project/src"
-              allowClear
-            />
-            <Button
-              type="primary"
-              icon={<ScanOutlined />}
-              loading={scanning}
-              onClick={() => void handleScan()}
-            >
-              扫描目录
-            </Button>
-          </Space.Compact>
-          <Text type="secondary">
-            路径在后端所在机器上解析，相对路径相对于 backend/ 目录。扫描只读取文件名、大小与行数，不会上传或复制源码。
-          </Text>
-        </Space>
-      </Card>
+      <Card>
+        <Steps
+          current={current}
+          items={STEPS}
+          onChange={handleStepChange}
+        />
+        <Divider />
 
-      {result ? (
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 16 }}>
+          <Button onClick={handlePrev} disabled={current === 0}>
+            上一步
+          </Button>
+          <Space>
+            <Button onClick={() => setShowDraftBox(true)}>💾 保存草稿</Button>
+            <Button type="primary" onClick={handleNext}>
+              {current === STEPS.length - 1 ? '完成' : '下一步'}
+            </Button>
+          </Space>
+        </div>
+
+        {current === STEP_INDEX.source && (
+          <Card style={{ marginBottom: 12 }}>
+            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              <Text strong>被测源码目录</Text>
+              <Space.Compact style={{ width: '100%' }}>
+                <Input
+                  value={path}
+                  onChange={(e) => setPath(e.target.value)}
+                  onPressEnter={() => void handleScan()}
+                  prefix={<FolderOpenOutlined />}
+                  placeholder="源码目录绝对路径，例如 /home/user/project/src"
+                  allowClear
+                />
+                <Button
+                  type="primary"
+                  icon={<ScanOutlined />}
+                  loading={scanning}
+                  onClick={() => void handleScan()}
+                >
+                  扫描目录
+                </Button>
+              </Space.Compact>
+              <Text type="secondary">
+                路径在后端所在机器上解析，相对路径相对于 backend/ 目录。扫描只读取文件名、大小与行数，不会上传或复制源码。
+              </Text>
+              {result && (
+                <Alert
+                  type="info"
+                  showIcon
+                  message={`已扫描：${result.path}（识别 ${formatNumber(result.file_count)} 个代码文件）`}
+                  action={
+                    result.file_count > 0 ? (
+                      <Button size="small" onClick={() => setCurrent(STEP_INDEX.files)}>
+                        去选择被测文件
+                      </Button>
+                    ) : undefined
+                  }
+                />
+              )}
+            </Space>
+          </Card>
+        )}
+
+        {current === STEP_INDEX.files && (result ? (
         <Card title="扫描结果" style={{ marginBottom: 12 }}>
           {result.truncated && (
             <Alert
@@ -811,14 +1041,18 @@ export default function UnitTestGenPage() {
               <span>
                 <Text strong>尚未扫描源码目录</Text>
                 <br />
-                <Text type="secondary">输入被测源码目录路径后点击「扫描目录」，识别结果会以文件树形式显示在这里</Text>
+                <Text type="secondary">请返回「源码目录」步骤输入路径并扫描，识别结果会以文件树形式显示在这里</Text>
               </span>
             }
-          />
+          >
+            <Button type="primary" onClick={() => setCurrent(STEP_INDEX.source)}>
+              返回源码目录
+            </Button>
+          </Empty>
         </Card>
-      )}
+      ))}
 
-      {result && (
+      {current === STEP_INDEX.division && (result ? (
         <Card
           title="Module 划分"
           extra={
@@ -849,7 +1083,9 @@ export default function UnitTestGenPage() {
           }
         >
           {selectedPaths.length === 0 ? (
-            <Empty description="请先在上方文件树中勾选被测文件，再进行 Module 划分" />
+            <Empty description="请先在「被测文件」步骤勾选被测文件，再进行 Module 划分">
+              <Button onClick={() => setCurrent(STEP_INDEX.files)}>返回选择被测文件</Button>
+            </Empty>
           ) : !division ? (
             <Space direction="vertical" size={12} style={{ width: '100%' }}>
               <Text type="secondary">
@@ -1077,7 +1313,39 @@ export default function UnitTestGenPage() {
             </Space>
           )}
         </Card>
-      )}
+      ) : (
+        <Card>
+          <Empty
+            image={Empty.PRESENTED_IMAGE_SIMPLE}
+            description={
+              <span>
+                <Text strong>尚未扫描源码目录</Text>
+                <br />
+                <Text type="secondary">请先返回「源码目录」步骤扫描被测目录，再勾选文件进行 Module 划分</Text>
+              </span>
+            }
+          >
+            <Button type="primary" onClick={() => setCurrent(STEP_INDEX.source)}>
+              返回源码目录
+            </Button>
+          </Empty>
+        </Card>
+      ))}
+      </Card>
+
+      <Drawer
+        title="单元测试用例草稿箱"
+        placement="right"
+        width={540}
+        open={showDraftBox}
+        onClose={() => setShowDraftBox(false)}
+      >
+        <UnitDraftBox
+          currentData={buildSnapshot()}
+          onRestore={handleRestoreDraft}
+          onSaveCallback={() => setShowDraftBox(false)}
+        />
+      </Drawer>
     </div>
   )
 }
