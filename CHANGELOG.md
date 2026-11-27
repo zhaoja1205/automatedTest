@@ -19,8 +19,20 @@
 
 - **`backend/app/api/casegen_routes.py`** — 新增 `POST /api/casegen/unit-test/source-scan`：按用户输入的后端本机路径递归扫描目录，识别 C / C++ / CUDA / Python / Java / TS 等代码文件，返回相对路径、语言、大小与行数，并按语言汇总文件数 / 行数；跳过 `.git`、`node_modules`、`build` 等依赖、构建产物与隐藏目录，限制 20 层深度与 5000 个文件（超出标记 `truncated`），单文件超过 20MB 或单次扫描读取总量超过 200MB 时不再统计行数；遍历与统计放线程池执行，不阻塞事件循环
 - **`frontend/src/types/casegen.ts` / `frontend/src/api/casegenApi.ts`** — 新增 `SourceCodeFile` / `SourceLanguageStat` / `SourceScanResult` 类型与 `scanSourceDirectory()` API
-- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 页面新增「被测源码目录」路径输入与「扫描目录」按钮（路径在后端机器上解析，不上传源码）；扫描后展示目录、文件数、总行数、总大小与语言分布，文件清单支持按语言筛选、按路径搜索、按行数 / 大小排序；用例生成与导出仍待后续实现
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 页面新增「被测源码目录」路径输入与「扫描目录」按钮（路径在后端机器上解析，不上传源码）；扫描后展示目录、文件数、总行数、总大小与语言分布；识别结果按文件树展示（目录显示包含的文件数，文件显示语言与行数），可勾选被测文件并显示已选文件数 / 总行数，支持「全选当前」与「清空选择」，语言筛选与路径搜索同步作用于文件树；用例生成与导出仍待后续实现
 - **`backend/tests/test_unit_source_scan.py`** — 新增测试：目录路径解析（空路径 / 不存在 / 相对路径）、代码文件识别与行数统计、依赖与构建产物及隐藏目录跳过、文件数上限截断、空目录、接口返回结构
+
+### 新增 — 单元测试用例：AI 划分三级 Module 并支持手动调整
+
+- **`backend/app/core/unit_modules.py`** — 新增固定第一级类别清单（Serializer / Deserializer / EEPROM / CameraModule / nvsipl_camera / nvsipl_multicast / PMIC）与 `normalize_division()`：把 AI 返回的类别别名归一化、去掉器件名编号前缀、同名器件合并、过滤非输入文件与重复文件，AI 漏掉或类别无法识别的文件统一进入 `unassigned_files`
+- **`backend/app/ai/prompts/unit_module_division.py`** — 新增三级划分提示词：第一级固定类别、第二级根据文件名 / 目录推断器件型号（如 cdi_imx728.c → imx728v3）、第三级原样输出文件相对路径；只传路径 / 文件名 / 语言，不传源码内容
+- **`backend/app/ai/service.py`** — 新增 `divide_unit_modules()`：调用模型输出严格 JSON，按文件清单归一化后返回；按文件数估算输出 token 预算，结果写入 AICache，`force_refresh=True` 时跳过缓存
+- **`backend/app/ai/prompts/registry.py`** — 注册 `unit_module_division` 提示词功能，可在「AI 配置 → 提示词配置」中查看 / 自定义
+- **`backend/app/api/casegen_routes.py`** — 新增 `POST /api/casegen/unit-test/divide-modules`：校验选中文件均在源码目录内（拒绝绝对路径与 `..` 越界）、过滤扫描后已失效的文件，单次最多 300 个文件；AI 未启用或调用失败时返回明确错误
+- **`frontend/src/types/casegen.ts` / `frontend/src/api/casegenApi.ts`** — 新增 `UNIT_MODULE_CATEGORIES`、三级划分结果类型与 `divideUnitModules()` API
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 勾选文件后新增「Module 划分」步骤：一键调用 AI 划分或手动创建空白划分；按 `1 / 1.1 / 1.1.1` 展示三级结构，支持重命名器件、修改器件所属第一级类别、新增 / 删除器件、文件在器件之间移动、移出到未分配、未分配文件归入器件；重新 AI 划分需确认（会覆盖手动调整）；勾选变化时自动裁剪 / 补充划分中的文件
+- **`backend/tests/test_unit_module_division.py`** — 新增测试：类别别名与器件编号归一化、重复文件 / 非法类别 / 空器件处理、AIService 调用与缓存、划分接口的路径校验与文件数上限
+- **`backend/tests/test_ai_prompts.py`** — 提示词注册表断言补充 `unit_module_division`
 
 ---
 

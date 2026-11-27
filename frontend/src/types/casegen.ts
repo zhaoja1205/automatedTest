@@ -636,6 +636,55 @@ export interface SourceScanResult {
   languages: SourceLanguageStat[]
 }
 
+/** 单元测试用例：Module 划分的第一级固定类别（顺序即展示编号） */
+export const UNIT_MODULE_CATEGORIES = [
+  'Serializer',
+  'Deserializer',
+  'EEPROM',
+  'CameraModule',
+  'nvsipl_camera',
+  'nvsipl_multicast',
+  'PMIC',
+] as const
+
+/** 单元测试用例：参与 Module 划分的文件元数据（接口返回，不含大小 / 行数） */
+export interface UnitModuleSourceFile {
+  relative_path: string
+  name: string
+  language: string
+}
+
+/** 单元测试用例：第二级器件 */
+export interface UnitModuleDevice {
+  name: string
+  files: string[]
+}
+
+/** 单元测试用例：第一级类别及其下的器件 */
+export interface UnitModuleCategory {
+  category: string
+  devices: UnitModuleDevice[]
+}
+
+/** 单元测试用例：AI 三级 Module 划分结果 */
+export interface UnitModuleDivisionResult {
+  /** 被测源码目录绝对路径 */
+  directory: string
+  /** 第一级固定类别清单 */
+  categories: string[]
+  modules: UnitModuleCategory[]
+  /** 未归属到任何器件的文件（相对路径） */
+  unassigned_files: string[]
+  /** 参与划分的文件元数据 */
+  files: UnitModuleSourceFile[]
+  /** 扫描后已不存在、未参与划分的文件 */
+  invalid_files: string[]
+  file_count: number
+  _model?: string
+  _tokens?: number
+  _from_cache?: boolean
+}
+
 /** 生成出的测试用例 */
 export interface GeneratedCase {
   key: string

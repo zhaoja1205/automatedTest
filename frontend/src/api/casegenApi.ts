@@ -6,6 +6,7 @@ import type {
   PlatformConfigParseResult,
   SensorConfigParseResult,
   SourceScanResult,
+  UnitModuleDivisionResult,
 } from '../types/casegen'
 
 /** 读取并解析平台配置文件（predev_mixgroup_platform.json） */
@@ -36,6 +37,19 @@ export const scanSourceDirectory = (path: string) =>
     '/casegen/unit-test/source-scan',
     { path },
     { timeout: 60000 },
+  )
+
+/** 把选中的被测文件交给 AI 划分三级 Module（类别 → 器件 → 文件） */
+export const divideUnitModules = (data: {
+  directory: string
+  files: string[]
+  /** 点击「重新划分」时跳过 AI 结果缓存 */
+  force_refresh?: boolean
+}) =>
+  api.post<UnitModuleDivisionResult>(
+    '/casegen/unit-test/divide-modules',
+    data,
+    { timeout: 180000 },
   )
 
 /** 导出请求体 */

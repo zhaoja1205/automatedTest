@@ -23,6 +23,7 @@ from app.core.test_case import AIConfig  # noqa: E402
 REQUIRED_KEYS = {
     "judge", "analyze", "report", "step_parse", "step_rewrite",
     "req_parse", "arch_design", "bug_description", "statistics",
+    "unit_module_division",
 }
 
 

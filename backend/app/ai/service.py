@@ -28,6 +28,8 @@ from .prompts import arch_design as arch_design_prompt
 from .prompts import bug_description as bug_description_prompt
 from .prompts import statistics as statistics_prompt
 from .prompts import func_brief as func_brief_prompt
+from .prompts import unit_module_division as unit_module_division_prompt
+from app.core.unit_modules import normalize_division
 
 # 兼容旧配置中的供应商名，统一映射到协议
 _PROTOCOL_ALIASES = {
@@ -848,6 +850,78 @@ class AIService:
         }
         if errors:
             result["_errors"] = errors
+        return result
+
+    # ------------------------------------------------------------------
+    # 单元测试用例：AI 划分三级 Module
+    # ------------------------------------------------------------------
+    async def divide_unit_modules(
+        self,
+        files: list[dict],
+        *,
+        force_refresh: bool = False,
+    ) -> dict:
+        """把被测代码文件划分成「类别 → 器件 → 文件」三级结构。
+
+        files: [{"relative_path": str, "name": str, "language": str}, ...]
+        返回 ``{"modules": [...], "unassigned_files": [...], _model, _tokens}``；
+        AI 不可用或调用失败时返回 ``{"_error": "原因"}``。
+        ``force_refresh=True`` 时跳过缓存（用户点击「重新划分」）。
+        """
+        if not self.enabled:
+            return {"_error": "AI 功能未启用"}
+        if self.provider is None:
+            return {"_error": "Provider 未就绪（缺少 API Key？）"}
+        if not files:
+            return {"_error": "文件列表为空"}
+
+        system_prompt = self._system_prompt(
+            "unit_module_division", unit_module_division_prompt.SYSTEM_PROMPT
+        )
+
+        paths = sorted(str(file.get("relative_path") or "") for file in files)
+        cache_key_parts = (
+            "unit_module_division_v1",
+            hashlib.sha1(
+                json.dumps(paths, ensure_ascii=False).encode("utf-8")
+            ).hexdigest(),
+            self._prompt_cache_tag(
+                "unit_module_division", unit_module_division_prompt.SYSTEM_PROMPT
+            ),
+        )
+        if not force_refresh:
+            cached = self._cache.get(*cache_key_parts)
+            if cached:
+                cached["_from_cache"] = True
+                return cached
+
+        user_msg = unit_module_division_prompt.build_division_prompt(files)
+        # 文件越多输出越长；按文件数估算输出预算，上限 8192
+        max_tokens = min(8192, max(2048, 1024 + len(files) * 24))
+        resp = await self.provider.complete(
+            system_prompt=system_prompt,
+            user_prompt=user_msg,
+            temperature=0.1,
+            max_tokens=max_tokens,
+        )
+        if not resp.ok:
+            return {"_error": f"API 调用失败: {resp.error}"}
+
+        parsed = self._parse_json_response(resp.content)
+        if not parsed:
+            return {"_error": f"JSON 解析失败，原始内容: {resp.content[:200]}"}
+
+        normalized = normalize_division(parsed, [f["relative_path"] for f in files])
+        if not normalized["modules"]:
+            return {"_error": "AI 未能划分出任何 Module，请重试或改用手动划分"}
+
+        result = {
+            **normalized,
+            "_source": "ai",
+            "_model": resp.model,
+            "_tokens": resp.input_tokens + resp.output_tokens,
+        }
+        self._cache.set(*cache_key_parts, value=result)
         return result
 
     # ------------------------------------------------------------------

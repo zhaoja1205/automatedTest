@@ -12,11 +12,24 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from app.core.config_store import ConfigStore
+from app.core.test_case import AIConfig
+from app.core.unit_modules import UNIT_MODULE_CATEGORIES
+
 router = APIRouter()
 
 # 配置文件路径为相对路径时，相对于 backend/ 目录解析
 _BACKEND_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 _MAX_CONFIG_BYTES = 5 * 1024 * 1024
+
+_global_config_store = ConfigStore(base_dir="runtime")
+
+
+def _get_ai_service():
+    """按全局 AI 配置创建 AIService（与 ASPICE 模块共用同一份配置）。"""
+    from app.ai.service import AIService
+    ai_config = _global_config_store.load("ai_config", AIConfig, AIConfig())
+    return AIService(ai_config.model_dump())
 
 
 class ParsePlatformConfigRequest(BaseModel):
@@ -790,6 +803,8 @@ _MAX_LINE_COUNT_BYTES = 20 * 1024 * 1024    # 超过 20MB 的文件不统计行�
 _MAX_TOTAL_LINE_COUNT_BYTES = 200 * 1024 * 1024  # 单次扫描用于统计行数的读取总量上限
 _LINE_COUNT_CHUNK_BYTES = 1024 * 1024
 
+_MAX_DIVIDE_FILES = 300                     # 单次 AI 划分的最大文件数（控制 token 消耗）
+
 
 def _resolve_source_dir(path: str) -> str:
     """把用户输入的源码目录解析为绝对路径；相对路径相对于 backend/ 目录。"""
@@ -930,6 +945,107 @@ async def scan_unit_test_source_directory(req: ScanSourceDirectoryRequest):
     # 目录遍历与行数统计是同步 I/O，放到线程池避免阻塞事件循环
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, _scan_source_directory, root)
+
+
+# ============================================================================
+# 单元测试用例：AI 划分三级 Module（类别 → 器件 → 文件）
+# ============================================================================
+
+class DivideUnitModulesRequest(BaseModel):
+    """把选中的被测文件交给 AI 划分 Module。"""
+    directory: str
+    files: list[str] = []
+    # 用户点击「重新划分」时跳过缓存
+    force_refresh: bool = False
+
+
+def _collect_divide_files(root: str, files: list[str]) -> tuple[list[dict], list[str]]:
+    """校验前端传来的相对路径，返回可参与划分的文件与已失效的文件。
+
+    - 绝对路径或包含 ``..`` 的路径直接拒绝，避免越界读取
+    - 扫描后被删除 / 改名的文件不参与划分，作为 invalid 返回给前端提示
+    """
+    valid: list[dict] = []
+    invalid: list[str] = []
+    seen: set[str] = set()
+
+    for raw in files:
+        relative = str(raw or "").strip().replace("\\", "/")
+        if not relative:
+            continue
+        if os.path.isabs(relative) or ".." in relative.split("/"):
+            raise HTTPException(status_code=400, detail=f"非法的文件路径: {raw}")
+
+        relative = os.path.normpath(relative).replace(os.sep, "/")
+        if relative in seen:
+            continue
+        seen.add(relative)
+
+        abs_path = os.path.abspath(os.path.join(root, relative))
+        try:
+            inside = os.path.commonpath([root, abs_path]) == root
+        except ValueError:
+            inside = False
+        if not inside:
+            raise HTTPException(status_code=400, detail=f"文件路径越界: {raw}")
+        if not os.path.isfile(abs_path):
+            invalid.append(relative)
+            continue
+
+        extension = os.path.splitext(relative)[1].lower()
+        valid.append({
+            "relative_path": relative,
+            "name": os.path.basename(relative),
+            "language": _SOURCE_LANGUAGE_BY_EXT.get(extension, ""),
+        })
+
+    return valid, invalid
+
+
+@router.post("/unit-test/divide-modules")
+async def divide_unit_test_modules(req: DivideUnitModulesRequest):
+    """调用 AI 把选中的被测文件划分为「固定类别 → 器件 → 文件」三级结构。"""
+    root = _resolve_source_dir(req.directory)
+    valid_files, invalid_files = _collect_divide_files(root, req.files)
+    if not valid_files:
+        raise HTTPException(status_code=400, detail="请先选择被测代码文件")
+    if len(valid_files) > _MAX_DIVIDE_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"一次最多划分 {_MAX_DIVIDE_FILES} 个文件，"
+                f"当前选了 {len(valid_files)} 个，请缩小选择范围"
+            ),
+        )
+
+    ai_service = _get_ai_service()
+    if not ai_service.enabled:
+        raise HTTPException(
+            status_code=400,
+            detail="AI 功能未启用，请先在「AI 配置」中开启",
+        )
+
+    result = await ai_service.divide_unit_modules(
+        valid_files, force_refresh=req.force_refresh
+    )
+    if result.get("_error"):
+        raise HTTPException(
+            status_code=502,
+            detail=f"AI 划分失败: {result['_error']}",
+        )
+
+    return {
+        "directory": root,
+        "categories": list(UNIT_MODULE_CATEGORIES),
+        "modules": result.get("modules", []),
+        "unassigned_files": result.get("unassigned_files", []),
+        "files": valid_files,
+        "invalid_files": invalid_files,
+        "file_count": len(valid_files),
+        "_model": result.get("_model", ""),
+        "_tokens": result.get("_tokens", 0),
+        "_from_cache": bool(result.get("_from_cache", False)),
+    }
 
 
 @router.get("/download/{filename}")
