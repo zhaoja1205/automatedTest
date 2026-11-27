@@ -7,6 +7,19 @@
 
 ---
 
+## [未发布] — 2026-11-27 — 单元测试用例新增测试目录模板生成
+
+### 新增 — 指定测试目录，按 Module 划分为每个源文件生成固定测试模板
+
+- **`backend/app/templates/unit_test/`** — 新增项目内置的单元测试脚手架资源：`gtest/`（GoogleTest 头文件与 `libgtest.a` / `libgtest_main.a`）、`lcov/`（覆盖率工具）各保存一份，生成测试目录时复制到目标根目录的 `tools/` 下；同时保存固定模板 `Makefile.template`、`run.sh.template`，以及仅作后续参考、不再复制的 `stubs/`（mock 控制、SIPL / NVOS / log 头文件 shadow 模板）
+- **`backend/app/api/casegen_routes.py`** — 新增 `POST /api/casegen/unit-test/generate-scaffold`：接收源码目录、用户指定的测试目录与当前三级 Module 划分，按 `1_类别 / 1.1_器件 / 1.1.1_源文件` 生成嵌套测试目录；每个源文件目录包含 `mirror/`（源文件及同目录同主文件名头文件）、`Makefile`、空白的 `test_源文件名.cpp`、`AI_PROMPT.md`、空的 `stubs/`、空的 `doc/`、`run.sh`（依次执行 build / gtest / coverage）；测试目录根另生成一份 `AI_PROMPT.md` 总览提示词。提示词写入源码项目根目录、被测文件路径、头文件查找与直接拷贝要求、stubs 建桩要求、尽可能高覆盖率要求，以及每个用例固定的 `CASE_BEGIN` / `CASE_END` 注释字段格式；`Makefile` 与 `run.sh` 把 gtest XML、执行日志、覆盖率 summary / HTML 等测试产物统一写入 `doc/`；校验文件均在源码目录内、每个文件只归入一个器件、所有选中文件均已分配，测试目录不能位于源码目录内部；单次最多 300 个源文件；已存在文件一律跳过，避免覆盖后续补充的 gtest 代码或模板调整。SDK / 项目特有的头文件路径不在页面配置，构建时通过 `EXTRA_INCLUDES` / `EXTRA_DEFINES` 传入或直接修改生成的 Makefile
+- **`frontend/src/types/casegen.ts` / `frontend/src/api/casegenApi.ts`** — 新增 `UnitTestScaffoldItem` / `UnitTestScaffoldResult` 类型与 `generateUnitTestScaffold()` API，结果包含 `prompt_file` / `doc_directory`
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 向导新增第 4 步「生成测试目录」：输入测试目录路径，展示按 Module 编号展开的生成计划（每个源文件一行），未分配文件时阻止生成；生成后展示测试目录、目录数 / 新建 / 跳过文件数、内置工具复制状态、根目录 / 单文件 AI 提示词及每个源文件的目标目录；说明中注明 `AI_PROMPT.md`、`stubs/` 为空、测试产物写入 `doc/`；测试目录与生成结果一并写入 sessionStorage 与草稿箱
+- **`frontend/src/utils/casegen/unitStorage.ts` / `frontend/src/components/casegen/UnitDraftBox.tsx`** — 快照新增 `testDirectory` / `scaffoldResult`，步骤数更新为 4，草稿摘要显示已生成的测试目录数量与测试目录路径
+- **`backend/tests/test_unit_test_scaffold.py`** — 新增测试：三级编号目录、mirror 源文件与同主文件名头文件、Makefile / 空白 test / 单文件与根目录 AI_PROMPT.md / 空 stubs / doc 目录 / run.sh / tools 复制、提示词包含源码路径与固定字段格式、测试产物路径、重复生成不覆盖用户内容、接口生成与测试目录越界拒绝
+
+---
+
 ## [未发布] — 2026-11-27 — 单元测试用例改为向导流程并新增草稿箱与自动保存
 
 ### 变更 — 单元测试用例按步骤推进

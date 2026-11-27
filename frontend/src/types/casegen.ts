@@ -712,6 +712,45 @@ export interface UnitDivisionInfo {
   invalidFiles: string[]
 }
 
+/** 单元测试用例：为单个源文件生成的测试目录信息 */
+export interface UnitTestScaffoldItem {
+  category: string
+  category_number: number
+  device: string
+  device_number: string
+  file: string
+  file_number: string
+  /** 测试目录，相对测试目录根（例如 `1_Serializer/1.1_imx728v3/1.1.1_cdi_imx728`） */
+  test_directory: string
+  /** mirror 下已复制的源文件 / 头文件（相对测试目录根） */
+  mirror_files: string[]
+  test_file: string
+  /** 交给 AI 工具的单文件提示词，相对测试目录根 */
+  prompt_file: string
+  makefile: string
+  stubs_directory: string
+  /** 测试输出产物目录（gtest XML / 日志 / 覆盖率报告），相对测试目录根 */
+  doc_directory: string
+  script: string
+}
+
+/** 单元测试用例：固定测试目录模板生成结果 */
+export interface UnitTestScaffoldResult {
+  test_directory: string
+  /** 测试目录根下的总览提示词，相对测试目录根 */
+  prompt_file: string
+  source_directory: string
+  categories: string[]
+  directory_count: number
+  file_count: number
+  tools_directory: string
+  tools_copied: boolean
+  tools_file_count: number
+  created_files: string[]
+  skipped_files: string[]
+  items: UnitTestScaffoldItem[]
+}
+
 /** 生成出的测试用例 */
 export interface GeneratedCase {
   key: string

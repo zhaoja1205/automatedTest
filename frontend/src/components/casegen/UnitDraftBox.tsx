@@ -35,7 +35,10 @@ function describeDraft(data: UnitAutoSaveData): string {
     deviceCount += category.devices.length
   }
   const directory = data.scanResult?.path || data.path || '未选择目录'
-  return `步骤 ${step}/${UNIT_GEN_STEP_COUNT} · 识别 ${scanned} 个文件 · 已选 ${selected} 个 · ${deviceCount} 个器件\n${directory}`
+  const scaffold = data.scaffoldResult
+    ? ` · 已生成 ${data.scaffoldResult.directory_count} 个测试目录`
+    : ''
+  return `步骤 ${step}/${UNIT_GEN_STEP_COUNT} · 识别 ${scanned} 个文件 · 已选 ${selected} 个 · ${deviceCount} 个器件${scaffold}\n${directory}${data.testDirectory ? `\n测试目录：${data.testDirectory}` : ''}`
 }
 
 export default function UnitDraftBox({ currentData, onRestore, onSaveCallback }: Props) {

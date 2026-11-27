@@ -9,6 +9,7 @@ import type {
   SourceScanResult,
   UnitDivisionInfo,
   UnitEditableDivision,
+  UnitTestScaffoldResult,
 } from '../../types/casegen'
 
 const STORAGE_KEYS = {
@@ -17,7 +18,7 @@ const STORAGE_KEYS = {
 } as const
 
 /** 向导步骤数，草稿摘要里显示「步骤 x/N」 */
-export const UNIT_GEN_STEP_COUNT = 3
+export const UNIT_GEN_STEP_COUNT = 4
 
 /** 单元测试用例页面的一次完整状态快照（自动保存与草稿共用） */
 export interface UnitAutoSaveData {
@@ -36,6 +37,10 @@ export interface UnitAutoSaveData {
   /** 可编辑的三级 Module 划分 */
   division: UnitEditableDivision | null
   divisionInfo: UnitDivisionInfo | null
+  /** 用户指定的测试目录（生成固定模板的目标路径） */
+  testDirectory: string
+  /** 最近一次生成测试目录的结果 */
+  scaffoldResult: UnitTestScaffoldResult | null
   timestamp: number
 }
 

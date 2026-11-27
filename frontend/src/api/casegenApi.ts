@@ -7,6 +7,7 @@ import type {
   SensorConfigParseResult,
   SourceScanResult,
   UnitModuleDivisionResult,
+  UnitTestScaffoldResult,
 } from '../types/casegen'
 
 /** 读取并解析平台配置文件（predev_mixgroup_platform.json） */
@@ -50,6 +51,27 @@ export const divideUnitModules = (data: {
     '/casegen/unit-test/divide-modules',
     data,
     { timeout: 180000 },
+  )
+
+/**
+ * 按当前三级 Module 划分，为每个源文件生成固定测试目录模板。
+ * 只复制固定模板（tools / mirror / Makefile / 空白 gtest 文件 / stubs / run.sh），
+ * 不分析源码内容；已存在的文件不会被覆盖。
+ */
+export const generateUnitTestScaffold = (data: {
+  source_directory: string
+  test_directory: string
+  modules: Array<{
+    category: string
+    devices: Array<{ name: string; files: string[] }>
+  }>
+  files: string[]
+  unassigned_files?: string[]
+}) =>
+  api.post<UnitTestScaffoldResult>(
+    '/casegen/unit-test/generate-scaffold',
+    data,
+    { timeout: 300000 },
   )
 
 /** 导出请求体 */

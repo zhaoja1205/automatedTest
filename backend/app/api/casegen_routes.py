@@ -7,6 +7,8 @@
 import asyncio
 import json
 import os
+import re
+import shutil
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException
@@ -14,7 +16,11 @@ from pydantic import BaseModel
 
 from app.core.config_store import ConfigStore
 from app.core.test_case import AIConfig
-from app.core.unit_modules import UNIT_MODULE_CATEGORIES
+from app.core.unit_modules import (
+    UNIT_MODULE_CATEGORIES,
+    canonical_category,
+    strip_device_numbering,
+)
 
 router = APIRouter()
 
@@ -1046,6 +1052,579 @@ async def divide_unit_test_modules(req: DivideUnitModulesRequest):
         "_tokens": result.get("_tokens", 0),
         "_from_cache": bool(result.get("_from_cache", False)),
     }
+
+
+# ============================================================================
+# 单元测试用例：按 Module 划分生成固定测试目录模板
+# ============================================================================
+
+class UnitTestScaffoldDevice(BaseModel):
+    """Module 第二级：器件名称与归属该器件的源文件相对路径。"""
+    name: str = ""
+    files: list[str] = []
+
+
+class UnitTestScaffoldCategory(BaseModel):
+    """Module 第一级：固定类别与器件列表。"""
+    category: str
+    devices: list[UnitTestScaffoldDevice] = []
+
+
+class GenerateUnitTestScaffoldRequest(BaseModel):
+    """按当前三级 Module 划分为每个源文件生成固定测试目录模板。"""
+    source_directory: str
+    test_directory: str
+    modules: list[UnitTestScaffoldCategory] = []
+    # 本次扫描中所有被选中的文件，用于校验每个文件都已归入器件
+    files: list[str] = []
+    unassigned_files: list[str] = []
+
+
+_TEMPLATE_ROOT = os.path.join(_BACKEND_ROOT, "app", "templates", "unit_test")
+_MAX_SCAFFOLD_FILES = _MAX_DIVIDE_FILES
+_SCAFFOLD_HEADER_EXTS = (".h", ".hpp", ".hh", ".hxx", ".cuh", ".inl")
+_UNSAFE_PATH_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def _sanitize_path_component(value: str, fallback: str, max_length: int = 80) -> str:
+    """把器件名 / 文件名转成安全的目录名，保留中文与字母数字。"""
+    text = _UNSAFE_PATH_CHARS.sub("_", (value or "").strip())
+    text = re.sub(r"\s+", "_", text)
+    text = text.strip(" ._")
+    return text[:max_length] or fallback
+
+
+def _relative_posix(root: str, path: str) -> str:
+    return os.path.relpath(path, root).replace(os.sep, "/")
+
+
+def _resolve_test_dir(path: str) -> str:
+    """解析用户指定的测试目录；不存在时校验最近存在的父目录可写。"""
+    raw = (path or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="请提供测试目录路径")
+
+    target = os.path.expanduser(raw)
+    if not os.path.isabs(target):
+        target = os.path.join(_BACKEND_ROOT, target)
+    target = os.path.abspath(target)
+
+    if os.path.exists(target):
+        if not os.path.isdir(target):
+            raise HTTPException(status_code=400, detail=f"测试目录不是文件夹: {target}")
+        if not os.access(target, os.W_OK):
+            raise HTTPException(status_code=403, detail=f"没有权限写入测试目录: {target}")
+        return target
+
+    parent = os.path.dirname(target)
+    while parent and not os.path.exists(parent):
+        next_parent = os.path.dirname(parent)
+        if next_parent == parent:
+            break
+        parent = next_parent
+    if not os.path.isdir(parent):
+        raise HTTPException(status_code=400, detail=f"测试目录的上级目录不存在: {parent}")
+    if not os.access(parent, os.W_OK):
+        raise HTTPException(status_code=403, detail=f"没有权限创建测试目录: {target}")
+    return target
+
+
+def _copy_file_if_absent(src: str, dst: str) -> bool:
+    """复制文件；目标已存在时跳过，避免覆盖用户后续补充的 gtest / stub 内容。"""
+    if os.path.exists(dst):
+        return False
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    shutil.copy2(src, dst)
+    return True
+
+
+def _copy_tree_if_absent(
+    src: str,
+    dst: str,
+    test_root: str,
+    created: list[str],
+    skipped: list[str],
+) -> None:
+    """递归复制目录，逐文件跳过已存在目标，并记录相对测试根目录的路径。"""
+    if not os.path.isdir(src):
+        raise RuntimeError(f"模板资源缺失: {src}")
+    os.makedirs(dst, exist_ok=True)
+    for entry in sorted(os.scandir(src), key=lambda item: item.name):
+        src_path = entry.path
+        dst_path = os.path.join(dst, entry.name)
+        if entry.is_dir(follow_symlinks=False):
+            _copy_tree_if_absent(src_path, dst_path, test_root, created, skipped)
+            continue
+        relative = _relative_posix(test_root, dst_path)
+        if os.path.exists(dst_path):
+            skipped.append(relative)
+            continue
+        os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+        shutil.copy2(src_path, dst_path)
+        created.append(relative)
+
+
+def _write_text_if_absent(path: str, content: str, test_root: str,
+                          created: list[str], skipped: list[str]) -> None:
+    relative = _relative_posix(test_root, path)
+    if os.path.exists(path):
+        skipped.append(relative)
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "x", encoding="utf-8", newline="\n") as handle:
+        handle.write(content)
+    created.append(relative)
+
+
+def _same_stem_headers(source_path: str) -> list[str]:
+    """返回与源文件同目录、同主文件名的头文件（不含源文件自身）。"""
+    base, extension = os.path.splitext(source_path)
+    if extension.lower() in _SCAFFOLD_HEADER_EXTS:
+        return []
+    headers: list[str] = []
+    for header_ext in _SCAFFOLD_HEADER_EXTS:
+        candidate = base + header_ext
+        if os.path.isfile(candidate):
+            headers.append(candidate)
+    return headers
+
+
+def _build_unit_test_root_prompt(
+    root: str,
+    test_root: str,
+    items: list[dict],
+) -> str:
+    """生成测试目录根下的总览提示词，用于一次驱动多个源文件的 AI 生成任务。"""
+    rows = "\n".join(
+        f"| {index} | {item['category']} | {item['device']} | {item['file']} | "
+        f"`{item['test_directory']}` |"
+        for index, item in enumerate(items, start=1)
+    )
+    return f"""# 单元测试用例生成任务总览
+
+你是熟悉 GoogleTest、C/C++ 单元测试、桩（stub/mock）设计和覆盖率分析的测试工程师。
+本测试目录需要为下列被测源文件生成单元测试。请按子目录逐个执行，不要跳过。
+
+- 源码项目根目录（查找依赖和头文件时使用）：`{root}`
+- 测试目录根：`{test_root}`
+- 内置工具链：`{test_root}/tools/gtest`、`{test_root}/tools/lcov`
+
+## 执行方式
+
+1. 依次进入下表每个测试目录，阅读并严格遵守该目录内的 `AI_PROMPT.md`。
+2. 按提示词要求从源码项目根目录查找并复制所需头文件，不依赖源码项目路径参与构建。
+3. 在对应 `stubs/` 中按需添加桩，在 `test_*.cpp` 中生成尽可能高覆盖率的 gtest 用例。
+4. 每个 `TEST` / `TEST_F` 上方必须按子目录提示词中的固定 `CASE_BEGIN` / `CASE_END` 字段格式添加注释，便于后续程序解析。
+5. 每个目录执行 `bash run.sh`，确认 build、gtest、coverage 全部成功，覆盖率尽可能高。
+6. 只修改各测试目录内的测试代码、stubs 和必要的 Makefile include 配置；不要修改源码项目或 `mirror/` 中的生产代码。
+
+## 源文件任务列表
+
+| # | Module | Device | Source | Test directory |
+| --- | --- | --- | --- | --- |
+{rows}
+"""
+
+
+def _build_unit_test_ai_prompt(
+    root: str,
+    test_root: str,
+    test_dir: str,
+    plan: dict,
+) -> str:
+    """生成交给 AI 工具的单文件单元测试提示词。
+
+    提示词只描述任务与约束：源项目路径供 AI 查找并拷贝依赖头文件，
+    生成的测试代码不得依赖源码项目路径构建。
+    """
+    source_abs = plan["source_path"]
+    source_name = plan["source_name"]
+    source_stem = plan["source_stem"]
+    source_relative = plan["file"].replace(os.sep, "/")
+    test_dir_abs = test_dir.replace(os.sep, "/")
+    test_root_abs = test_root.replace(os.sep, "/")
+
+    return f"""# 单元测试用例生成提示词
+
+你是一名熟悉 GoogleTest、C/C++ 单元测试、桩（stub/mock）设计和覆盖率分析的测试工程师。
+请在当前测试目录内，为下面这个被测源文件编写尽可能高覆盖率的 gtest 单元测试，并保证可以直接构建执行。
+
+## 1. 任务上下文
+
+- 源码项目根目录（查找依赖和头文件时使用）：`{root}`
+- 被测源文件在源码项目中的路径：`{source_abs}`
+- 被测源文件相对源码项目根目录的路径：`{source_relative}`
+- 被测源文件在本测试目录的 mirror 副本：`{test_dir_abs}/mirror/{source_name}`
+- 目标测试文件：`{test_dir_abs}/test_{source_stem}.cpp`（当前为空）
+- 桩 / mock 目录：`{test_dir_abs}/stubs/`（当前为空）
+- Makefile：`{test_dir_abs}/Makefile`
+- 构建 / 执行脚本：`{test_dir_abs}/run.sh`
+- 测试产物目录：`{test_dir_abs}/doc/`
+- 内置工具链：`{test_root_abs}/tools/gtest`、`{test_root_abs}/tools/lcov`
+- 被测源文件 mirror 副本必须保持原样，不要修改其业务代码。
+
+## 2. 工作步骤
+
+1. 阅读被测源文件、同目录头文件以及调用链，识别所有函数、分支、循环、错误返回和边界条件。
+2. 根据源文件中的 `#include` 和实际调用关系，在源码项目根目录 `{root}` 下查找需要的头文件。**构建时需要的头文件要直接复制到本测试目录内**，不能依赖源码项目路径参与编译（gtest / lcov 工具除外）：
+   - 能直接使用的真实头文件优先复制；保持 `#include` 中出现的相对路径结构，必要时复制到 `stubs/` 或 `mirror/`。
+   - 如果新增了 include 根目录，请在 Makefile 的 `EXTRA_INCLUDES` / `INCLUDES` 中补充对应的 `-I` 参数。
+   - 只有确实无法在 host 环境编译的 SDK / OS / 硬件头文件，才在 `stubs/` 中建立同名 shadow 头文件。
+3. 对外部依赖（硬件寄存器、OS 调用、SDK、其他模块函数、全局状态等）在 `stubs/` 中编写最小可用桩。桩的函数签名要与真实头文件一致，并尽量做到返回值、输出参数和调用次数可控。Makefile 默认编译 `stubs/*.c`；如果新增子目录或需要额外源文件，请同步完善 `MOCK_SRCS`。
+4. 在 `test_{source_stem}.cpp` 中编写 gtest 用例。每个用例只验证一个明确行为，使用有效的 `EXPECT_*` / `ASSERT_*` 断言，不写空测试，不依赖真实硬件、网络、sleep 或不确定的时序。
+5. 执行 `bash run.sh`，根据 `doc/build.log`、`doc/test_execution.log`、`doc/test_results.xml` 和 `doc/coverage_summary.txt` 修复编译 / 链接 / 断言问题，并迭代补充用例，直到全部测试通过且覆盖率尽可能高。
+6. 覆盖率要求：尽量覆盖行覆盖、函数覆盖和分支覆盖。至少考虑正常路径、边界值（0 / 1 / 最大值 / 最小值）、空指针、非法参数、错误码、失败分支、循环 0 次 / 1 次 / 多次、提前返回和资源释放路径。不要通过跳过测试、空断言或伪造输出提高覆盖率。
+
+## 3. 每个用例必须带固定格式注释
+
+每个 `TEST` / `TEST_F` **正上方**必须写一个完整的 `CASE_BEGIN` / `CASE_END` 注释块。字段顺序和字段名不能改，每行只写一个字段，值必须是单行；缺失或不适用时填 `N/A`。后续程序会按这个格式解析，因此不要省略字段、不要合并字段、不要在块内写其他内容。
+
+```cpp
+// CASE_BEGIN
+// Case 序号: 1
+// 详细设计ID: N/A
+// Unit: {source_name}
+// Function: <被测函数名>
+// Test Suite: <测试套件名>
+// Test Case: <测试用例名>
+// 测试用例设计方法: <等价类划分 / 边界值分析 / 错误推测 / 白盒覆盖 等>
+// 测试方法: <单元测试 / 白盒测试 / 桩测试 等>
+// 测试先决条件: <前置条件，单行>
+// 测试环境: <host gtest + stubs 等>
+// Case Type: <正常 / 边界 / 异常 / 错误处理 等>
+// Priority: <P0 / P1 / P2 等>
+// Test Input: <输入数据，单行；必要时用 \\n 表示换行>
+// Expected Result: <预期结果，单行；必要时用 \\n 表示换行>
+// CASE_END
+TEST_F(ExampleSuite, ExampleCase) {{
+    // ...
+}}
+```
+
+- `Case 序号` 在同一文件中从 1 开始递增，必须唯一。
+- 如果本次任务用户提供了详细设计文档（例如给出了路径或编号），请先阅读并把每个用例映射到对应的详细设计ID；未提供时统一填 `N/A`。
+- `Unit` 填被测源文件名，例如 `{source_name}`。
+- `Test Suite` 与 `Test Case` 要能唯一定位该用例，建议与实际的 `TEST` / `TEST_F` 名称一致。
+- `Test Input` 和 `Expected Result` 如果包含换行，请用字面量 `\\n` 转义，保证字段仍然只有一行。
+
+## 4. 修改范围
+
+- 只修改本测试目录内的 `test_{source_stem}.cpp`、`stubs/`、必要的 include 路径和 Makefile 编译参数。
+- 不要修改 `mirror/{source_name}` 中的生产代码，不要修改源码项目中的任何文件。
+- 不要删除 `doc/` 产物，不要改动 `tools/` 工具链。
+- 完成后运行 `bash run.sh`，确认 build、gtest、coverage 全部成功，并把关键结论写入最终回复。
+"""
+
+
+def _render_template(name: str, replacements: dict[str, str]) -> str:
+    template_path = os.path.join(_TEMPLATE_ROOT, name)
+    try:
+        with open(template_path, "r", encoding="utf-8") as handle:
+            content = handle.read()
+    except OSError as exc:
+        raise RuntimeError(f"读取模板失败 {template_path}: {exc}") from exc
+    for key, value in replacements.items():
+        content = content.replace("{{" + key + "}}", value)
+    return content
+
+
+def _normalize_scaffold_file(root: str, raw: str) -> str:
+    """校验单个源文件相对路径并返回规范化形式，文件不存在时报 400。"""
+    valid, invalid = _collect_divide_files(root, [raw])
+    if invalid:
+        raise HTTPException(
+            status_code=400,
+            detail=f"源文件在扫描后已不存在，无法生成测试目录: {invalid[0]}",
+        )
+    if not valid:
+        raise HTTPException(status_code=400, detail=f"非法的源文件路径: {raw}")
+    return valid[0]["relative_path"]
+
+
+def _plan_scaffold_modules(
+    root: str,
+    modules: list[UnitTestScaffoldCategory],
+    selected_files: list[str],
+    unassigned_files: list[str],
+) -> list[dict]:
+    """校验三级划分，返回每个已分配源文件的测试目录生成计划。"""
+    if not modules:
+        raise HTTPException(status_code=400, detail="请先完成 Module 划分，再生成测试目录")
+    if unassigned_files:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"还有 {len(unassigned_files)} 个文件未归入器件，"
+                "请先在「Module 划分」中处理未分配文件"
+            ),
+        )
+
+    selected: set[str] = set()
+    invalid_selected: list[str] = []
+    if selected_files:
+        valid_selected, invalid_selected = _collect_divide_files(root, selected_files)
+        if invalid_selected:
+            raise HTTPException(
+                status_code=400,
+                detail=f"以下文件在扫描后已不存在: {', '.join(invalid_selected[:5])}",
+            )
+        selected = {item["relative_path"] for item in valid_selected}
+    if len(selected) > _MAX_SCAFFOLD_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"一次最多为 {_MAX_SCAFFOLD_FILES} 个源文件生成测试目录，"
+                f"当前选了 {len(selected)} 个，请缩小选择范围"
+            ),
+        )
+
+    plans: list[dict] = []
+    assigned: set[str] = set()
+    seen_categories: set[str] = set()
+    for category_item in modules:
+        category = canonical_category(category_item.category)
+        if not category:
+            raise HTTPException(
+                status_code=400,
+                detail=f"未知的 Module 类别: {category_item.category}",
+            )
+        if category in seen_categories:
+            raise HTTPException(status_code=400, detail=f"Module 类别重复: {category}")
+        seen_categories.add(category)
+        category_number = UNIT_MODULE_CATEGORIES.index(category) + 1
+
+        for device_index, device_item in enumerate(category_item.devices, start=1):
+            device_name = strip_device_numbering(device_item.name or "") or "device"
+            device_component = _sanitize_path_component(device_name, f"device_{device_index}")
+
+            for file_index, raw_file in enumerate(device_item.files, start=1):
+                relative = _normalize_scaffold_file(root, raw_file)
+                if relative in assigned:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"文件被重复归入多个器件: {relative}",
+                    )
+                if selected and relative not in selected:
+                    raise HTTPException(
+                        status_code=400,
+                        detail=f"文件不在本次选择范围内: {relative}",
+                    )
+                assigned.add(relative)
+
+                source_path = os.path.join(root, relative)
+                source_name = os.path.basename(source_path)
+                source_stem = os.path.splitext(source_name)[0]
+                safe_stem = _sanitize_path_component(
+                    source_stem, f"source_{file_index}", max_length=100
+                )
+                plans.append({
+                    "category": category,
+                    "category_number": category_number,
+                    "device": device_name,
+                    "device_index": device_index,
+                    "device_number": f"{category_number}.{device_index}",
+                    "file": relative,
+                    "file_index": file_index,
+                    "file_number": f"{category_number}.{device_index}.{file_index}",
+                    "source_path": source_path,
+                    "source_name": source_name,
+                    "source_stem": safe_stem,
+                    "headers": _same_stem_headers(source_path),
+                    "device_component": f"{category_number}.{device_index}_{device_component}",
+                    "directory_component": (
+                        f"{category_number}.{device_index}.{file_index}_{safe_stem}"
+                    ),
+                })
+
+    if selected:
+        missing = sorted(selected - assigned)
+        if missing:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"还有 {len(missing)} 个文件未归入器件，例如: "
+                    f"{', '.join(missing[:5])}"
+                ),
+            )
+    if not plans:
+        raise HTTPException(status_code=400, detail="Module 划分中没有可生成测试目录的源文件")
+    if len(plans) > _MAX_SCAFFOLD_FILES:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"一次最多为 {_MAX_SCAFFOLD_FILES} 个源文件生成测试目录，"
+                f"当前为 {len(plans)} 个"
+            ),
+        )
+    return plans
+
+
+def _generate_unit_test_scaffold(
+    root: str,
+    test_root: str,
+    plans: list[dict],
+) -> dict:
+    """按生成计划创建测试目录；已存在的文件一律跳过，不覆盖用户内容。"""
+    os.makedirs(test_root, exist_ok=True)
+    created: list[str] = []
+    skipped: list[str] = []
+    tools_created: list[str] = []
+    tools_skipped: list[str] = []
+
+    # 1) 把项目内置的 gtest / lcov 工具复制到测试目录根下
+    for tool_name in ("gtest", "lcov"):
+        tool_src = os.path.join(_TEMPLATE_ROOT, tool_name)
+        tool_dst = os.path.join(test_root, "tools", tool_name)
+        _copy_tree_if_absent(tool_src, tool_dst, test_root, tools_created, tools_skipped)
+
+    # 2) 每个源文件一个测试目录：类别 / 器件 / 源文件（带 Module 编号）
+    items: list[dict] = []
+    for plan in plans:
+        category_dir = os.path.join(
+            test_root,
+            f"{plan['category_number']}_{_sanitize_path_component(plan['category'], 'category')}",
+        )
+        device_dir = os.path.join(category_dir, plan["device_component"])
+        test_dir = os.path.join(device_dir, plan["directory_component"])
+        mirror_dir = os.path.join(test_dir, "mirror")
+        # 固定模板阶段 stubs 目录只创建、不预置内容，供后续按源文件依赖补充
+        stubs_dir = os.path.join(test_dir, "stubs")
+        # 测试输出产物（gtest XML / 日志 / 覆盖率报告）统一放在 doc/
+        doc_dir = os.path.join(test_dir, "doc")
+        os.makedirs(mirror_dir, exist_ok=True)
+        os.makedirs(stubs_dir, exist_ok=True)
+        os.makedirs(doc_dir, exist_ok=True)
+
+        mirror_files: list[str] = []
+        mirror_source = os.path.join(mirror_dir, plan["source_name"])
+        if _copy_file_if_absent(plan["source_path"], mirror_source):
+            created.append(_relative_posix(test_root, mirror_source))
+        else:
+            skipped.append(_relative_posix(test_root, mirror_source))
+        mirror_files.append(_relative_posix(test_root, mirror_source))
+
+        for header_path in plan["headers"]:
+            header_name = os.path.basename(header_path)
+            header_dst = os.path.join(mirror_dir, header_name)
+            if _copy_file_if_absent(header_path, header_dst):
+                created.append(_relative_posix(test_root, header_dst))
+            else:
+                skipped.append(_relative_posix(test_root, header_dst))
+            mirror_files.append(_relative_posix(test_root, header_dst))
+
+        # Makefile：按源文件、编号与相对工具路径渲染
+        root_rel = os.path.relpath(test_root, test_dir).replace(os.sep, "/")
+        source_extension = os.path.splitext(plan["source_name"])[1].lower()
+        is_c_source = source_extension == ".c"
+        makefile_path = os.path.join(test_dir, "Makefile")
+        makefile_content = _render_template("Makefile.template", {
+            "ROOT_REL": root_rel,
+            "SOURCE_NAME": plan["source_name"],
+            "SOURCE_STEM": plan["source_stem"],
+            "CATEGORY": plan["category"],
+            "CATEGORY_INDEX": str(plan["category_number"]),
+            "DEVICE": plan["device"],
+            "DEVICE_INDEX": str(plan["device_number"]),
+            "FILE_INDEX": str(plan["file_number"]),
+            "UUT_COMPILER": "$(CC)" if is_c_source else "$(CXX)",
+            "UUT_FLAGS": "$(CFLAGS)" if is_c_source else "$(CXXFLAGS)",
+        })
+        _write_text_if_absent(makefile_path, makefile_content, test_root, created, skipped)
+
+        # 空白的 gtest 测试文件，后续补充用例代码
+        test_file_path = os.path.join(test_dir, f"test_{plan['source_stem']}.cpp")
+        _write_text_if_absent(test_file_path, "", test_root, created, skipped)
+
+        # 交给 AI 工具的单文件测试用例生成提示词
+        prompt_path = os.path.join(test_dir, "AI_PROMPT.md")
+        prompt_content = _build_unit_test_ai_prompt(root, test_root, test_dir, plan)
+        _write_text_if_absent(prompt_path, prompt_content, test_root, created, skipped)
+
+        # build + gtest + coverage 脚本
+        script_path = os.path.join(test_dir, "run.sh")
+        script_content = _render_template("run.sh.template", {
+            "SOURCE_NAME": plan["source_name"],
+            "SOURCE_STEM": plan["source_stem"],
+        })
+        if not os.path.exists(script_path):
+            _write_text_if_absent(script_path, script_content, test_root, created, skipped)
+            os.chmod(script_path, 0o755)
+        else:
+            skipped.append(_relative_posix(test_root, script_path))
+
+        items.append({
+            "category": plan["category"],
+            "category_number": plan["category_number"],
+            "device": plan["device"],
+            "device_number": plan["device_number"],
+            "file": plan["file"],
+            "file_number": plan["file_number"],
+            "test_directory": _relative_posix(test_root, test_dir),
+            "mirror_files": mirror_files,
+            "test_file": _relative_posix(test_root, test_file_path),
+            "prompt_file": _relative_posix(test_root, prompt_path),
+            "makefile": _relative_posix(test_root, makefile_path),
+            "stubs_directory": _relative_posix(test_root, stubs_dir),
+            "doc_directory": _relative_posix(test_root, doc_dir),
+            "script": _relative_posix(test_root, script_path),
+        })
+
+    # 测试目录根下的总览提示词：一次驱动全部源文件的 AI 生成任务
+    root_prompt_path = os.path.join(test_root, "AI_PROMPT.md")
+    root_prompt_content = _build_unit_test_root_prompt(root, test_root, items)
+    _write_text_if_absent(root_prompt_path, root_prompt_content, test_root, created, skipped)
+
+    return {
+        "test_directory": test_root,
+        "prompt_file": _relative_posix(test_root, root_prompt_path),
+        "file_count": len(items),
+        "directory_count": len(items),
+        "tools_directory": "tools",
+        "tools_copied": bool(tools_created),
+        "tools_file_count": len(tools_created),
+        "created_files": created,
+        "skipped_files": skipped,
+        "items": items,
+    }
+
+
+@router.post("/unit-test/generate-scaffold")
+async def generate_unit_test_scaffold(req: GenerateUnitTestScaffoldRequest):
+    """按三级 Module 划分，为每个源文件生成固定测试目录模板。"""
+    root = _resolve_source_dir(req.source_directory)
+    test_root = _resolve_test_dir(req.test_directory)
+    try:
+        if os.path.commonpath([root, test_root]) == root:
+            raise HTTPException(
+                status_code=400,
+                detail="测试目录不能与源码目录相同或位于其内部，请选择源码目录之外的路径",
+            )
+    except ValueError:
+        pass
+
+    plans = _plan_scaffold_modules(
+        root, req.modules, req.files, req.unassigned_files
+    )
+
+    loop = asyncio.get_running_loop()
+    try:
+        result = await loop.run_in_executor(
+            None,
+            _generate_unit_test_scaffold,
+            root,
+            test_root,
+            plans,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+    except OSError as exc:
+        raise HTTPException(
+            status_code=500, detail=f"生成测试目录失败: {exc}"
+        ) from exc
+
+    result["source_directory"] = root
+    result["categories"] = list(UNIT_MODULE_CATEGORIES)
+    return result
 
 
 @router.get("/download/{filename}")

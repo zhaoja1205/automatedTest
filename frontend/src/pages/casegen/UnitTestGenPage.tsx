@@ -1,9 +1,10 @@
 /**
  * 单元测试用例 — 向导页面。
  *
- * 流程：源码目录 → 被测文件 → Module 划分（AI 三级划分 + 手动调整）。
+ * 流程：源码目录 → 被测文件 → Module 划分（AI 三级划分 + 手动调整）
+ *      → 生成测试目录（按划分给每个源文件生成固定模板）。
  * 当前编辑状态与草稿箱均保存在 sessionStorage，刷新页面不会丢失。
- * 待实现：按划分结果生成单元测试用例、预览与导出。
+ * 待实现：补充 gtest 用例代码、预览与导出。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Key } from 'react'
@@ -39,7 +40,11 @@ import {
   SwapOutlined,
 } from '@ant-design/icons'
 import { isAxiosError } from 'axios'
-import { divideUnitModules, scanSourceDirectory } from '../../api/casegenApi'
+import {
+  divideUnitModules,
+  generateUnitTestScaffold,
+  scanSourceDirectory,
+} from '../../api/casegenApi'
 import UnitDraftBox from '../../components/casegen/UnitDraftBox'
 import type {
   SourceCodeFile,
@@ -47,6 +52,7 @@ import type {
   UnitDivisionInfo,
   UnitEditableDivision,
   UnitModuleDivisionResult,
+  UnitTestScaffoldResult,
 } from '../../types/casegen'
 import { UNIT_MODULE_CATEGORIES } from '../../types/casegen'
 import type { UnitAutoSaveData } from '../../utils/casegen/unitStorage'
@@ -63,6 +69,7 @@ const STEPS = [
   { title: '源码目录', description: '输入本机目录并扫描代码文件' },
   { title: '被测文件', description: '按文件树勾选被测文件' },
   { title: 'Module 划分', description: 'AI 三级划分并手动调整' },
+  { title: '生成测试目录', description: '指定测试目录并生成固定模板' },
 ]
 
 /** 各步骤在 STEPS 中的下标，避免魔法数字 */
@@ -70,6 +77,7 @@ const STEP_INDEX = {
   source: 0,
   files: 1,
   division: 2,
+  scaffold: 3,
 } as const
 
 /** 扫描返回的代码文件上限，与后端 _MAX_SCAN_FILES 保持一致 */
@@ -278,7 +286,7 @@ export default function UnitTestGenPage() {
   // 避免扫描结果较大时重复解析 JSON。
   const [initialSnapshot] = useState(() => loadUnitAutoSave())
   const [current, setCurrent] = useState(() =>
-    Math.min(Math.max(initialSnapshot?.current ?? 0, 0), STEP_INDEX.division),
+    Math.min(Math.max(initialSnapshot?.current ?? 0, 0), STEP_INDEX.scaffold),
   )
   const skipAutosaveRef = useRef(false)
   const [showDraftBox, setShowDraftBox] = useState(false)
@@ -310,6 +318,15 @@ export default function UnitTestGenPage() {
     () => initialSnapshot?.divisionInfo ?? null,
   )
   const [dividing, setDividing] = useState(false)
+
+  // ── 生成测试目录 ──────────────────────────────────────────────────
+  const [testDirectory, setTestDirectory] = useState(
+    () => initialSnapshot?.testDirectory ?? '',
+  )
+  const [scaffoldResult, setScaffoldResult] = useState<UnitTestScaffoldResult | null>(
+    () => initialSnapshot?.scaffoldResult ?? null,
+  )
+  const [scaffolding, setScaffolding] = useState(false)
   // AI 请求期间用户可能继续增删勾选，回来后按最新勾选结果裁剪划分
   const selectedPathsRef = useRef<string[]>(selectedPaths)
   selectedPathsRef.current = selectedPaths
@@ -420,6 +437,74 @@ export default function UnitTestGenPage() {
     return { deviceCount, assignedCount, unassignedCount: division.unassigned.length }
   }, [division])
 
+  /** 生成计划预览：按后端相同的「1 / 1.1 / 1.1.1」编号展开每个源文件 */
+  const scaffoldPlan = useMemo(() => {
+    if (!division) return []
+    return division.categories.flatMap((category) => {
+      const categoryIndex = UNIT_MODULE_CATEGORIES.indexOf(
+        category.key as (typeof UNIT_MODULE_CATEGORIES)[number],
+      ) + 1
+      return category.devices.flatMap((device, deviceIndex) =>
+        device.files.map((file, fileIndex) => ({
+          category: category.key,
+          device: device.name || '未命名器件',
+          file,
+          number: `${categoryIndex}.${deviceIndex + 1}.${fileIndex + 1}`,
+        })),
+      )
+    })
+  }, [division])
+
+  // ── 生成测试目录 ──────────────────────────────────────────────────
+
+  const handleGenerateScaffold = async () => {
+    if (!result) {
+      message.warning('请先扫描被测源码目录')
+      return
+    }
+    if (!division || division.categories.every((category) => category.devices.length === 0)) {
+      message.warning('请先在「Module 划分」步骤生成或手动创建划分')
+      return
+    }
+    if (division.unassigned.length > 0) {
+      message.warning(
+        `还有 ${division.unassigned.length} 个文件未归入器件，请先处理「未分配文件」`,
+      )
+      return
+    }
+    const target = testDirectory.trim()
+    if (!target) {
+      message.warning('请输入测试目录路径')
+      return
+    }
+
+    setScaffolding(true)
+    try {
+      const res = await generateUnitTestScaffold({
+        source_directory: result.path,
+        test_directory: target,
+        modules: division.categories.map((category) => ({
+          category: category.key,
+          devices: category.devices
+            .filter((device) => device.files.length > 0)
+            .map((device) => ({ name: device.name, files: device.files })),
+        })),
+        files: selectedPaths,
+        unassigned_files: division.unassigned,
+      })
+      setScaffoldResult(res.data)
+      const skipped = res.data.skipped_files.length
+      message.success(
+        `已生成 ${res.data.directory_count} 个测试目录，新建 ${res.data.created_files.length} 个文件` +
+          (skipped > 0 ? `，跳过已存在的 ${skipped} 个文件` : ''),
+      )
+    } catch (error) {
+      message.error(errorMessage(error, '生成测试目录失败'))
+    } finally {
+      setScaffolding(false)
+    }
+  }
+
   // ── 自动保存 / 草稿 ────────────────────────────────────────────────
 
   /** 当前状态的完整快照，自动保存与草稿箱共用 */
@@ -434,6 +519,8 @@ export default function UnitTestGenPage() {
       expandedKeys,
       division,
       divisionInfo,
+      testDirectory,
+      scaffoldResult,
       timestamp: Date.now(),
     }),
     [
@@ -446,6 +533,8 @@ export default function UnitTestGenPage() {
       expandedKeys,
       division,
       divisionInfo,
+      testDirectory,
+      scaffoldResult,
     ],
   )
 
@@ -476,7 +565,7 @@ export default function UnitTestGenPage() {
 
   /** 从草稿 / 自动保存快照恢复页面状态 */
   const applySnapshot = useCallback((snapshot: UnitAutoSaveData) => {
-    setCurrent(Math.min(Math.max(snapshot.current ?? 0, 0), STEP_INDEX.division))
+    setCurrent(Math.min(Math.max(snapshot.current ?? 0, 0), STEP_INDEX.scaffold))
     setPath(snapshot.path ?? '')
     setResult(snapshot.scanResult ?? null)
     setLanguageFilter(snapshot.languageFilter ?? 'all')
@@ -491,6 +580,8 @@ export default function UnitTestGenPage() {
     syncDeviceIdSequence(snapshot.division ?? null)
     setDivision(snapshot.division ?? null)
     setDivisionInfo(snapshot.divisionInfo ?? null)
+    setTestDirectory(snapshot.testDirectory ?? '')
+    setScaffoldResult(snapshot.scaffoldResult ?? null)
   }, [])
 
   const handleRestoreDraft = useCallback(
@@ -523,6 +614,18 @@ export default function UnitTestGenPage() {
       message.warning('请先在「被测文件」步骤勾选需要划分的文件')
       return
     }
+    if (target >= STEP_INDEX.scaffold) {
+      if (!division) {
+        message.warning('请先在「Module 划分」步骤生成或手动创建划分')
+        return
+      }
+      if (division.unassigned.length > 0) {
+        message.warning(
+          `还有 ${division.unassigned.length} 个文件未归入器件，请先处理「未分配文件」`,
+        )
+        return
+      }
+    }
     setCurrent(target)
   }
 
@@ -531,7 +634,7 @@ export default function UnitTestGenPage() {
       // 立即写入最新快照，避免防抖窗口内的最后修改丢失
       autosaveUnitState(buildSnapshot())
       flushUnitAutoSave()
-      message.success('Module 划分已完成并自动保存；用例生成与导出待后续版本实现')
+      message.success('当前流程已完成并自动保存；gtest 用例补充与导出待后续版本实现')
       return
     }
     handleStepChange(current + 1)
@@ -554,6 +657,8 @@ export default function UnitTestGenPage() {
     setExpandedKeys([])
     setDivision(null)
     setDivisionInfo(null)
+    setTestDirectory('')
+    setScaffoldResult(null)
     message.success('已清空当前编辑内容')
   }
 
@@ -573,6 +678,7 @@ export default function UnitTestGenPage() {
       setExpandedKeys(collectDirectoryKeys(res.data.files))
       setDivision(null)
       setDivisionInfo(null)
+      setScaffoldResult(null)
       if (res.data.file_count === 0) {
         message.warning('目录下未识别到代码文件')
       } else {
@@ -840,8 +946,10 @@ export default function UnitTestGenPage() {
               <Tag color="processing">开发中</Tag>
             </Space>
             <Paragraph type="secondary" style={{ margin: '8px 0 0' }}>
-              按向导分阶段完成 Module 划分：输入被测源码目录 → 勾选被测文件 → AI 三级划分 Module 并手动调整。
-              当前编辑内容自动保存在 sessionStorage，刷新页面不会丢失；也可在草稿箱中保存命名快照。用例生成与导出待后续版本实现。
+              按向导分阶段完成：输入被测源码目录 → 勾选被测文件 → AI 三级划分 Module 并手动调整 →
+              指定测试目录并按划分生成每个源文件的固定测试模板。
+              当前编辑内容自动保存在 sessionStorage，刷新页面不会丢失；也可在草稿箱中保存命名快照。
+              gtest 用例代码补充与导出待后续版本实现。
             </Paragraph>
           </div>
           <Space>
@@ -1331,6 +1439,219 @@ export default function UnitTestGenPage() {
           </Empty>
         </Card>
       ))}
+
+      {current === STEP_INDEX.scaffold && (
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Card title="测试目录">
+            <Space direction="vertical" size={8} style={{ width: '100%' }}>
+              <Text type="secondary">
+                按当前 Module 划分，为每个源文件生成一个测试目录，包含：
+                <Text code>mirror/</Text>（源文件与同目录同主文件名的头文件）、
+                <Text code>Makefile</Text>、
+                <Text code>test_源文件名.cpp</Text>（空白占位，后续补充 gtest 代码）、
+                <Text code>AI_PROMPT.md</Text>（给 AI 工具的单文件提示词：源码项目路径、头文件拷贝、桩和固定 Case 注释格式）、
+                <Text code>stubs/</Text>（空目录，供后续按源文件依赖补充）、
+                <Text code>doc/</Text>（测试输出产物：gtest XML、日志与覆盖率报告）、
+                <Text code>run.sh</Text>（依次执行 build、gtest 与 coverage，产物写入 doc/）。
+                测试目录根下另存一份内置的 <Text code>tools/</Text>（gtest + lcov）。
+                当前阶段只生成固定模板，不分析源代码内容。
+              </Text>
+              <Space.Compact style={{ width: '100%' }}>
+                <Input
+                  value={testDirectory}
+                  onChange={(event) => setTestDirectory(event.target.value)}
+                  onPressEnter={() => void handleGenerateScaffold()}
+                  prefix={<FolderOpenOutlined />}
+                  placeholder="测试目录绝对路径，例如 /home/user/project/unit_tests"
+                  allowClear
+                  disabled={scaffolding}
+                />
+                <Button
+                  type="primary"
+                  loading={scaffolding}
+                  onClick={() => void handleGenerateScaffold()}
+                >
+                  生成测试目录
+                </Button>
+              </Space.Compact>
+              <Text type="secondary">
+                路径在后端所在机器上解析，相对路径相对于 backend/ 目录。生成时已存在的文件会被跳过，
+                不会覆盖后续补充的 gtest / stubs 代码或 Makefile 调整。
+              </Text>
+            </Space>
+          </Card>
+
+          {!division ? (
+            <Card>
+              <Empty description="请先在「Module 划分」步骤生成或手动创建划分">
+                <Button type="primary" onClick={() => setCurrent(STEP_INDEX.division)}>
+                  返回 Module 划分
+                </Button>
+              </Empty>
+            </Card>
+          ) : division.unassigned.length > 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              message={`还有 ${division.unassigned.length} 个文件未归入器件，无法为每个源文件生成测试目录`}
+              description={`未分配：${division.unassigned.slice(0, 5).join('、')}${division.unassigned.length > 5 ? ' …' : ''}`}
+              action={
+                <Button size="small" onClick={() => setCurrent(STEP_INDEX.division)}>
+                  返回处理
+                </Button>
+              }
+            />
+          ) : (
+            <Card
+              title="生成计划"
+              extra={
+                <Tag color="blue">{formatNumber(scaffoldPlan.length)} 个源文件目录</Tag>
+              }
+            >
+              {scaffoldPlan.length === 0 ? (
+                <Empty description="当前划分中没有已分配的源文件" />
+              ) : (
+                <>
+                  <Text type="secondary" style={{ display: 'block', marginBottom: 8 }}>
+                    目录格式：<Text code>1_类别/1.1_器件/1.1.1_源文件主名</Text>，
+                    每个目录下包含 mirror、Makefile、test_源文件名.cpp、空的 stubs、doc 产物目录、run.sh。
+                  </Text>
+                  <div
+                    style={{
+                      maxHeight: 360,
+                      overflow: 'auto',
+                      border: '1px solid #f0f0f0',
+                      borderRadius: 8,
+                      padding: '8px 12px',
+                    }}
+                  >
+                  {scaffoldPlan.map((item) => (
+                    <div
+                      key={item.number + item.file}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '4px 0',
+                        borderBottom: '1px solid #fafafa',
+                      }}
+                    >
+                      <Text type="secondary" style={{ width: 72, flexShrink: 0 }}>
+                        {item.number}
+                      </Text>
+                      <FileOutlined />
+                      <Text
+                        ellipsis={{ tooltip: item.file }}
+                        style={{ flex: 1, minWidth: 0 }}
+                      >
+                        {item.file.split('/').pop()}
+                      </Text>
+                      <Text type="secondary" ellipsis={{ tooltip: item.file }}>
+                        {item.category} / {item.device}
+                      </Text>
+                    </div>
+                  ))}
+                  </div>
+                </>
+              )}
+            </Card>
+          )}
+
+          {scaffoldResult && (
+            <Card
+              title="生成结果"
+              extra={
+                <Tag color={scaffoldResult.skipped_files.length > 0 ? 'gold' : 'green'}>
+                  {scaffoldResult.skipped_files.length > 0 ? '已补齐缺失文件' : '已生成'}
+                </Tag>
+              }
+            >
+              <Space direction="vertical" size={12} style={{ width: '100%' }}>
+                <Descriptions size="small" column={{ xs: 1, sm: 1, md: 2 }} bordered>
+                  <Descriptions.Item label="测试目录" span={2}>
+                    <Text copyable>{scaffoldResult.test_directory}</Text>
+                  </Descriptions.Item>
+                  <Descriptions.Item label="测试目录数">
+                    {formatNumber(scaffoldResult.directory_count)} 个
+                  </Descriptions.Item>
+                  <Descriptions.Item label="源文件数">
+                    {formatNumber(scaffoldResult.file_count)} 个
+                  </Descriptions.Item>
+                  <Descriptions.Item label="新建文件">
+                    {formatNumber(scaffoldResult.created_files.length)} 个
+                  </Descriptions.Item>
+                  <Descriptions.Item label="跳过已存在">
+                    {formatNumber(scaffoldResult.skipped_files.length)} 个
+                  </Descriptions.Item>
+                  <Descriptions.Item label="内置工具" span={2}>
+                    {scaffoldResult.tools_copied ? (
+                      <Tag color="green">
+                        已复制 gtest + lcov（{formatNumber(scaffoldResult.tools_file_count)} 个文件）
+                      </Tag>
+                    ) : (
+                      <Tag>测试目录中已存在 tools/，未重复复制</Tag>
+                    )}
+                  </Descriptions.Item>
+                  <Descriptions.Item label="AI 提示词" span={2}>
+                    <Space direction="vertical" size={0}>
+                      {scaffoldResult.prompt_file && (
+                        <Text copyable>
+                          {scaffoldResult.test_directory}/{scaffoldResult.prompt_file}
+                        </Text>
+                      )}
+                      <Text type="secondary">
+                        根目录一份总览提示词，每个源文件测试目录另有一份单文件提示词
+                      </Text>
+                    </Space>
+                  </Descriptions.Item>
+                </Descriptions>
+
+                <Text type="secondary">
+                  每个测试目录包含固定的 mirror / Makefile / 空白 test 文件 / AI_PROMPT.md / 空的 stubs / doc 产物目录 / run.sh；
+                  若再次调整 Module 划分，重新生成会补齐新增目录，已存在的文件不会被覆盖。
+                </Text>
+
+                <div
+                  style={{
+                    maxHeight: 320,
+                    overflow: 'auto',
+                    border: '1px solid #f0f0f0',
+                    borderRadius: 8,
+                    padding: '8px 12px',
+                  }}
+                >
+                  {scaffoldResult.items.map((item) => (
+                    <div
+                      key={item.test_directory}
+                      style={{
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: 8,
+                        padding: '4px 0',
+                        borderBottom: '1px solid #fafafa',
+                      }}
+                    >
+                      <Text type="secondary" style={{ width: 72, flexShrink: 0 }}>
+                        {item.file_number}
+                      </Text>
+                      <FileOutlined />
+                      <Text
+                        ellipsis={{ tooltip: item.file }}
+                        style={{ flex: 1, minWidth: 0 }}
+                      >
+                        {item.file.split('/').pop()}
+                      </Text>
+                      <Text type="secondary" ellipsis={{ tooltip: item.test_directory }}>
+                        → {item.test_directory}
+                      </Text>
+                    </div>
+                  ))}
+                </div>
+              </Space>
+            </Card>
+          )}
+        </Space>
+      )}
       </Card>
 
       <Drawer
