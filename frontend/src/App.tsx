@@ -17,6 +17,7 @@ import ReportViewPage from './pages/ReportViewPage'
 import CaseGenPage from './pages/casegen/CaseGenPage'
 import UnitTestGenPage from './pages/casegen/UnitTestGenPage'
 import MergeCasesPage from './pages/casegen/MergeCasesPage'
+import UnitTestRunPage from './pages/unittest/UnitTestRunPage'
 import AspiceProjectsPage from './pages/aspice/AspiceProjectsPage'
 import AspiceWizardPage from './pages/aspice/AspiceWizardPage'
 import FlowchartPage from './pages/flowchart/FlowchartPage'
@@ -49,10 +50,12 @@ function App() {
           <Route path="/records/compare" element={<RunComparePage />} />
           <Route path="/records/reports" element={<ReportsPage />} />
           <Route path="/records/reports/:reportId" element={<ReportViewPage />} />
-          {/* 用例生成模块 */}
+          {/* 软件测试模块（用例生成） */}
           <Route path="/casegen" element={<CaseGenPage />} />
-          <Route path="/casegen/unit" element={<UnitTestGenPage />} />
           <Route path="/casegen/merge" element={<MergeCasesPage />} />
+          {/* 单元测试模块 */}
+          <Route path="/casegen/unit" element={<UnitTestGenPage />} />
+          <Route path="/unittest/run" element={<UnitTestRunPage />} />
           {/* ASPICE 文档模块 */}
           <Route path="/aspice/projects" element={<AspiceProjectsPage />} />
           <Route path="/aspice/new" element={<AspiceWizardPage />} />

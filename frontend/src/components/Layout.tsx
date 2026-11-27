@@ -18,6 +18,7 @@ import {
   MergeCellsOutlined,
   CodeOutlined,
   CodeSandboxOutlined,
+  PlayCircleOutlined,
 } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
@@ -25,19 +26,25 @@ import { useStore } from '../stores/useStore'
 const { Sider, Content } = AntLayout
 
 const HEADER_TABS = [
-  { key: 'test', label: '运行测试' },
+  { key: 'swtest', label: '软件测试' },
+  { key: 'unit', label: '单元测试' },
   { key: 'report', label: '记录报告' },
-  { key: 'casegen', label: '用例生成' },
   { key: 'aspice', label: 'ASPICE 文档' },
   { key: 'analysis', label: '代码分析' },
   { key: 'ai', label: 'AI 配置' },
 ]
 
-/** 「运行测试」模块侧边菜单 */
-const TEST_SIDER_MENUS = [
+/**
+ * 「软件测试」模块侧边菜单：
+ * 测试执行 / 日志 + 软件测试用例 + 用例合并 + 环境配置。
+ */
+const SWTEST_SIDER_MENUS = [
   { key: '/', icon: <ExperimentOutlined />, label: '测试执行' },
   { key: '/logs', icon: <FileTextOutlined />, label: '执行日志' },
   { key: '/logs/board', icon: <CodeOutlined />, label: '板端实时日志' },
+  { key: 'divider-casegen', type: 'divider' as const },
+  { key: '/casegen', icon: <FileAddOutlined />, label: '软件测试用例' },
+  { key: '/casegen/merge', icon: <MergeCellsOutlined />, label: '合并测试用例' },
   { key: 'divider-config', type: 'divider' as const },
   { key: '/config/ssh', icon: <ApiOutlined />, label: 'SSH 连接' },
   { key: '/config/workspace', icon: <FolderOpenOutlined />, label: '工作区配置' },
@@ -52,11 +59,10 @@ const REPORT_SIDER_MENUS = [
   { key: '/records/reports', icon: <BarChartOutlined />, label: '测试报告' },
 ]
 
-/** 「用例生成」模块侧边菜单 */
-const CASEGEN_SIDER_MENUS = [
-  { key: '/casegen', icon: <FileAddOutlined />, label: '软件测试用例' },
+/** 「单元测试」模块侧边菜单：单元测试用例生成 + 单元测试执行（运行界面规划中） */
+const UNIT_SIDER_MENUS = [
   { key: '/casegen/unit', icon: <CodeSandboxOutlined />, label: '单元测试用例' },
-  { key: '/casegen/merge', icon: <MergeCellsOutlined />, label: '合并测试用例' },
+  { key: '/unittest/run', icon: <PlayCircleOutlined />, label: '单元测试执行' },
 ]
 
 /** 「ASPICE 文档」模块侧边菜单 */
@@ -89,28 +95,31 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     ? 'ai'
     : location.pathname.startsWith('/records')
       ? 'report'
-      : location.pathname.startsWith('/casegen')
-        ? 'casegen'
-        : location.pathname.startsWith('/aspice')
-          ? 'aspice'
-          : location.pathname.startsWith('/flowchart') ||
-              location.pathname.startsWith('/classdiag') ||
-              location.pathname.startsWith('/seqdiag')
-            ? 'analysis'
-            : 'test'
+      : location.pathname.startsWith('/casegen/unit') ||
+          location.pathname.startsWith('/unittest')
+        ? 'unit'
+        : location.pathname.startsWith('/casegen')
+          ? 'swtest'
+          : location.pathname.startsWith('/aspice')
+            ? 'aspice'
+            : location.pathname.startsWith('/flowchart') ||
+                location.pathname.startsWith('/classdiag') ||
+                location.pathname.startsWith('/seqdiag')
+              ? 'analysis'
+              : 'swtest'
 
   // 根据 Tab 切换侧边菜单
   const currentMenus = activeTab === 'report'
     ? REPORT_SIDER_MENUS
-    : activeTab === 'casegen'
-      ? CASEGEN_SIDER_MENUS
+    : activeTab === 'unit'
+      ? UNIT_SIDER_MENUS
       : activeTab === 'aspice'
         ? ASPICE_SIDER_MENUS
         : activeTab === 'analysis'
           ? ANALYSIS_SIDER_MENUS
           : activeTab === 'ai'
             ? AI_SIDER_MENUS
-            : TEST_SIDER_MENUS
+            : SWTEST_SIDER_MENUS
 
   const sshStatusDot = store.sshStatus?.connected
     ? 'success' as const
@@ -132,9 +141,11 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     // 记录报告模块
     if (path.startsWith('/records/reports')) return '/records/reports'
     if (path.startsWith('/records/runs') || path.startsWith('/records/compare')) return '/records/runs'
-    // 用例生成模块
-    if (path.startsWith('/casegen/merge')) return '/casegen/merge'
+    // 单元测试模块
+    if (path.startsWith('/unittest/run')) return '/unittest/run'
     if (path.startsWith('/casegen/unit')) return '/casegen/unit'
+    // 软件测试模块（用例生成）
+    if (path.startsWith('/casegen/merge')) return '/casegen/merge'
     if (path.startsWith('/casegen')) return '/casegen'
     // ASPICE 文档模块
     if (path.startsWith('/aspice/new') || path.startsWith('/aspice/edit')) return '/aspice/new'
@@ -149,9 +160,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   })()
 
   const handleTabClick = (key: string) => {
-    if (key === 'test') navigate('/')
+    if (key === 'swtest') navigate('/')
+    else if (key === 'unit') navigate('/casegen/unit')
     else if (key === 'report') navigate('/records/runs')
-    else if (key === 'casegen') navigate('/casegen')
     else if (key === 'aspice') navigate('/aspice/projects')
     else if (key === 'analysis') navigate('/classdiag/projects')
     else if (key === 'ai') navigate('/config/ai')
@@ -207,7 +218,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <div className="sider-logo">
             <ExperimentOutlined className="logo-icon" />
             <span className="logo-text">
-              {activeTab === 'report' ? '报告导航' : activeTab === 'casegen' ? '用例生成' : activeTab === 'aspice' ? 'ASPICE 导航' : activeTab === 'analysis' ? '代码分析' : activeTab === 'ai' ? 'AI 配置' : '功能导航'}
+              {activeTab === 'report' ? '报告导航' : activeTab === 'unit' ? '单元测试' : activeTab === 'aspice' ? 'ASPICE 导航' : activeTab === 'analysis' ? '代码分析' : activeTab === 'ai' ? 'AI 配置' : activeTab === 'swtest' ? '软件测试' : '功能导航'}
             </span>
           </div>
           <Menu
