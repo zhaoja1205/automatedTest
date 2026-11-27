@@ -1449,7 +1449,7 @@ export default function UnitTestGenPage() {
                 <Text code>mirror/</Text>（源文件与同目录同主文件名的头文件）、
                 <Text code>Makefile</Text>、
                 <Text code>test_源文件名.cpp</Text>（空白占位，后续补充 gtest 代码）、
-                <Text code>AI_PROMPT.md</Text>（给 AI 工具的单文件提示词：源码项目路径、头文件拷贝、桩和固定 Case 注释格式）、
+                <Text code>AI_PROMPT.md</Text>（给 AI 工具的单文件提示词：源码项目路径、头文件拷贝、static direct-call wrappers、桩、固定 Case 注释格式和未覆盖部分报告格式）、
                 <Text code>stubs/</Text>（空目录，供后续按源文件依赖补充）、
                 <Text code>doc/</Text>（测试输出产物：gtest XML、日志与覆盖率报告）、
                 <Text code>run.sh</Text>（依次执行 build、gtest 与 coverage，产物写入 doc/）。
@@ -1600,7 +1600,7 @@ export default function UnitTestGenPage() {
                         </Text>
                       )}
                       <Text type="secondary">
-                        根目录一份总览提示词，每个源文件测试目录另有一份单文件提示词
+                        根目录一份总览提示词，每个源文件测试目录另有一份单文件提示词；AI 完成覆盖率分析后需在 <Text code>doc/UNCOVERED_REPORT.md</Text> 按固定格式生成未覆盖部分报告
                       </Text>
                     </Space>
                   </Descriptions.Item>

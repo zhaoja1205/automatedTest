@@ -1214,9 +1214,11 @@ def _build_unit_test_root_prompt(
 1. 依次进入下表每个测试目录，阅读并严格遵守该目录内的 `AI_PROMPT.md`。
 2. 按提示词要求从源码项目根目录查找并复制所需头文件，不依赖源码项目路径参与构建。
 3. 在对应 `stubs/` 中按需添加桩，在 `test_*.cpp` 中生成尽可能高覆盖率的 gtest 用例。
-4. 每个 `TEST` / `TEST_F` 上方必须按子目录提示词中的固定 `CASE_BEGIN` / `CASE_END` 字段格式添加注释，便于后续程序解析。
-5. 每个目录执行 `bash run.sh`，确认 build、gtest、coverage 全部成功，覆盖率尽可能高。
-6. 只修改各测试目录内的测试代码、stubs 和必要的 Makefile include 配置；不要修改源码项目或 `mirror/` 中的生产代码。
+4. 如果源文件包含 static 函数，必须按子目录提示词第 3 节在 `mirror` 源文件末尾追加 `UNIT_TEST_ENABLED` UT Helper 块，为每个 static 函数提供 `UT_<函数名>` direct-call wrapper，并用 `LCOV_EXCL_START/STOP` 排除覆盖率统计。
+5. 每个 `TEST` / `TEST_F` 上方必须按子目录提示词中的固定 `CASE_BEGIN` / `CASE_END` 字段格式添加注释，便于后续程序解析。
+6. 每个目录执行 `bash run.sh`，确认 build、gtest、coverage 全部成功，覆盖率尽可能高。
+7. 每个目录完成最终覆盖率分析后，必须按子目录提示词第 5 节生成固定格式的 `doc/UNCOVERED_REPORT.md`，逐条列出未覆盖的函数、行、分支和条件及补充建议；覆盖率 100% 时也要生成。
+8. 只修改各测试目录内的测试代码、stubs 和必要的 Makefile include 配置；`mirror` 业务代码不得改动，唯一例外是文件末尾的 UT Helper 块；不要修改源码项目。
 
 ## 源文件任务列表
 
@@ -1260,8 +1262,9 @@ def _build_unit_test_ai_prompt(
 - Makefile：`{test_dir_abs}/Makefile`
 - 构建 / 执行脚本：`{test_dir_abs}/run.sh`
 - 测试产物目录：`{test_dir_abs}/doc/`
+- 未覆盖部分报告（最终必须生成）：`{test_dir_abs}/doc/UNCOVERED_REPORT.md`
 - 内置工具链：`{test_root_abs}/tools/gtest`、`{test_root_abs}/tools/lcov`
-- 被测源文件 mirror 副本必须保持原样，不要修改其业务代码。
+- 被测源文件 mirror 副本的业务代码必须保持原样；只允许在文件末尾追加 `#ifdef UNIT_TEST_ENABLED` 的 UT Helper 块（见第 3 节）。
 
 ## 2. 工作步骤
 
@@ -1274,8 +1277,43 @@ def _build_unit_test_ai_prompt(
 4. 在 `test_{source_stem}.cpp` 中编写 gtest 用例。每个用例只验证一个明确行为，使用有效的 `EXPECT_*` / `ASSERT_*` 断言，不写空测试，不依赖真实硬件、网络、sleep 或不确定的时序。
 5. 执行 `bash run.sh`，根据 `doc/build.log`、`doc/test_execution.log`、`doc/test_results.xml` 和 `doc/coverage_summary.txt` 修复编译 / 链接 / 断言问题，并迭代补充用例，直到全部测试通过且覆盖率尽可能高。
 6. 覆盖率要求：尽量覆盖行覆盖、函数覆盖和分支覆盖。至少考虑正常路径、边界值（0 / 1 / 最大值 / 最小值）、空指针、非法参数、错误码、失败分支、循环 0 次 / 1 次 / 多次、提前返回和资源释放路径。不要通过跳过测试、空断言或伪造输出提高覆盖率。
+7. 完成最终一轮 `bash run.sh` 后，必须读取最终覆盖率数据，并按第 5 节的固定格式生成 `doc/UNCOVERED_REPORT.md`；报告必须反映最终代码和最终覆盖率，不能使用中间某一轮的旧数据。
 
-## 3. 每个用例必须带固定格式注释
+## 3. static 函数必须加 direct-call wrappers（skill §3.3）
+
+如果源文件存在文件作用域 `static` 函数、`static inline` 函数、匿名命名空间函数或其他无法从测试文件直接链接的函数，测试不能直接调用它们。必须为这些函数追加 UT Helper 块：
+
+- 追加位置：`mirror` 源文件的**末尾**，不得改动原文件已有业务代码。
+- 使用 `#ifdef UNIT_TEST_ENABLED ... #endif` 包裹；块内再加 `/* LCOV_EXCL_START */ ... /* LCOV_EXCL_STOP */`，UT Helper 不计入业务代码覆盖率。Makefile 已定义 `-DUNIT_TEST_ENABLED`。
+- 每个 static 函数提供一个 `UT_<原函数名>` direct-call wrapper：参数与原函数保持一致；返回值按原类型返回；如果返回的是不透明句柄 / 内部结构指针，可以返回 `void *` 并在 wrapper 内显式转换。
+- wrapper 只做参数透传和返回值转换，不得写业务逻辑、不得增加额外校验、不得改变副作用或调用时序。
+- 如果测试策略需要通过函数指针替换实现，再为相关 static 函数提供地址导出：`void *UT_Addr_<原函数名>(void)`，返回 `(void *)(uintptr_t)&<原函数名>`。
+- wrapper 必须定义在原 static 函数之后；在 `test_*.cpp` 或共享测试头文件中声明对应的 `UT_*` 原型后再调用。
+- 示例（函数名、参数类型和返回类型按实际源码替换）：
+
+```c
+#ifdef UNIT_TEST_ENABLED
+/* LCOV_EXCL_START */
+
+/* ---- direct-call wrappers for the static functions (skill §3.3) ---------- */
+void *UT_GetHandlePrivBR24H128(DevBlkCDIDevice const *handle)
+{{
+    return (void *)getHandlePrivBR24H128(handle);
+}}
+
+/* ---- address exports for runtime stub patching (skill §3.4) ------------- */
+void *UT_Addr_getHandlePrivBR24H128(void)
+{{
+    return (void *)(uintptr_t)&getHandlePrivBR24H128;
+}}
+
+/* LCOV_EXCL_STOP */
+#endif /* UNIT_TEST_ENABLED */
+```
+
+不要因为 static 函数“测试文件不可见”就跳过它对应的分支；应通过 wrapper 覆盖其正常、边界和错误路径。
+
+## 4. 每个用例必须带固定格式注释
 
 每个 `TEST` / `TEST_F` **正上方**必须写一个完整的 `CASE_BEGIN` / `CASE_END` 注释块。字段顺序和字段名不能改，每行只写一个字段，值必须是单行；缺失或不适用时填 `N/A`。后续程序会按这个格式解析，因此不要省略字段、不要合并字段、不要在块内写其他内容。
 
@@ -1307,12 +1345,52 @@ TEST_F(ExampleSuite, ExampleCase) {{
 - `Test Suite` 与 `Test Case` 要能唯一定位该用例，建议与实际的 `TEST` / `TEST_F` 名称一致。
 - `Test Input` 和 `Expected Result` 如果包含换行，请用字面量 `\\n` 转义，保证字段仍然只有一行。
 
-## 4. 修改范围
+## 5. 必须生成固定格式的未覆盖部分报告
+
+完成最终覆盖率分析后，必须读取 `doc/coverage_summary.txt`、`doc/coverage_uut.info` 以及 `doc/coverage/html/` 中的明细，在 `doc/UNCOVERED_REPORT.md` 生成报告。报告必须与最终代码和最终覆盖率一致；不得编造未覆盖项，也不得隐藏未覆盖项。每次补充/修改用例后重新生成，保证文件是最新版本；即使覆盖率 100%，也必须生成该文件。
+
+报告字段、顺序和分隔标记固定如下，后续程序会按此解析：
+
+```markdown
+# 未覆盖部分报告
+
+## 概要
+- 源文件: {source_name}
+- 源码项目路径: {source_abs}
+- 覆盖率摘要: 行 <xx>% / 函数 <xx>% / 分支 <xx>%
+- 未覆盖行数: <N>
+- 未覆盖分支数: <N>
+- 未覆盖函数数: <N>
+- 生成时间: <YYYY-MM-DD HH:MM:SS>
+
+## 未覆盖明细
+
+<!-- UNCOVERED_REPORT_BEGIN -->
+| 序号 | 范围类型 | 文件 | 函数 | 行号 | 分支/条件 | 未覆盖代码或条件 | 未覆盖原因 | 建议补充用例 | 优先级 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 行 | mirror/{source_name} | <函数名> | 42 | N/A | <该行代码，单行> | <未覆盖原因> | <具体补充用例> | P1 |
+<!-- UNCOVERED_REPORT_END -->
+```
+
+- `范围类型` 只能是 `函数`、`行`、`分支`、`条件` 四者之一。
+- 每一个未覆盖点占一行；同一行有多个未覆盖分支/条件时必须拆成多行，不能合并成一条。
+- `文件` 填测试目录内的相对路径（如 `mirror/{source_name}`、`stubs/xxx.c`）；不适用的字段统一填 `N/A`。
+- `行号` 填被测源文件中的行号；缺失时填 `N/A`。
+- `分支/条件` 填分支或条件表达式（如 `if (x > 0)` 的真分支、`case 3`、`&&` 右侧条件），没有时填 `N/A`。
+- `未覆盖代码或条件` 必须是单行，换行用字面量 `\\n` 转义。
+- `未覆盖原因` 必须说明属于“缺少用例 / 外部依赖不可控 / 防御性不可达代码 / 测试环境限制 / 其它”中的哪一类，并给出具体理由；不能只写“未覆盖”。
+- `建议补充用例` 必须给出可执行的补充方式（输入数据、mock/stub 行为、需要的断言）；确实不可达时填 `无需补充（不可达）` 并说明原因。
+- `优先级` 填 `P0`、`P1` 或 `P2`。
+- 如果最终没有任何未覆盖项，明细表仍保留表头，并写固定的一行：`| 1 | N/A | N/A | N/A | N/A | N/A | 无未覆盖项 | 覆盖率 100% | N/A | N/A |`。
+- 不得把无法执行或不可达的代码伪装成已覆盖；报告中必须如实列出。
+
+## 6. 修改范围
 
 - 只修改本测试目录内的 `test_{source_stem}.cpp`、`stubs/`、必要的 include 路径和 Makefile 编译参数。
-- 不要修改 `mirror/{source_name}` 中的生产代码，不要修改源码项目中的任何文件。
+- `mirror/{source_name}` 中的生产代码不得改动；唯一允许的修改是在文件末尾追加第 3 节规定的 `UNIT_TEST_ENABLED` UT Helper 块（direct-call wrappers + 地址导出），并放在 `LCOV_EXCL_START` / `LCOV_EXCL_STOP` 之间。
+- 不要修改源码项目中的任何文件。
 - 不要删除 `doc/` 产物，不要改动 `tools/` 工具链。
-- 完成后运行 `bash run.sh`，确认 build、gtest、coverage 全部成功，并把关键结论写入最终回复。
+- 完成后运行 `bash run.sh`，确认 build、gtest、coverage 全部成功；再按第 5 节生成/更新 `doc/UNCOVERED_REPORT.md`，并把覆盖率结论和报告路径写入最终回复。
 """
 
 

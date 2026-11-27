@@ -151,6 +151,18 @@ def test_generate_creates_fixed_template_and_is_idempotent(tmp_path):
     assert "// Expected Result:" in prompt
     assert "// CASE_END" in prompt
     assert "stubs/" in prompt
+    assert "static 函数必须加 direct-call wrappers" in prompt
+    assert "UT_<原函数名>" in prompt
+    assert "void *UT_GetHandlePrivBR24H128" in prompt
+    assert "#ifdef UNIT_TEST_ENABLED" in prompt
+    assert "LCOV_EXCL_START" in prompt
+    assert "UT_Addr_" in prompt
+    assert "UNCOVERED_REPORT.md" in prompt
+    assert "未覆盖部分报告" in prompt
+    assert "UNCOVERED_REPORT_BEGIN" in prompt
+    assert "UNCOVERED_REPORT_END" in prompt
+    assert "| 序号 | 范围类型 | 文件 | 函数 | 行号 | 分支/条件 | 未覆盖代码或条件 | 未覆盖原因 | 建议补充用例 | 优先级 |" in prompt
+    assert "无未覆盖项" in prompt
 
     root_prompt_file = test_root / "AI_PROMPT.md"
     assert root_prompt_file.is_file()
@@ -158,6 +170,10 @@ def test_generate_creates_fixed_template_and_is_idempotent(tmp_path):
     assert str(source) in root_prompt
     assert "AI_PROMPT.md" in root_prompt
     assert "1_Serializer/1.1_imx728v3/1.1.1_cdi_imx728" in root_prompt
+    assert "direct-call wrapper" in root_prompt
+    assert "UT Helper" in root_prompt
+    assert "UNCOVERED_REPORT.md" in root_prompt
+    assert "未覆盖" in root_prompt
 
     makefile = (test_dir / "Makefile").read_text()
     assert "UT_ROOT   := ../../.." in makefile
