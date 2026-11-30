@@ -185,7 +185,7 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
     },
     {
       key: 'dir',
-      label: '4. 目录与前置条件',
+      label: '4. 目录切换',
       children: (
         <>
           <Item><Text strong>切换远端工作目录</Text></Item>
@@ -204,20 +204,6 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
           </Item>
           <Item>
             • <Text code>cd /path</Text> 同样会切换当前终端的工作目录。
-          </Item>
-
-          <Item><Text strong>前置条件字段</Text></Item>
-          <Code>{`echo ready; insmod /root/camera.ko; MANUAL_CONFIRM 确认板端已上电`}</Code>
-          <Item>
-            • 多条前置命令用英文分号 <Text code>;</Text> 分隔，原样下发，且不经过测试步骤的命令解析；
-            中文分号 <Text code>；</Text> 不作为分隔符。
-          </Item>
-          <Item>
-            • <Text code>MANUAL_CONFIRM 说明文字</Text> 会弹出人工确认框，必须写成独立的一段；
-            任一条命令返回码非 0 时，该用例直接判 Fail，测试步骤不再执行。
-          </Item>
-          <Item>
-            • 前置条件仅作为用例信息记录，不参与执行；需要执行的操作请写入测试步骤。
           </Item>
         </>
       ),
@@ -351,13 +337,19 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
 2. 等待 1.5s
 3. 等待 1 分钟
 4. wait 2s
-5. 等待 1 小时`}</Code>
+5. 等待 1 小时
+6. 等待 1 小时 30 分钟`}</Code>
           <Item>
             • 支持 <Text code>等待2秒</Text>、<Text code>等待 2 秒钟</Text>、
             <Text code>延时1.5s</Text>、<Text code>等待1分钟</Text>、
             <Text code>等待1小时</Text>、<Text code>wait 2s</Text> 等写法，
             单位支持毫秒（<Text code>ms</Text>）、秒（<Text code>s</Text>）、
             分钟（<Text code>min</Text>）、小时（<Text code>h</Text> / <Text code>hr</Text>）。
+          </Item>
+          <Item>
+            • 支持组合时长：<Text code>等待1小时30分钟</Text>、<Text code>等待2分30秒</Text>、
+            <Text code>wait 1h 30m</Text>，各段时长会累加；
+            组合时长保持一行写完，不要拆成多个等待步骤。
           </Item>
           <Item>
             • 只写等待的步骤（如 <Text code>等待2秒</Text>）不会下发命令，只暂停指定时长。
@@ -498,11 +490,6 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
             <br />
             可以用 <Text code>;</Text> 连接，但它会被当作一条 shell 命令行执行，出错时难以定位。
             建议拆成多个编号步骤，或写成同一步骤下的多行命令。
-          </Item>
-          <Item>
-            <Text strong>Q：前置条件为什么不执行？</Text>
-            <br />
-            前置条件仅作为用例信息记录，系统不会执行；需要执行的操作请写入测试步骤。
           </Item>
           <Item>
             <Text strong>Q：sudo 命令的密码在哪里配置？</Text>

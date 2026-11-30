@@ -109,15 +109,30 @@ class CommandParser:
         r'另一个终端|第二个终端|新终端|新开终端|另开终端|辅终端|辅助终端|其他终端'
     )
 
-    # 步骤等待：从「等待2秒」「延时1.5s」「等待1分钟」「等待1小时」等文本中提取等待时长。
+    # 步骤等待：从「等待2秒」「延时1.5s」「等待1分钟」「等待1小时30分钟」等文本中提取等待时长。
     # 不匹配 sleep，因为 sleep 本身就是可执行命令，避免与命令重复等待。
     # 上限放宽到 24 小时，兼容稳定性用例的小时级等待（仍兜底防止笔误超长）。
     MAX_WAIT_SECONDS = 86400.0
+    # 时长单位（不带外层括号，便于按需包成捕获/非捕获组）
+    _DURATION_UNIT_INNER = (
+        r'小时|钟头?|h(?:r(?:s)?|our(?:s)?)?|毫秒|ms|'
+        r'秒(?:钟)?|s(?:ec(?:ond)?s?)?|分(?:钟)?|m(?:in(?:ute)?s?)?'
+    )
+    _DURATION_UNIT = r'(?:' + _DURATION_UNIT_INNER + r')'
+    # 单个时长片段「数值 + 单位」
+    _DURATION_COMPONENT = r'\d+(?:\.\d+)?\s*' + _DURATION_UNIT
+    # 组合时长：一个引导词后可跟多个「数值 + 单位」，如「等待1小时30分钟」「wait 1h 30m」。
+    # 多段之间允许空格、英文/中文逗号或顿号分隔，也允许直接相连（1h30m）。
     _WAIT_UNIT_PATTERN = re.compile(
         r'(?:等待|延时|延迟|停留|休眠|间隔|wait(?:ing)?)\s*[：:]?\s*'
-        r'(\d+(?:\.\d+)?)\s*'
-        r'(小时|钟头?|h(?:r(?:s)?|our(?:s)?)?|毫秒|ms|秒(?:钟)?|s(?:ec(?:ond)?s?)?|分(?:钟)?|m(?:in(?:ute)?s?)?)'
-        r'(?![A-Za-z0-9])',
+        + _DURATION_COMPONENT
+        + r'(?:\s*[，,、]?\s*' + _DURATION_COMPONENT + r')*'
+        + r'(?![A-Za-z0-9])',
+        re.IGNORECASE,
+    )
+    # 「数值 + 单位」拆分（把匹配到的组合时长逐段累加）
+    _DURATION_COMPONENT_PATTERN = re.compile(
+        r'(\d+(?:\.\d+)?)\s*(' + _DURATION_UNIT_INNER + r')',
         re.IGNORECASE,
     )
     _FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
@@ -125,12 +140,13 @@ class CommandParser:
     # nvsipl_input 步骤内的可选「等待输出 / 超时」配置：
     #   输入 gc 0，等待输出：Frame rate，超时20秒
     #   输入 al，等待输出:/Vertical|active_w/，超时10秒
+    #   超时同样支持组合时长（超时1小时30分钟）；首个数值可省略单位（按秒）。
     # 等待输出可以是普通文本（执行时转义后按正则需要匹配），也可以写成 /.../ 正则。
     _EXPECT_OUTPUT_MARKER = re.compile(r'等待输出\s*[：:]')
     _EXPECT_TIMEOUT_PATTERN = re.compile(
         r'(?:超时|最长等待|最多等待)\s*[：:]?\s*'
-        r'(\d+(?:\.\d+)?)\s*'
-        r'(小时|钟头?|h(?:r(?:s)?|our(?:s)?)?|毫秒|ms|秒(?:钟)?|s(?:ec(?:ond)?s?)?|分(?:钟)?|m(?:in(?:ute)?s?)?)?'
+        r'(\d+(?:\.\d+)?)\s*(' + _DURATION_UNIT_INNER + r')?'
+        r'(?:\s*[，,、]?\s*' + _DURATION_COMPONENT + r')*'
         r'(?![A-Za-z0-9])',
         re.IGNORECASE,
     )
@@ -500,7 +516,8 @@ class CommandParser:
     def extract_wait_seconds(cls, text: str) -> float:
         """从步骤文本中提取等待秒数。
 
-        支持「等待2秒」「等待 2 秒钟」「延时1.5s」「等待1分钟」「等待1小时」「wait 2s」等写法；
+        支持「等待2秒」「等待 2 秒钟」「延时1.5s」「等待1分钟」「等待1小时」「wait 2s」，
+        以及组合时长「等待1小时30分钟」「等待2分30秒」「wait 1h 30m」；
         同一文本中出现多处等待时累加。返回 0 表示该步骤无需额外等待。
         """
         if not text:
@@ -508,17 +525,17 @@ class CommandParser:
         normalized = str(text).translate(cls._FULLWIDTH_DIGITS)
         total = 0.0
         for match in cls._WAIT_UNIT_PATTERN.finditer(normalized):
-            value = float(match.group(1))
-            unit = match.group(2).lower()
-            if unit.startswith(("毫秒", "ms")):
-                total += value / 1000.0
-            elif unit.startswith(("小时", "钟头", "h")):
-                total += value * 3600.0
-            elif unit.startswith(("分", "m")):
-                total += value * 60.0
-            else:  # 秒 / s / sec / second ...
-                total += value
+            total += cls._sum_duration_text(match.group(0))
         return min(total, cls.MAX_WAIT_SECONDS)
+
+    @classmethod
+    def _sum_duration_text(cls, text: str) -> float:
+        """把「1小时30分钟」「2分30秒」「1h 30m」等时长文本逐段累加成秒。"""
+        total = 0.0
+        for match in cls._DURATION_COMPONENT_PATTERN.finditer(text or ""):
+            total += cls._duration_seconds(
+                float(match.group(1)), match.group(2))
+        return total
 
     @staticmethod
     def _duration_seconds(value: float, unit: str) -> float:
@@ -559,9 +576,10 @@ class CommandParser:
         timeout_match = cls._EXPECT_TIMEOUT_PATTERN.search(rest)
         timeout_seconds: Optional[float] = None
         if timeout_match:
-            timeout_seconds = cls._duration_seconds(
-                float(timeout_match.group(1)), timeout_match.group(2) or ""
-            )
+            # 组合时长逐段累加；首个数值未写单位时按秒处理
+            timeout_seconds = cls._sum_duration_text(timeout_match.group(0))
+            if not timeout_match.group(2):
+                timeout_seconds += float(timeout_match.group(1))
             rest = rest[:timeout_match.start()]
 
         raw = rest.strip()

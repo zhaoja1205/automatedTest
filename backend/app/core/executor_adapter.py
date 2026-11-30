@@ -554,10 +554,22 @@ class ExecutorAdapter:
 
     @staticmethod
     def _format_wait(seconds: float) -> str:
-        """把等待秒数格式化成便于阅读的文案。"""
-        if seconds >= 60 and seconds % 60 == 0:
-            return f"{int(seconds // 60)} 分钟"
-        return f"{seconds:g} 秒"
+        """把等待秒数格式化成便于阅读的文案（小时 / 分钟 / 秒可组合）。"""
+        if seconds < 60:
+            return f"{seconds:g} 秒"
+        total = seconds
+        hours = int(total // 3600)
+        rest = total - hours * 3600
+        minutes = int(rest // 60)
+        secs = rest - minutes * 60
+        parts = []
+        if hours:
+            parts.append(f"{hours} 小时")
+        if minutes:
+            parts.append(f"{minutes} 分钟")
+        if secs:
+            parts.append(f"{secs:g} 秒")
+        return " ".join(parts)
 
     async def _wait_step_delay(self, case: TestCase, step, prefix: str = ""):
         """执行步骤命令后按「等待N秒」的时长等待（可被 Stop 中断）。

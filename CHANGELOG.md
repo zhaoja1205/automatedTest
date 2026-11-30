@@ -7,6 +7,18 @@
 
 ---
 
+## [未发布] — 2026-11-30 — 等待时间支持组合时长
+
+### 新增 — 「等待1小时30分钟」这类组合等待写法
+
+- **`backend/app/core/command_parser.py`** — `_WAIT_UNIT_PATTERN` 支持一个引导词后跟多段「数值 + 单位」（如 `等待1小时30分钟`、`等待2分30秒`、`wait 1h 30m`），各段累加；新增 `_sum_duration_text` 统一换算；`超时` 配置同样支持组合时长
+- **`backend/app/core/executor_adapter.py`** — `_format_wait` 按「小时 / 分钟 / 秒」组合展示，如 `5400` 秒显示为「1 小时 30 分钟」
+- **`frontend/src/components/TestStepRulesModal.tsx`** — 「等待与延时」规则补充组合时长写法示例与说明
+- **`backend/app/ai/prompts/step_rewrite.py`** — AI 重写提示词补充组合时长示例，要求保持一行、不拆分
+- **`backend/tests/test_step_wait.py`** — 新增组合时长解析、等待步骤挂载、命令尾部剔除与超时组合时长的测试
+
+---
+
 ## [未发布] — 2026-11-30 — 可关闭 AI 模型的 thinking
 
 ### 新增 — AI 配置新增「关闭模型思考」开关
