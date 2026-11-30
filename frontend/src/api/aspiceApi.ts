@@ -194,7 +194,6 @@ export interface FuncBriefResponse {
   results: FuncBriefResultRow[]
   skipped: FuncBriefSkipped[]
   _tokens: number
-  _cache_hits: number
   _model?: string
   _errors?: string[]
   message?: string

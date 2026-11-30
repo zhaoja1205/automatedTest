@@ -248,7 +248,7 @@ export default function ModuleEditor({ component: c, onChange, reqIds = [] }: Pr
     const hide = message.loading({ content: `AI 生成${tag}说明…`, key: msgKey, duration: 0 })
     try {
       const resp = await aiGenerateFunctionBriefs(projectId, targets, 'only_returns_or_empty')
-      const { results, skipped, _tokens, _cache_hits, _errors } = resp.data
+      const { results, skipped, _tokens, _errors } = resp.data
       const briefByKey: Record<string, string> = {}
       for (const r of results) if (r.ok && r.brief) briefByKey[r.row_id] = r.brief
 
@@ -275,7 +275,7 @@ export default function ModuleEditor({ component: c, onChange, reqIds = [] }: Pr
       if (filled > 0) {
         message.success(
           `${tag}：${filled} 行已补 / ${skipped.length} 跳过（手填保留） ` +
-          `/ 缓存命中 ${_cache_hits}${_tokens ? ` / tokens ${_tokens}` : ''}${errMsg}`,
+          `${_tokens ? ` / tokens ${_tokens}` : ''}${errMsg}`,
         )
       } else {
         message.info(`${tag}：无变化（行已被你手填或已删除）`)

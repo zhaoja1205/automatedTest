@@ -2153,7 +2153,7 @@ async def download_results(
     备注列始终附带实际执行日志：按工作区配置的 ``log_remark_mode`` 输出，
     ``image`` 渲染为终端图片（分辨率/尺寸取自工作区配置），``text`` 保留日志文字。
     regenerate_stats=True 时由 AI 重新生成「数据统计」页的测试基本信息、
-    质量/效率目标和测试总结（跳过结果缓存，保证拿到新内容）；
+    质量/效率目标和测试总结（每次都调用 AI 重新生成）；
     False 时保留工作簿中已有的统计页内容，直接导出。
     传 ``sheets`` 时只更新这些用例表的执行结果、日志图片与用例截图，
     其它工作表以及「数据统计」页保留工作簿原有内容，下载文件仍包含全部工作表。
@@ -2491,7 +2491,7 @@ async def download_results(
                     ai_svc = _get_ai_service(session)
                     if getattr(ai_svc, "enabled", False):
                         # 统计页文案需汇总多个 Sheet 的执行数据，给模型留足生成时间；
-                        # force_refresh=True 跳过结果缓存，确保是重新生成的内容
+                        # 所有 AI 调用不做缓存，这里始终是重新生成的内容
                         ai_result = await asyncio.wait_for(
                             ai_svc.generate_test_statistics(
                                 stats_data, force_refresh=True
@@ -2825,7 +2825,7 @@ async def copy_to_so_path(request: Request, payload: CopyToSoRequest):
 class AnalyzeRequest(BaseModel):
     """AI 失败分析请求。"""
     case_id: str
-    force: bool = False  # 跳过缓存，强制重新分析
+    force: bool = False  # 兼容旧前端字段；AI 分析本就不缓存，每次都会重新调用
 
 
 class ReportRequest(BaseModel):
@@ -3485,7 +3485,7 @@ class ParseStepsRequest(BaseModel):
     step_text: str
     context: str = ""
     case_id: str = ""
-    # True = 跳过规则解析与缓存，强制真实调用 AI（步骤表格中的「AI 解析」按钮）
+    # True = 跳过规则解析，强制真实调用 AI（步骤表格中的「AI 解析」按钮）
     force_ai: bool = False
 
 
@@ -3499,12 +3499,12 @@ class RewriteStepsRequest(BaseModel):
     step_text: str
     context: str = ""
     case_id: str = ""
-    # True = 跳过缓存，强制重新调用 AI
+    # 兼容旧前端字段；AI 重写本就不缓存，每次都会重新调用
     force_ai: bool = False
 
 
 def _validate_step_text(step_text: str) -> dict:
-    """用规则解析器检查步骤文本的识别情况（不写缓存、不执行）。"""
+    """用规则解析器检查步骤文本的识别情况（不执行任何命令）。"""
     try:
         csteps: list[CommandStep] = CommandParser.parse(step_text or "")
     except Exception as exc:
@@ -3576,7 +3576,7 @@ async def ai_parse_steps(request: Request, payload: ParseStepsRequest):
         session.ai_parsed_steps[payload.case_id] = parsed.get("parsed_steps", [])
 
     # 规则先行：CommandParser 能解出足够可执行步骤则直接返回，不调 AI。
-    # force_ai=True 时跳过规则与缓存，确保手动点击「AI 解析」真正调用大模型。
+    # force_ai=True 时跳过规则解析，确保手动点击「AI 解析」真正调用大模型。
     if not payload.force_ai:
         rule_result = _rule_parse_steps(payload.step_text)
         if rule_result is not None:

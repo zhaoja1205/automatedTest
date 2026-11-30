@@ -371,7 +371,6 @@ export interface AIConfig {
   ai_auto_analyze: boolean
   ai_auto_parse_steps: boolean
   ai_judge_mode: 'off' | 'uncertain' | 'always'
-  ai_cache_ttl_hours: number
   /** 各 AI 功能的自定义系统提示词，键为功能标识；空值表示使用内置默认 */
   ai_system_prompts?: Record<string, string>
 }
@@ -421,7 +420,6 @@ export interface AIAnalysis {
   suggestion: string[]
   confidence: number
   is_likely_real_bug: boolean
-  _from_cache?: boolean
   _model?: string
   _tokens?: number
 }
@@ -467,7 +465,6 @@ export interface AIParseStepsResponse {
   ai_recognized: number
   _model?: string
   _tokens?: number
-  _from_cache?: boolean
   _error?: string
 }
 
@@ -505,7 +502,6 @@ export interface AIRewriteStepsResponse {
   original_validation?: AIRewriteValidation
   _model?: string
   _tokens?: number
-  _from_cache?: boolean
   _error?: string
 }
 

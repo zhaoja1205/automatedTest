@@ -7,6 +7,29 @@
 
 ---
 
+## [未发布] — 2026-11-30 — AI 调用全部移除结果缓存
+
+### 变更 — 每次 AI 调用都真实请求模型
+
+- **`backend/app/ai/cache.py`** — 删除文件级 `AICache` 实现；AI 调用不再读写 `runtime/ai_cache/`
+- **`backend/app/ai/service.py`** — 移除 `AICache` 实例、提示词指纹缓存键与所有 `_cache.get/set`：结果判定、失败分析（含流式）、报告、步骤解析、步骤重写、需求解析、架构映射、函数简介、Module 划分、Bug 描述、统计页文案均改为每次真实调用模型；`_from_cache`、`_cache_hits` 不再返回；`force_refresh` / `force_ai` 参数保留仅为兼容旧前端请求，不再影响行为
+- **`backend/app/core/swe3_ai.py`** — 移除函数介绍 / 流程图 / Class 图 / 时序图的独立缓存与重试前的缓存清理，每次生成都请求模型
+- **`backend/app/core/test_case.py`** — 删除 `ai_cache_ttl_hours` 配置项；`frontend/src/types/index.ts` 与 `frontend/src/components/AIConfigPanel.tsx` 同步删除「缓存有效期（小时）」输入框
+- **`backend/app/api/casegen_routes.py` / `aspice_routes.py` / `frontend`** — 移除响应字段 `_from_cache` / `_cache_hits`，并删除「缓存结果」「缓存命中」「复用缓存」等提示与类型字段
+- **`backend/tests/*`** — 更新 AI 相关测试：重复调用同输入时 provider 调用次数增加，明确验证不缓存
+
+---
+
+## [未发布] — 2026-11-30 — AI 重写测试步骤直接输出纯文本
+
+### 变更 — AI 重写步骤不再要求返回 JSON
+
+- **`backend/app/ai/prompts/step_rewrite.py`** — 输出格式改为「直接输出完整、可直接替换原步骤的步骤文本」：删除 `只输出一个 JSON 对象` 与 `输出 JSON 结构` 说明，明确禁止 JSON、markdown 代码块、开场白和末尾解释；保留步骤编号、注释行原样保留、终端标签等原有约束；user prompt 同步改为要求直接输出文本
+- **`backend/app/ai/service.py`** — 重写结果以模型原始文本为主；仅当模型仍返回旧版 `{"rewritten_steps": ...}` JSON 时兼容解包，正常纯文本输出不再解析 JSON；`summary` / `changes` 为空时前端按可选字段隐藏
+- **`backend/tests/test_ai_prompts.py`** — 新增纯文本输出测试：直接接受模型返回的步骤文本、提示词不再包含 JSON 结构要求、旧 JSON 输出仍可兼容解析
+
+---
+
 ## [未发布] — 2026-11-30 — 命令后同一行中文说明被当成命令参数
 
 ### 修复 — `tail -f … | grep nvsipl_camera，若本环境…` 整段被当成命令

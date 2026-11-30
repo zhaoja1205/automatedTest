@@ -1,7 +1,7 @@
 """单元测试用例：AI 三级 Module 划分。
 
 覆盖：AI 返回结构归一化（类别别名 / 编号前缀 / 去重 / 未分配）、
-AIService 调用与缓存、划分接口的路径校验与上限。
+AIService 调用（不做缓存）与划分接口的路径校验与上限。
 """
 import asyncio
 import sys
@@ -14,7 +14,6 @@ _HERE = Path(__file__).resolve().parent
 _BACKEND_DIR = _HERE.parent
 sys.path.insert(0, str(_BACKEND_DIR))
 
-from app.ai.cache import AICache  # noqa: E402
 from app.ai.providers.base import LLMResponse  # noqa: E402
 from app.ai.service import AIService  # noqa: E402
 from app.api import casegen_routes  # noqa: E402
@@ -174,10 +173,8 @@ def _ai_service(tmp_path: Path, content: str) -> AIService:
         "ai_enabled": True,
         "ai_protocol": "openai",
         "ai_api_key": "test-key",
-        "ai_cache_ttl_hours": 1,
     })
     service._provider = _FakeProvider(content)  # noqa: SLF001 — 测试替身
-    service._cache = AICache(cache_dir=str(tmp_path / "ai_cache"), ttl_hours=1)
     return service
 
 
@@ -198,14 +195,8 @@ def test_ai_service_divide_modules(tmp_path: Path):
     assert result["_model"] == "fake-model"
     assert result["_tokens"] == 33
 
-    # 同样输入再调用一次应命中缓存，不再请求模型
-    cached = asyncio.run(service.divide_unit_modules(FILES))
-    assert cached["_from_cache"] is True
-    assert service._provider.calls == 1
-
-    # force_refresh 跳过缓存
-    refreshed = asyncio.run(service.divide_unit_modules(FILES, force_refresh=True))
-    assert not refreshed.get("_from_cache")
+    # 不做缓存：同样输入再调用一次仍会请求模型
+    second = asyncio.run(service.divide_unit_modules(FILES))
     assert service._provider.calls == 2
 
 

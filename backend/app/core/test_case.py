@@ -237,7 +237,6 @@ class AIConfig(BaseModel):
     # 已弃用：结果判定始终走 AI，不再使用规则引擎；
     # 保留该字段仅用于兼容旧配置与旧前端请求。
     ai_judge_mode: str = "always"
-    ai_cache_ttl_hours: int = 24
     # 各 AI 功能的自定义系统提示词，键为功能标识（见 app.ai.prompts.registry）；
     # 留空或未配置时使用 prompts 目录中内置的默认提示词。
     ai_system_prompts: Dict[str, str] = Field(default_factory=dict)

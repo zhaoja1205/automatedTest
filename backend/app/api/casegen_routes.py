@@ -961,7 +961,7 @@ class DivideUnitModulesRequest(BaseModel):
     """把选中的被测文件交给 AI 划分 Module。"""
     directory: str
     files: list[str] = []
-    # 用户点击「重新划分」时跳过缓存
+    # 兼容旧前端字段；AI 划分本就不缓存，每次都会重新请求模型
     force_refresh: bool = False
 
 
@@ -1050,7 +1050,6 @@ async def divide_unit_test_modules(req: DivideUnitModulesRequest):
         "file_count": len(valid_files),
         "_model": result.get("_model", ""),
         "_tokens": result.get("_tokens", 0),
-        "_from_cache": bool(result.get("_from_cache", False)),
     }
 
 

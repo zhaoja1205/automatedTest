@@ -13,7 +13,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { isAxiosError } from 'axios'
 import {
   Card, Form, Input, Select, AutoComplete, Switch, Button, Space, Alert,
-  Typography, Divider, InputNumber, Tooltip, Spin, Radio, Modal, Popconfirm,
+  Typography, Divider, Tooltip, Spin, Radio, Modal, Popconfirm,
   message,
 } from 'antd'
 import {
@@ -516,11 +516,6 @@ export default function AIConfigPanel() {
             unCheckedChildren="关"
             style={{ minWidth: 60 }}
           />
-        </Form.Item>
-
-        {/* 缓存 TTL */}
-        <Form.Item name="ai_cache_ttl_hours" label="缓存有效期（小时）" style={{ maxWidth: 180 }}>
-          <InputNumber min={1} max={168} style={{ width: 120 }} />
         </Form.Item>
       </Form>
 

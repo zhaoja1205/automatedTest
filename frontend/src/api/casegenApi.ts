@@ -50,7 +50,7 @@ export const scanSourceDirectory = (path: string) =>
 export const divideUnitModules = (data: {
   directory: string
   files: string[]
-  /** 点击「重新划分」时跳过 AI 结果缓存 */
+  /** 保留字段兼容旧接口；AI 划分不做缓存，每次都会真实请求模型 */
   force_refresh?: boolean
 }) =>
   api.post<UnitModuleDivisionResult>(

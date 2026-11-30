@@ -965,7 +965,7 @@ async def ai_generate_function_briefs(project_id: str, req: FuncBriefRequest):
     - strategy=only_returns_or_empty：只处理 current_description 为空
       或匹配 `[returns: xxx]` 格式的行（用户手填或已被 AI 改过的保留不动）
     - strategy=all：全部重写
-    返回 {results: [{row_id, brief, skipped, reason}], _tokens, _cache_hits}
+    返回 {results: [{row_id, brief, skipped, reason}], _tokens}
     请求方负责把 brief 写回 project.swe2.components[*].interfaces[*].description，
     本端点只给候选结果，不动 project.json，避免并发写冲突。
     """
@@ -1005,7 +1005,6 @@ async def ai_generate_function_briefs(project_id: str, req: FuncBriefRequest):
             "results": [],
             "skipped": skipped,
             "_tokens": 0,
-            "_cache_hits": 0,
             "message": "没有需要补全的行（已全部手填或空）",
         }
 
@@ -1033,7 +1032,6 @@ async def ai_generate_function_briefs(project_id: str, req: FuncBriefRequest):
         "results": results,
         "skipped": skipped,
         "_tokens": ai_resp.get("_tokens", 0),
-        "_cache_hits": ai_resp.get("_cache_hits", 0),
         "_model": ai_resp.get("_model", ""),
         "_errors": ai_resp.get("_errors", []),
     }

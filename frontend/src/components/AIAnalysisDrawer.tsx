@@ -287,9 +287,6 @@ export default function AIAnalysisDrawer({
                 {analysis.is_likely_real_bug && (
                   <Tag color="red" icon={<BugOutlined />}>疑似真实缺陷</Tag>
                 )}
-                {analysis._from_cache && (
-                  <Tag color="default" style={{ fontSize: 11 }}>缓存</Tag>
-                )}
               </Space>
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>置信度</Text>

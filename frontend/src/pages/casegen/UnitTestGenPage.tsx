@@ -743,7 +743,6 @@ export default function UnitTestGenPage() {
       setDivisionInfo({
         model: res.data._model ?? '',
         tokens: res.data._tokens ?? 0,
-        fromCache: Boolean(res.data._from_cache),
         invalidFiles: res.data.invalid_files ?? [],
       })
 
@@ -753,9 +752,6 @@ export default function UnitTestGenPage() {
         0,
       )
       message.success(`AI 已划分 ${assignedCount} 个文件，未分配 ${nextDivision.unassigned.length} 个`)
-      if (res.data._from_cache) {
-        message.info('本次复用缓存的 AI 划分结果，可点击「重新 AI 划分」强制刷新')
-      }
     } catch (error) {
       message.error(errorMessage(error, 'AI 划分失败'))
     } finally {
@@ -1222,7 +1218,6 @@ export default function UnitTestGenPage() {
                   {' '}{formatNumber(divisionStats?.unassignedCount ?? 0)} 个未分配
                 </Text>
                 {divisionInfo?.model && <Tag color="blue">AI 模型：{divisionInfo.model}</Tag>}
-                {divisionInfo?.fromCache && <Tag>缓存结果</Tag>}
               </Space>
 
               {divisionInfo && divisionInfo.invalidFiles.length > 0 && (
