@@ -72,7 +72,6 @@ export interface WorkspaceConfig {
   /** 下载结果时是否把失败用例登记到 BugList统计 页 */
   generate_bug_list: boolean
   default_remote_path: string
-  driver_path: string
   nito_override_path: string
   nito_override_enabled: boolean
   image_storage_path: string
@@ -93,7 +92,6 @@ export interface WorkspaceConfig {
   judge_log_max_kb: number
   /** 用例执行日志上限（KB）：超过时从末尾截取（保留最近输出）；0 表示不限制 */
   case_log_max_kb: number
-  run_prerequisites: boolean
   auto_save: boolean
   output_dir: string
   /** 单元测试模块默认测试目录 */
@@ -539,7 +537,6 @@ export interface CommandPreviewCase {
   mode: string
   mode_label: string
   terminals?: string[]
-  prerequisites_enabled: boolean
   prerequisites: CommandPreviewPrerequisite[]
   steps: CommandPreviewStep[]
   unrecognized_count: number

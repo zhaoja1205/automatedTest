@@ -186,7 +186,6 @@ class WorkspaceConfig(BaseModel):
     # 下载结果时是否把失败用例登记到 BugList统计 页
     generate_bug_list: bool = True
     default_remote_path: str = ""
-    driver_path: str = ""
     nito_override_path: str = ""
     nito_override_enabled: bool = False
     image_storage_path: str = ""
@@ -207,7 +206,6 @@ class WorkspaceConfig(BaseModel):
     judge_log_max_kb: int = 0
     # 用例执行日志上限（KB）：保存日志超过该大小时从末尾截取（保留最近输出）；0 表示不限制
     case_log_max_kb: int = 2048
-    run_prerequisites: bool = True
     auto_save: bool = True
     output_dir: str = "output"
     # 单元测试模块：默认测试目录与报告中的「测试环境」默认值

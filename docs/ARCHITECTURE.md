@@ -321,7 +321,6 @@ test_runner_web/
 职责：
 
 - 遍历选中的测试用例
-- 执行前置条件
 - 执行测试步骤
 - 记录输出日志
 - 执行关键字匹配
@@ -526,7 +525,7 @@ test_runner_web/
 
 ### 6.3 人工确认流程
 
-1. 前置条件中出现 `MANUAL_CONFIRM ...`
+1. 测试步骤中出现 `MANUAL_CONFIRM ...`
 2. 后端通过 WebSocket 广播人工确认请求
 3. 前端展示确认提示
 4. 用户点击确认/取消
@@ -682,7 +681,7 @@ sequenceDiagram
     API->>EXEC: 创建执行器并执行 execute_all()
     loop 对每条已选用例
         EXEC->>WS: send_progress()
-        EXEC->>SSH: execute(prerequisites/test_steps)
+        EXEC->>SSH: execute(test_steps)
         SSH->>Target: 执行远程命令
         Target-->>SSH: stdout / stderr / exit_code
         EXEC->>WS: send_log() / send_case_complete()

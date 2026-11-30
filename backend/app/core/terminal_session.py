@@ -376,13 +376,12 @@ class PersistentShell:
 class TerminalPool:
     """按标签懒创建 / 复用终端会话，用例结束时统一关闭。"""
 
-    def __init__(self, ssh, *, work_dir: str = "", driver_export: str = "",
+    def __init__(self, ssh, *, work_dir: str = "",
                  setup_commands: Optional[list] = None,
                  on_log: Optional[Callable[[str], Awaitable[None]]] = None,
                  on_output: Optional[Callable[[str, str], Awaitable[None]]] = None):
         self._ssh = ssh
         self._work_dir = work_dir
-        self._driver_export = driver_export
         self._setup_commands = list(setup_commands or [])
         self._on_log = on_log
         self._on_output = on_output
@@ -407,10 +406,6 @@ class TerminalPool:
             on_log=self._on_log, on_output=self._on_output)
         await shell.open()
         await self._log(f"[{label}] 持久化终端已就绪")
-        if self._driver_export:
-            exit_code, _ = await shell.run(self._driver_export, timeout=15)
-            if exit_code == 0:
-                await self._log(f"[{label}] 已设置驱动库路径: {self._driver_export}")
         if self._work_dir:
             exit_code, _ = await shell.set_cwd(self._work_dir)
             if exit_code != 0:

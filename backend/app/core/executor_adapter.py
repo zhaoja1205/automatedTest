@@ -605,7 +605,7 @@ class ExecutorAdapter:
                 pass
             self._terminal_pool = None
 
-    async def execute_all(self, cases: list, run_prerequisites: bool = True) -> list:
+    async def execute_all(self, cases: list) -> list:
         results = []
         selected = [c for c in cases if c.selected]
         total = len(selected)
@@ -620,7 +620,7 @@ class ExecutorAdapter:
             self._progress_case_id = case.case_id
             self._progress_case_key = case.case_key
             await self._send_progress("正在开始执行用例")
-            result = await self._execute_single(case, run_prerequisites)
+            result = await self._execute_single(case)
             results.append(result)
             await self.ws.send_case_complete(
                 case.case_id, result.status, result.match_reason,
@@ -630,7 +630,7 @@ class ExecutorAdapter:
 
         return results
 
-    async def _execute_single(self, case: TestCase, run_prerequisites: bool) -> TestResult:
+    async def _execute_single(self, case: TestCase) -> TestResult:
         result = TestResult(case_id=case.case_id, start_time=datetime.now())
 
         # NA 自动识别
@@ -651,24 +651,7 @@ class ExecutorAdapter:
             await self.ws.send_log(f"[{case.case_id}] 标记为 NA：{na_reason}", "info")
             return result
 
-        # 前置条件
-        if run_prerequisites and case.prerequisites:
-            await self._send_progress("正在执行前置条件")
-            await self.ws.send_log(f"[{case.case_id}] 执行前置条件...", "info")
-            ok, prereq_output = await self._run_prerequisites(case.prerequisites)
-            if not ok:
-                result.status = "Fail"
-                result.error_msg = "前置条件失败"
-                result.actual_output = prereq_output
-                result.end_time = datetime.now()
-                case.status = "Fail"
-                case.actual_result = "前置条件失败"
-                self._write_case_log(
-                    case, result,
-                    f"[前置条件失败]\n前置条件:\n{case.prerequisites}\n\n"
-                    f"执行记录:\n{prereq_output}\n",
-                )
-                return result
+        # 前置条件仅作为用例信息记录，不参与执行
 
         # 执行测试步骤
         await self._send_progress("正在解析测试步骤")
@@ -1265,9 +1248,6 @@ class ExecutorAdapter:
             "na_reason": "",
             "mode": "",
             "mode_label": "",
-            "prerequisites_enabled": bool(
-                getattr(self.workspace, "run_prerequisites", True)
-            ),
             "prerequisites": [],
             "steps": [],
             "unrecognized_count": 0,
@@ -1291,7 +1271,7 @@ class ExecutorAdapter:
             )
             return result
 
-        # 前置条件在执行时按 ; 拆分并原样下发（MANUAL_CONFIRM 除外）
+        # 前置条件仅用于预览展示，执行时不会下发
         for item in (case.prerequisites or "").split(";"):
             item = item.strip()
             if not item:
@@ -1354,8 +1334,7 @@ class ExecutorAdapter:
                 "nvsipl_multicast）：启动后立即返回，后续步骤继续向该终端注入"
                 "交互输入，用例结束时统一退出。")
         result["notes"].extend(notes)
-        if not result["prerequisites_enabled"]:
-            result["notes"].append("工作区已关闭「执行前置条件」，前置条件不会下发。")
+        result["notes"].append("前置条件仅用于展示，执行时不会下发。")
         if result["unrecognized_count"] > 0:
             result["notes"].append(
                 f"有 {result['unrecognized_count']} 个步骤未识别为命令，执行时会被跳过；"
@@ -1593,7 +1572,6 @@ class ExecutorAdapter:
         pool = TerminalPool(
             self.ssh,
             work_dir=work_dir,
-            driver_export=self._driver_lib_path_export(),
             # 持久会话内 sudo -n 依赖会话级凭证缓存，建立终端时先缓存一次
             setup_commands=[self._sudo_cache_command()],
             on_log=_log,
@@ -2364,34 +2342,6 @@ class ExecutorAdapter:
             max_len = 500
         return summary[:max_len]
 
-    def _driver_lib_path_export(self) -> str:
-        """根据工作区配置生成 LD_LIBRARY_PATH 的 export 语句。
-
-        生成：export LD_LIBRARY_PATH="<驱动目录>${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-        未配置驱动存放路径时返回空串。
-        """
-        if not self.workspace:
-            return ""
-        driver_path = getattr(self.workspace, "driver_path", "")
-        if not driver_path:
-            return ""
-        driver_path = driver_path.rstrip("/")
-        return (
-            f'export LD_LIBRARY_PATH="'
-            f'{driver_path}${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}"'
-        )
-
-    def _apply_driver_lib_path(self, cmd: str) -> str:
-        """给命令前置驱动库搜索路径（LD_LIBRARY_PATH）。
-
-        export 在同一个 shell 中执行，驱动目录会追加到 LD_LIBRARY_PATH 之前，
-        保证板端优先加载配置目录下的 .so。
-        """
-        export = self._driver_lib_path_export()
-        if not export:
-            return cmd
-        return f"{export} && {cmd}"
-
     def _apply_nito_override(self, cmd: str) -> str:
         """如果启用了 nito 路径覆盖，替换命令中的 --nito 参数路径。
 
@@ -2587,35 +2537,6 @@ class ExecutorAdapter:
             if self._stop:
                 return (-1, "", "执行被用户中止")
             raise
-
-    async def _run_prerequisites(self, prereq: str) -> Tuple[bool, str]:
-        """执行前置条件，返回 (是否通过, 执行记录)。
-
-        支持 ``MANUAL_CONFIRM <说明>`` 触发人工确认，其余按命令执行。
-        兼容用 ``;`` 分隔的多条命令。
-        """
-        outputs: list[str] = []
-        cmds = [c.strip() for c in prereq.split(";") if c.strip()]
-        for idx, cmd in enumerate(cmds, 1):
-            if cmd.startswith(CommandParser.MANUAL_CONFIRM_PREFIX):
-                desc = cmd.replace(CommandParser.MANUAL_CONFIRM_PREFIX, "").strip()
-                ok = await self.ws.request_manual_confirm(desc)
-                outputs.append(f"[人工确认] {desc}: {'通过' if ok else '未通过'}")
-                if not ok:
-                    return False, "\n".join(outputs)
-            else:
-                await self._send_progress(self._step_progress_message(
-                    "正在执行前置条件", idx, len(cmds), cmd))
-                cmd = self._apply_driver_lib_path(cmd)
-                await self.ws.send_log(f"前置条件执行: {cmd}", "info")
-                exit_code, stdout, stderr = await self._ssh_execute(cmd, timeout=60)
-                outputs.append(
-                    f"$ {cmd}\n{stdout or ''}{stderr or ''}\nexit_code={exit_code}"
-                )
-                if exit_code != 0:
-                    await self.ws.send_log(f"前置条件失败: {cmd} (exit={exit_code})", "error")
-                    return False, "\n".join(outputs)
-        return True, "\n".join(outputs)
 
     def _image_storage_path(self) -> str:
         """返回工作区配置的板端图片存储目录（未启用时为空）。"""

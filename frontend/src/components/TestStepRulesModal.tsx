@@ -217,7 +217,7 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
             任一条命令返回码非 0 时，该用例直接判 Fail，测试步骤不再执行。
           </Item>
           <Item>
-            • 工作区中关闭「执行前置条件」时，前置条件整体不执行。
+            • 前置条件仅作为用例信息记录，不参与执行；需要执行的操作请写入测试步骤。
           </Item>
         </>
       ),
@@ -387,8 +387,8 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
             仅在执行日志和界面提示操作人员。
           </Item>
           <Item>
-            • <Text code>MANUAL_CONFIRM</Text> 必须大写并写在<Text strong>步骤开头</Text>
-            （前置条件中则写在某一段开头），执行到此步骤时前端弹出「确认 Pass / 确认 Fail」；
+            • <Text code>MANUAL_CONFIRM</Text> 必须大写并写在<Text strong>步骤开头</Text>，
+            执行到此步骤时前端弹出「确认 Pass / 确认 Fail」；
             选择 Fail 时该用例判 Fail 并停止后续步骤。
           </Item>
         </>
@@ -502,8 +502,7 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
           <Item>
             <Text strong>Q：前置条件为什么不执行？</Text>
             <br />
-            检查是否用英文分号 <Text code>;</Text> 分隔、工作区是否开启「执行前置条件」、
-            以及是否有命令返回非 0 退出码（会导致用例直接 Fail）。
+            前置条件仅作为用例信息记录，系统不会执行；需要执行的操作请写入测试步骤。
           </Item>
           <Item>
             <Text strong>Q：sudo 命令的密码在哪里配置？</Text>

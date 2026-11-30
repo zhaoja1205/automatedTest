@@ -1641,10 +1641,7 @@ async def _run_execution(session):
 
         # 转换用例
         cases = [TestCase(**c) for c in session.test_cases]
-        results = await executor.execute_all(
-            cases,
-            run_prerequisites=workspace.run_prerequisites,
-        )
+        results = await executor.execute_all(cases)
 
         # 保留每条用例的完整实际输出，供手动「AI 重新判定」使用原始日志。
         # 注意 actual_result 回写的是给人看的证据摘要，不能用于 AI 判定输入。
