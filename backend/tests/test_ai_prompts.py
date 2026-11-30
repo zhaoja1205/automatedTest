@@ -263,6 +263,23 @@ def test_rewrite_steps_returns_original_and_rewritten_text():
     assert "启动nvsipl" in provider.calls[0]["user"]
 
 
+def test_rewrite_prompt_leaves_ssh_connection_untouched():
+    """SSH 连接命令由平台自动完成，重写提示词要求原样保留、不加命令前缀。"""
+    provider = _PlainRewriteProvider()
+    svc = _service(provider)
+
+    asyncio.run(svc.rewrite_steps("1. ssh root@192.168.1.100\n2. ls /root"))
+
+    system = provider.calls[0]["system"]
+    assert "SSH" in system
+    assert "保持原样" in system
+    # 明确禁止把 SSH 连接命令改写成可执行命令
+    assert "执行命令：" in system
+    assert "不要加" in system
+    checklist_section = system.split("## 改写检查清单", 1)[1]
+    assert "SSH 连接命令保持原样" in checklist_section
+
+
 def test_judge_result_limits_log_from_tail():
     """超过上限时只保留日志末尾；0 表示不限制。"""
     provider = _FakeProvider()
