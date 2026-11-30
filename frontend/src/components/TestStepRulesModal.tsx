@@ -293,7 +293,7 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
             • 重复范围：<Text code>重复1-3</Text>、<Text code>重复1-3步骤</Text>、
             <Text code>重复第1~3步</Text>、<Text code>重复1到3</Text>、
             <Text code>重复步骤1-3</Text>；
-            单步：<Text code>重复步骤1</Text>、<Text code>重复第1步</Text>。
+            也可只写起始步：<Text code>重复步骤1</Text>、<Text code>重复第1步</Text>。
           </Item>
           <Item>
             • 可在末尾写总轮数：<Text code>重复1-4步骤 10次</Text>、<Text code>重复1-4 5次</Text>，
@@ -306,11 +306,13 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
           </Item>
           <Item>
             • 回跳只使用<Text strong>起始编号</Text>，结束编号仅用于提示；从起始步骤会一直执行到本指令之前。
-            因此重复指令应紧跟在重复范围的最后一步之后，不要把范围外的步骤夹在中间。
           </Item>
           <Item>
-            <Text type="warning">注意：</Text>带范围时必须写成数字范围（如 <Text code>重复1-3</Text>），
-            <Text code>重复步骤1</Text> 只会重复第 1 步；写范围时不要漏掉中间的连字符或「到」。
+            <Text type="warning">注意真实执行范围：</Text>
+            <Text code>重复1-3</Text> 的结束编号<Text strong>不参与回跳</Text>，
+            实际范围是「从第 1 步一直执行到本指令之前」。例如它写在第 5 步，实际会重复第 1~4 步；
+            要让范围严格停在第 3 步，重复指令必须紧跟在第 3 步之后（即写成第 4 步）。
+            同理 <Text code>重复步骤1</Text> 会从第 1 步执行到本指令之前，<Text strong>不是</Text>只重复第 1 步。
           </Item>
           <Item>
             • 反复起流：<Text code>反复起流10次</Text>、<Text code>重复起流5次</Text>、
@@ -380,13 +382,23 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
 3. MANUAL_CONFIRM 检查屏幕是否有显示异常`}</Code>
           <Item>
             • 含「人为手动、手动切换、手动操作、手动拔、手动插、人工操作、人工切换、人为操作、
-            物理操作、拔插、插拔」的步骤会被标记为人工操作，<Text strong>不会自动下发</Text>，
-            仅在执行日志和界面提示操作人员。
+            物理操作、拔插、插拔」的步骤会被自动转换为<Text strong>人工确认</Text>
+            （等价于在步骤开头写 <Text code>MANUAL_CONFIRM</Text>）：
+            <Text strong>不会下发任何命令</Text>，执行到此暂停，前端弹出「确认 Pass / 确认 Fail」。
           </Item>
           <Item>
-            • <Text code>MANUAL_CONFIRM</Text> 必须大写并写在<Text strong>步骤开头</Text>，
-            执行到此步骤时前端弹出「确认 Pass / 确认 Fail」；
-            选择 Fail 时该用例判 Fail 并停止后续步骤。
+            • 同一步骤里既有命令又含上述关键词时，<Text strong>整步都会按人工确认处理</Text>，
+            命令不会执行；请把命令和人工操作拆成两步。
+          </Item>
+          <Item>
+            • <Text code>MANUAL_CONFIRM</Text> 必须<Text strong>大写</Text>并写在
+            <Text strong>步骤开头</Text>（终端标签后面，如 <Text code>终端B：MANUAL_CONFIRM ...</Text>）。
+            选择 Pass 继续执行；选择 Fail 或<Text strong>约 5 分钟内未响应</Text>（默认超时 300 秒）时，
+            该用例判 Fail 并停止后续步骤。
+          </Item>
+          <Item>
+            • 小写 <Text code>manual_confirm</Text> 或没有写在步骤开头时不会被识别，
+            会作为「未识别步骤」跳过。
           </Item>
         </>
       ),
@@ -481,8 +493,9 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
           <Item>
             <Text strong>Q：重复指令没有按预期执行？</Text>
             <br />
-            确认重复范围指向当前步骤之前；重复指令要紧跟在范围最后一步之后；一条指令只额外执行一次；
-            <Text code>反复起流N次</Text> 前面必须有起流命令。
+            确认重复范围指向当前步骤之前；重复指令要紧跟在范围最后一步之后——
+            <Text strong>结束编号不参与回跳</Text>，实际重复范围是从起始步到本指令之前；
+            不写次数时一条指令只额外执行一次；<Text code>反复起流N次</Text> 前面必须有起流命令。
           </Item>
           <Item>
             <Text strong>Q：终端B 的命令跑到终端A 了？</Text>
