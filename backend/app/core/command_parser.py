@@ -135,6 +135,20 @@ class CommandParser:
         re.IGNORECASE,
     )
 
+    # 命令尾部同一行内紧跟的中文说明。
+    # 用例常写成「输入命令：tail -f /var/log/syslog | grep nvsipl_camera，若本环境…」，
+    # 命令与说明之间没有换行，提取时必须按中文标点/说明引导语截断，否则整段中文
+    # 会被当成命令参数下发。
+    # 只在引号外截断，保留命令参数里的中文（如 `grep "故障" /var/log/app.log`）。
+    _INLINE_PROSE_PUNCT = "，。；、！？"
+    _INLINE_PROSE_MARKERS = (
+        "若", "如果", "如", "注意", "注", "并", "则", "可", "需",
+        "用于", "用来", "表示", "说明", "确认", "查看", "观察", "等待",
+        "以便", "此时", "这里", "其中", "然后", "接着", "之后",
+        "以后", "再", "持续", "保持", "直到", "从而", "必须", "需要",
+        "是否",
+    )
+
     # 命令提取模式（按优先级），移植自桌面版 _extract_command
     # 前 N 个模式为"显式引导"（用户用「执行命令：」等明确标注），提取后不需要再做
     # is_valid_command 检查；后续模式为"隐式提取"，需验证是否为有效 shell 命令。
@@ -658,6 +672,8 @@ class CommandParser:
             cmd = re.split(r'\s*[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑯⑰⑱⑲⑳]', cmd)[0].strip()
             # 去掉命令里夹带的终端标注（如「./tool --flag（终端B）」）
             cmd = cls._TERMINAL_ANNOTATION_PATTERN.sub('', cmd).strip()
+            # 去掉命令后同一行内紧跟的中文说明（不换行的写法）
+            cmd = cls.trim_inline_prose(cmd)
             if not cmd or len(cmd) < 2:
                 continue
             # 显式引导模式（执行命令：/ 指令：等）直接信任
@@ -804,6 +820,70 @@ class CommandParser:
                 ]
         return commands
 
+    @staticmethod
+    def _is_cjk(ch: str) -> bool:
+        return bool(ch) and '一' <= ch <= '鿿'
+
+    @classmethod
+    def trim_inline_prose(cls, command: str) -> str:
+        """截掉命令后面同一行内紧跟的中文说明。
+
+        例如：
+            ``tail -f /var/log/syslog | grep nvsipl_camera，若本环境…``
+            → ``tail -f /var/log/syslog | grep nvsipl_camera``
+
+        截断点（引号外）：
+        - 中文标点 `，。；、！？`
+        - 英文逗号/分号后紧跟中文（``grep xxx, 若…``）
+        - 空白后紧跟说明引导语（``查看 / 确认 / 若 / 注意 / 说明…``）
+
+        引号内的中文原样保留，避免误伤 ``grep "故障" file`` 这类命令；
+        引号内视为命令参数，不参与说明截断。
+        """
+        if not command:
+            return command
+        text = str(command)
+        quote = ""          # 当前所在引号（空串表示不在引号内）
+        i = 0
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if quote:
+                if quote == '"' and ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = ""
+                i += 1
+                continue
+            if ch in "\"'":
+                quote = ch
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch in cls._INLINE_PROSE_PUNCT:
+                return text[:i].rstrip()
+            if ch in ",;":
+                j = i + 1
+                while j < n and text[j].isspace():
+                    j += 1
+                if j < n and cls._is_cjk(text[j]):
+                    return text[:i].rstrip()
+            if ch.isspace():
+                j = i
+                while j < n and text[j].isspace():
+                    j += 1
+                if (j < n and cls._is_cjk(text[j])
+                        and any(text[j:].startswith(m)
+                                for m in cls._INLINE_PROSE_MARKERS)):
+                    return text[:i].rstrip()
+                i = j
+                continue
+            i += 1
+        return text.rstrip()
+
     @classmethod
     def _strip_decorations(cls, text: str) -> Optional[str]:
         """去掉步骤正文里的注释、等待说明与引导语，返回可执行的命令正文。"""
@@ -813,6 +893,8 @@ class CommandParser:
         clean = clean.replace('\n', ' ').replace('\r', ' ')
         # 「终端B 执行 echo hi」→「echo hi」：去掉正文开头的引导语
         clean = cls._LEADING_PROSE_PATTERN.sub('', clean).strip()
+        # 去掉命令后同一行内的中文说明（如「… --verbose，确认输出正常」）
+        clean = cls.trim_inline_prose(clean)
         clean = re.sub(r'[。，；、\s]*$', '', clean).strip()
         return clean or None
 
@@ -869,8 +951,9 @@ class CommandParser:
             if not stripped:
                 continue
             if _CMD_LINE_RE.match(stripped):
-                # 去掉行尾的「等待N秒」等等待说明，再清理尾部中文标点
+                # 去掉行尾的「等待N秒」等等待说明，再清理尾部中文标点与行内说明
                 stripped = cls._WAIT_UNIT_PATTERN.sub('', stripped)
+                stripped = cls.trim_inline_prose(stripped)
                 stripped = re.sub(r'[。，；、\s]*$', '', stripped)
                 cmd_lines.append(stripped)
 
@@ -1067,7 +1150,8 @@ class CommandParser:
                 # 也匹配直接以 export/source 开头的步骤
                 shell_builtin_match = re.match(r'((?:export|source)\s+\S+.*)', raw.strip(), re.IGNORECASE)
             if shell_builtin_match:
-                shell_cmd = shell_builtin_match.group(1).strip()
+                shell_cmd = cls.trim_inline_prose(
+                    shell_builtin_match.group(1).strip())
                 steps.append(CommandStep(kind="command", command=shell_cmd, description=raw, terminal=terminal, step_num=step_num))
                 continue
 
@@ -1184,6 +1268,11 @@ class CommandParser:
                     continue
 
                 if confidence >= MIN_CONFIDENCE:
+                    # AI 也可能把命令后的中文说明整段放进 command 字段；
+                    # 只对 shell 命令做截断，nvsipl_input 的数字参数行含全角逗号，
+                    # 不能按中文标点截断。
+                    if kind in ("command", "cd"):
+                        command = CommandParser.trim_inline_prose(command)
                     replaced_steps.append(CommandStep(
                         kind=kind,
                         command=command,

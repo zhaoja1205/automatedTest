@@ -7,6 +7,16 @@
 
 ---
 
+## [未发布] — 2026-11-30 — 命令后同一行中文说明被当成命令参数
+
+### 修复 — `tail -f … | grep nvsipl_camera，若本环境…` 整段被当成命令
+
+- **`backend/app/core/command_parser.py`** — 新增 `trim_inline_prose()`：命令提取后按引号外的中文标点（`，。；、！？`）、英文逗号/分号后紧跟的中文、空白后紧跟的说明引导语（`若` / `注意` / `查看` / `确认` / `说明` / `持续` 等）截断同一行内的说明文字，避免规则解析把「，若本环境将 nvsipl_camera/驱动日志转存到 syslog…」整段作为命令参数下发；引号内的中文（`grep "故障" /var/log/app.log`、`echo "开始，结束"`）原样保留；`nvsipl_input` 的数字参数行含全角逗号，不走该截断
+- **`backend/app/core/command_parser.py`** — 在 `extract_command()`、`_extract_multiline_commands()`、`_strip_decorations()`、`export/source` 分支以及 `apply_ai_parsed_steps()` 的 shell 命令结果上统一应用截断，规则解析与 AI 兜底结果保持一致
+- **`backend/tests/test_command_prose_trim.py`** — 新增测试：全角逗号/空格引导语/英文逗号分号截断、引号内中文保留、参数内英文逗号保留、多行命令逐行截断、AI 解析结果只截断 shell 命令而保留交互输入全角逗号
+
+---
+
 ## [未发布] — 2026-11-27 — 单元测试报告页面与单元测试工作区配置
 
 ### 新增 — 按源文件展示单元测试报告，配置测试人员与默认目录
