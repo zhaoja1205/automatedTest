@@ -234,6 +234,9 @@ class AIConfig(BaseModel):
     ai_base_url: str = "https://llm.thundersoft.com"  # 默认接入地址
     ai_auto_analyze: bool = False        # 自动分析所有 Fail
     ai_auto_parse_steps: bool = True     # 上传后自动 AI 识别测试步骤
+    # 关闭思考型模型的 reasoning/thinking：减少等待时间与 token 消耗。
+    # 各协议按各自参数尽量关闭；模型本身不支持关闭时，至少不再透传思考内容。
+    ai_disable_thinking: bool = False
     # 已弃用：结果判定始终走 AI，不再使用规则引擎；
     # 保留该字段仅用于兼容旧配置与旧前端请求。
     ai_judge_mode: str = "always"

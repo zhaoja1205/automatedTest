@@ -370,6 +370,8 @@ export interface AIConfig {
   ai_base_url: string
   ai_auto_analyze: boolean
   ai_auto_parse_steps: boolean
+  /** 关闭思考型模型的 reasoning/thinking，减少等待时间和 token 消耗 */
+  ai_disable_thinking: boolean
   ai_judge_mode: 'off' | 'uncertain' | 'always'
   /** 各 AI 功能的自定义系统提示词，键为功能标识；空值表示使用内置默认 */
   ai_system_prompts?: Record<string, string>

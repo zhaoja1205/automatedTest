@@ -7,6 +7,20 @@
 
 ---
 
+## [未发布] — 2026-11-30 — 可关闭 AI 模型的 thinking
+
+### 新增 — AI 配置新增「关闭模型思考」开关
+
+- **`backend/app/core/test_case.py`** — `AIConfig` 新增 `ai_disable_thinking`（默认 `False`）；开启后减少思考型模型的 reasoning 等待时间与 token 消耗
+- **`backend/app/ai/service.py`** — 创建 Provider 时透传 `disable_thinking`，`AIService` 与 `Swe3AI` 共用该配置
+- **`backend/app/ai/providers/anthropic_provider.py`** — 开启后请求携带 `thinking={"type": "disabled"}`，流式响应中的 `thinking_delta` 不再透传前端
+- **`backend/app/ai/providers/openai_provider.py`** — 开启后在请求体附加 `enable_thinking=false` 与 `chat_template_kwargs.enable_thinking=false`（兼容 Qwen/DashScope 与 vLLM 网关），并过滤 `reasoning_content` / `reasoning` 增量
+- **`backend/app/ai/providers/ollama_provider.py`** — 开启后在 `/api/chat` 请求体附加 `think=false`，并过滤 `message.thinking`
+- **`frontend/src/types/index.ts` / `AIConfigPanel.tsx`** — 配置类型新增字段，AI 配置页新增「关闭模型思考（thinking）」开关，提示仅对支持关闭思考的模型/网关生效
+- **`backend/tests/test_ai_thinking_toggle.py`** — 新增测试：配置默认值、服务透传、Anthropic / OpenAI / Ollama 请求参数与关闭时不带参数
+
+---
+
 ## [未发布] — 2026-11-30 — AI 调用全部移除结果缓存
 
 ### 变更 — 每次 AI 调用都真实请求模型

@@ -64,6 +64,8 @@ class AIService:
             ai_model: str             默认模型
             ai_base_url: str          自定义 URL（Ollama/自定义端点）
             ai_auto_analyze: bool     自动分析所有 Fail
+            ai_auto_parse_steps: bool 上传后自动 AI 识别测试步骤
+            ai_disable_thinking: bool 关闭思考型模型的 reasoning/thinking
             ai_system_prompts: dict   各功能的自定义系统提示词（留空用内置默认）
 
         所有 AI 调用都不做结果缓存，每次请求都会真实调用模型。
@@ -95,22 +97,26 @@ class AIService:
         api_key = self.config.get("ai_api_key", "")
         base_url = self.config.get("ai_base_url", "")
         model = self.config.get("ai_model", "")
+        disable_thinking = bool(self.config.get("ai_disable_thinking", False))
 
         if protocol == "anthropic":
             if not api_key:
                 return None
             self._provider = AnthropicProvider(
-                api_key=api_key, base_url=base_url, default_model=model
+                api_key=api_key, base_url=base_url, default_model=model,
+                disable_thinking=disable_thinking,
             )
         elif protocol == "openai":
             if not api_key:
                 return None
             self._provider = OpenAIProvider(
-                api_key=api_key, base_url=base_url, default_model=model
+                api_key=api_key, base_url=base_url, default_model=model,
+                disable_thinking=disable_thinking,
             )
         elif protocol == "ollama":
             self._provider = OllamaProvider(
-                base_url=base_url, default_model=model
+                base_url=base_url, default_model=model,
+                disable_thinking=disable_thinking,
             )
         else:
             return None
@@ -309,7 +315,8 @@ class AIService:
                     chunks.append(event.text)
                     yield {"type": "delta", "text": event.text}
             elif event.type == "thinking":
-                if event.text:
+                # 配置关闭思考时，即使 Provider 仍给出推理增量也直接丢弃
+                if event.text and not self.config.get("ai_disable_thinking", False):
                     yield {"type": "thinking", "text": event.text}
             elif event.type == "done":
                 final = event

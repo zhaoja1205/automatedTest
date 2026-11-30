@@ -33,11 +33,24 @@ class AnthropicProvider(BaseProvider):
 
     DEFAULT_MODEL = "ts-pri-auto"
 
-    def __init__(self, api_key: str, base_url: str = "", default_model: str = ""):
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str = "",
+        default_model: str = "",
+        disable_thinking: bool = False,
+    ):
         self.api_key = api_key
         self.base_url = base_url or None
         self.default_model = self._resolve_model(default_model) if default_model else self.DEFAULT_MODEL
+        self.disable_thinking = disable_thinking
         self._client = None
+
+    def _thinking_kwargs(self) -> dict:
+        """Anthropic 扩展思考默认关闭；显式传 disabled 以覆盖网关的默认行为。"""
+        if not self.disable_thinking:
+            return {}
+        return {"thinking": {"type": "disabled"}}
 
     def _resolve_model(self, model: str) -> str:
         return self._MODEL_ALIASES.get(model.lower(), model)
@@ -74,6 +87,7 @@ class AnthropicProvider(BaseProvider):
                 max_tokens=max_tokens,
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_prompt}],
+                **self._thinking_kwargs(),
             )
             # 提取文本内容：跳过 ThinkingBlock，拼接所有 TextBlock
             content = ""
@@ -147,6 +161,7 @@ class AnthropicProvider(BaseProvider):
                 max_tokens=max_tokens,
                 system=system_prompt,
                 messages=[{"role": "user", "content": user_prompt}],
+                **self._thinking_kwargs(),
             ) as stream:
                 async for event in stream:
                     if getattr(event, "type", "") != "content_block_delta":
@@ -159,6 +174,9 @@ class AnthropicProvider(BaseProvider):
                             emitted = True
                             yield LLMStreamEvent(type="delta", text=text)
                     elif delta_type == "thinking_delta":
+                        # 关闭思考时即使网关仍返回推理内容，也不再透传给前端
+                        if self.disable_thinking:
+                            continue
                         # 思考型模型在正式输出前可能持续很久，透传推理过程保持前端响应
                         thinking = getattr(delta, "thinking", "")
                         if thinking:
