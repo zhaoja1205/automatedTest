@@ -365,6 +365,65 @@ export const pushLocalToBoard = (localPath: string, remotePath: string) =>
     remote_path: remotePath,
   }, { timeout: 300000 })
 
+// ---- 目录树扫描 / 批量推送 ----
+
+export interface PushScanNode {
+  name: string
+  path: string
+  rel: string
+  is_dir: boolean
+  size?: number
+  ext?: string
+  children?: PushScanNode[]
+}
+
+export interface PushScanResult {
+  root_path: string
+  /** 扫描到的全部文件后缀（供前端筛选） */
+  extensions: string[]
+  tree: PushScanNode
+  matched_count: number
+  truncated: boolean
+}
+
+export interface PushTreeItemPayload {
+  local_path: string
+  remote_path: string
+  use_sudo: boolean
+}
+
+export interface PushTreeItemResult {
+  local_path: string
+  remote_path: string
+  ok: boolean
+  message: string
+}
+
+export interface PushTreeResult {
+  message: string
+  success_count: number
+  fail_count: number
+  results: PushTreeItemResult[]
+}
+
+/** 扫描 PC 本地路径，按后缀过滤后返回文件树 */
+export const scanLocalTree = (rootPath: string, extensions: string[]) =>
+  api.post<PushScanResult>('/files/scan-tree', {
+    root_path: rootPath,
+    extensions,
+  }, { timeout: 120000 })
+
+/** 按树中选中的文件批量推送到各自的板端路径 */
+export const pushTreeToBoard = (
+  items: PushTreeItemPayload[],
+  boardType: 'linux' | 'qnx',
+  tmpDir: string,
+) => api.post<PushTreeResult>('/files/push-tree', {
+  items,
+  board_type: boardType,
+  tmp_dir: tmpDir,
+}, { timeout: 900000 })
+
 // ---- AI 功能 API ----
 export const getAIConfig = () => api.get<AIConfig>('/ai/config')
 export const setAIConfig = (config: Partial<AIConfig>) =>

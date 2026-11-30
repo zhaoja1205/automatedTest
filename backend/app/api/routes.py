@@ -2814,6 +2814,353 @@ async def copy_to_so_path(request: Request, payload: CopyToSoRequest):
         ssh.disconnect()
 
 
+# -------------------------------------------------------------------------
+# 目录扫描 + 批量推送（按树选择文件，逐文件配置板端目标路径）
+# -------------------------------------------------------------------------
+
+class ScanTreeRequest(BaseModel):
+    """扫描 PC 本地目录，返回按后缀过滤后的文件树。"""
+    root_path: str
+    extensions: List[str] = [".so"]
+    max_files: int = 5000
+
+
+class PushTreeItem(BaseModel):
+    """单个待推送文件及其板端目标路径。"""
+    local_path: str
+    remote_path: str
+    use_sudo: bool = False
+
+
+class PushTreeRequest(BaseModel):
+    """批量推送请求。"""
+    items: List[PushTreeItem] = []
+    board_type: str = "linux"  # "linux" or "qnx"
+    tmp_dir: str = "/tmp"      # Linux 下 sudo 上传的中转目录
+
+
+# 扫描时跳过的重型/版本控制目录，避免把无关文件树带进来
+_SCAN_SKIP_DIRS = {
+    ".git", ".svn", ".hg", "node_modules", "__pycache__", ".pytest_cache",
+    ".cache", ".idea", ".vscode",
+}
+
+
+def _normalize_scan_extensions(values: List[str]) -> set:
+    """把用户输入的后缀统一成小写、带点形式；为空时默认 .so。"""
+    result = set()
+    for raw in values or []:
+        text = (raw or "").strip().lower().lstrip("*")
+        if not text:
+            continue
+        if not text.startswith("."):
+            text = "." + text
+        result.add(text)
+    return result or {".so"}
+
+
+def _scan_dir_node(dir_path: str, rel: str, exts: set, inventory: set,
+                   matched: list, max_files: int, state: dict):
+    """递归扫描目录；只保留包含匹配文件的目录节点（无匹配返回 None）。"""
+    try:
+        entries = sorted(
+            os.scandir(dir_path),
+            key=lambda item: (not item.is_dir(follow_symlinks=False), item.name.lower()),
+        )
+    except OSError:
+        return None
+
+    children = []
+    for entry in entries:
+        name = entry.name
+        if entry.is_dir(follow_symlinks=False):
+            if name in _SCAN_SKIP_DIRS:
+                continue
+            child_rel = f"{rel}/{name}" if rel else name
+            child = _scan_dir_node(
+                entry.path, child_rel, exts, inventory, matched, max_files, state)
+            if child is not None:
+                children.append(child)
+            continue
+
+        if not entry.is_file(follow_symlinks=False):
+            continue
+
+        ext = os.path.splitext(name)[1].lower()
+        if ext:
+            inventory.add(ext)
+        if ext not in exts:
+            continue
+        if len(matched) >= max_files:
+            state["truncated"] = True
+            continue
+
+        try:
+            size = entry.stat().st_size
+        except OSError:
+            size = 0
+        matched.append(entry.path)
+        children.append({
+            "name": name,
+            "path": entry.path,
+            "rel": f"{rel}/{name}" if rel else name,
+            "is_dir": False,
+            "size": size,
+            "ext": ext,
+        })
+
+    if not children:
+        return None
+    return {
+        "name": os.path.basename(dir_path),
+        "path": dir_path,
+        "rel": rel,
+        "is_dir": True,
+        "children": children,
+    }
+
+
+@router.post("/files/scan-tree")
+async def scan_local_tree(payload: ScanTreeRequest):
+    """扫描 PC 本地路径，按后缀白名单返回文件树。
+
+    同时返回扫描到的全部后缀清单，前端据此提供可选后缀。
+    """
+    root_text = (payload.root_path or "").strip()
+    if not root_text:
+        raise HTTPException(status_code=400, detail="请提供要扫描的本地路径")
+
+    root_path = os.path.abspath(os.path.expanduser(root_text))
+    if not os.path.exists(root_path):
+        raise HTTPException(status_code=400, detail=f"路径不存在: {root_text}")
+
+    exts = _normalize_scan_extensions(payload.extensions)
+    try:
+        max_files = max(1, min(int(payload.max_files or 5000), 20000))
+    except (TypeError, ValueError):
+        max_files = 5000
+
+    inventory: set = set()
+    matched: list = []
+    state = {"truncated": False}
+
+    if os.path.isdir(root_path):
+        tree = _scan_dir_node(root_path, "", exts, inventory, matched, max_files, state)
+        if tree is None:
+            tree = {
+                "name": os.path.basename(root_path) or root_path,
+                "path": root_path,
+                "rel": "",
+                "is_dir": True,
+                "children": [],
+            }
+    else:
+        # 允许直接指定单个文件
+        ext = os.path.splitext(root_path)[1].lower()
+        if ext:
+            inventory.add(ext)
+        if ext in exts:
+            matched.append(root_path)
+        try:
+            size = os.path.getsize(root_path)
+        except OSError:
+            size = 0
+        tree = {
+            "name": os.path.basename(root_path),
+            "path": root_path,
+            "rel": os.path.basename(root_path),
+            "is_dir": False,
+            "size": size,
+            "ext": ext,
+        }
+
+    return {
+        "root_path": root_path,
+        "extensions": sorted(inventory),
+        "tree": tree,
+        "matched_count": len(matched),
+        "truncated": state["truncated"],
+    }
+
+
+async def _scp_single_file(ssh, ssh_config, local_path: str, remote_path: str,
+                           timeout: int = 300) -> None:
+    """SCP 单个文件到板端（复用已建立的 SSH 配置，支持跳板机）。"""
+    import subprocess
+
+    loop = asyncio.get_event_loop()
+    remote_spec = f"{ssh_config.username}@{ssh_config.host}:{remote_path}"
+    try:
+        cmd, env, cleanup = ssh.build_scp_command(local_path, remote_spec)
+    except RuntimeError as e:
+        raise RuntimeError(str(e))
+
+    try:
+        result = await loop.run_in_executor(None, lambda: subprocess.run(
+            cmd, capture_output=True, text=True,
+            timeout=timeout, env=env, start_new_session=True,
+        ))
+        if result.returncode != 0:
+            raise RuntimeError(
+                result.stderr.strip() or result.stdout.strip()
+                or f"SCP 返回码 {result.returncode}"
+            )
+    finally:
+        try:
+            cleanup()
+        except Exception:
+            pass
+
+
+def _push_failure_hint(message: str, use_sudo: bool, board_type: str) -> str:
+    """为常见推送失败补充操作提示。"""
+    text = (message or "").strip()
+    lowered = text.lower()
+    if "permission denied" in lowered and not use_sudo and board_type == "linux":
+        text += "；目标目录无写权限，可勾选「sudo 中转」后重试"
+    if use_sudo and ("password is required" in lowered or "no password was provided" in lowered):
+        text += "；请在 SSH 配置中填写板端 sudo 密码"
+    return text
+
+
+@router.post("/files/push-tree")
+async def push_tree_to_board(request: Request, payload: PushTreeRequest):
+    """批量推送文件到板端，每个文件使用各自的目标路径。
+
+    Linux 下勾选 ``use_sudo`` 的文件先 SCP 到板端 tmp 中转目录，
+    再用 ``sudo`` 复制到最终路径（板端目录无写权限时使用）。
+    """
+    import shlex
+    import posixpath
+
+    session = request.state.session
+    ssh_config = session.ssh_config
+
+    if not ssh_config or not ssh_config.host:
+        raise HTTPException(status_code=400, detail="请先配置 SSH 连接")
+
+    items = payload.items or []
+    if not items:
+        raise HTTPException(status_code=400, detail="请先选择要推送的文件")
+
+    board_type = (payload.board_type or "linux").strip().lower()
+    tmp_dir = (payload.tmp_dir or "/tmp").strip() or "/tmp"
+    sudo_password = (
+        getattr(ssh_config, "target_password", "") or getattr(ssh_config, "password", "")
+    )
+
+    from app.core.ssh_manager import SSHManager
+    ssh = SSHManager(ssh_config)
+    loop = asyncio.get_event_loop()
+    connected = await loop.run_in_executor(None, ssh.connect)
+    if not connected:
+        raise HTTPException(status_code=400, detail=f"SSH 连接失败: {ssh.last_error}")
+
+    results = []
+    try:
+        for item in items:
+            local_raw = (item.local_path or "").strip()
+            remote_raw = (item.remote_path or "").strip()
+            use_sudo = bool(item.use_sudo) and board_type == "linux"
+            try:
+                if not local_raw:
+                    raise RuntimeError("本地路径为空")
+                if not remote_raw:
+                    raise RuntimeError("未配置板端目标路径")
+                local_path = os.path.abspath(os.path.expanduser(local_raw))
+                if not os.path.isfile(local_path):
+                    raise RuntimeError(f"本地文件不存在: {local_raw}")
+
+                filename = os.path.basename(local_path)
+                # 以 / 结尾视为目标目录，否则视为完整文件路径
+                if remote_raw.endswith("/"):
+                    target_path = posixpath.join(remote_raw, filename)
+                else:
+                    target_path = remote_raw
+                target_dir = posixpath.dirname(target_path) or "/"
+
+                if use_sudo:
+                    tmp_root = posixpath.join(tmp_dir, f"push_{uuid4().hex[:12]}")
+                    tmp_file = posixpath.join(tmp_root, filename)
+                    made_tmp = False
+                    try:
+                        mk = ssh.execute(f"mkdir -p {shlex.quote(tmp_root)}", timeout=10)
+                        if mk[0] != 0:
+                            raise RuntimeError(
+                                f"创建板端中转目录失败: {mk[2].strip() or mk[1].strip()}")
+                        made_tmp = True
+                        await _scp_single_file(ssh, ssh_config, local_path, tmp_file)
+
+                        sudo_prefix = (
+                            f"echo {shlex.quote(sudo_password)} | sudo -S "
+                            if sudo_password else "sudo -n "
+                        )
+                        mkdir_res = ssh.execute(
+                            f"{sudo_prefix}mkdir -p {shlex.quote(target_dir)}",
+                            timeout=15)
+                        if mkdir_res[0] != 0:
+                            raise RuntimeError(
+                                f"sudo 创建目标目录失败: "
+                                f"{mkdir_res[2].strip() or mkdir_res[1].strip()}")
+                        cp_res = ssh.execute(
+                            f"{sudo_prefix}cp -p -f "
+                            f"{shlex.quote(tmp_file)} {shlex.quote(target_path)}",
+                            timeout=60)
+                        if cp_res[0] != 0:
+                            raise RuntimeError(
+                                f"sudo 复制到目标路径失败: "
+                                f"{cp_res[2].strip() or cp_res[1].strip()}")
+                    finally:
+                        if made_tmp:
+                            try:
+                                ssh.execute(
+                                    f"rm -f {shlex.quote(tmp_file)}; "
+                                    f"rmdir {shlex.quote(tmp_root)} 2>/dev/null",
+                                    timeout=10)
+                            except Exception:
+                                pass
+                else:
+                    if target_dir and target_dir != "/":
+                        mk = ssh.execute(
+                            f"mkdir -p {shlex.quote(target_dir)}", timeout=10)
+                        if mk[0] != 0:
+                            raise RuntimeError(
+                                f"创建板端目录失败: {mk[2].strip() or mk[1].strip()}")
+                    await _scp_single_file(ssh, ssh_config, local_path, target_path)
+
+                results.append({
+                    "local_path": local_path,
+                    "remote_path": target_path,
+                    "ok": True,
+                    "message": f"已推送到 {target_path}",
+                })
+            except Exception as e:
+                results.append({
+                    "local_path": item.local_path,
+                    "remote_path": item.remote_path,
+                    "ok": False,
+                    "message": _push_failure_hint(str(e), use_sudo, board_type),
+                })
+    finally:
+        ssh.disconnect()
+
+    success_count = sum(1 for item in results if item["ok"])
+    fail_count = len(results) - success_count
+    if fail_count == 0:
+        message = f"已推送 {success_count} 个文件到板端"
+    elif success_count == 0:
+        message = f"推送失败（{fail_count} 个文件）"
+    else:
+        message = f"成功 {success_count} 个，失败 {fail_count} 个"
+
+    return {
+        "message": message,
+        "success_count": success_count,
+        "fail_count": fail_count,
+        "results": results,
+    }
+
+
 # =========================================================================
 # AI 功能接口
 # =========================================================================
