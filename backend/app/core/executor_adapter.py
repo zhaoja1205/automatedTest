@@ -1477,7 +1477,14 @@ class ExecutorAdapter:
                         if step.command.isdigit() else "反复起流指令"
                     )
                 if step.kind == "repeat":
-                    row["notes"].append("执行到此步骤时回跳并再执行一次")
+                    rounds_total = int(getattr(step, "repeat_count", 0) or 2)
+                    if rounds_total <= 1:
+                        row["notes"].append("重复次数为 1，执行时不会回跳")
+                    elif rounds_total == 2:
+                        row["notes"].append("执行到此步骤时回跳并再执行一次（共 2 轮）")
+                    else:
+                        row["notes"].append(
+                            f"执行到此步骤时回跳，步骤块共执行 {rounds_total} 轮")
                 else:
                     row["notes"].append("执行到此步骤时回到起流命令重新起一轮")
             else:  # skip
@@ -1714,10 +1721,19 @@ class ExecutorAdapter:
                     continue
 
                 if step.kind == "repeat":
-                    # 「重复2-4步骤」= 再执行一次，共 2 轮。
-                    # 计数器按指令自身位置记录，第 1 次到达时回跳块首，
-                    # 第 2 次到达时顺序越过（不再回跳），避免无限循环。
+                    # 「重复2-4步骤」默认再执行一次（共 2 轮）；
+                    # 「重复2-4步骤 10次」中的 N 为总轮数（含首次执行），
+                    # 与「反复起流N次」的语义保持一致。
+                    # 计数器按指令自身位置记录：未达到总轮数时回跳块首，
+                    # 达到后顺序越过（不再回跳），避免无限循环。
                     start_num, end_num = self._parse_repeat_range(step.command)
+                    rounds_total = int(getattr(step, "repeat_count", 0) or 2)
+                    if rounds_total <= 1:
+                        await _log(
+                            f"重复次数为 {rounds_total}，无需回跳，已按普通步骤执行",
+                            "info")
+                        pc += 1
+                        continue
                     target = self._find_pc_by_step_num(steps, start_num)
                     if target is None or target >= pc:
                         await _log(
@@ -1725,13 +1741,18 @@ class ExecutorAdapter:
                         pc += 1
                         continue
                     done = loop_rounds.get(pc, 0)
-                    if done >= 1:
+                    if done >= rounds_total - 1:
                         loop_rounds.pop(pc, None)
                         pc += 1
                         continue
                     loop_rounds[pc] = done + 1
-                    await _log(
-                        f"重复执行步骤 {start_num}-{end_num} 一次", "info")
+                    if rounds_total == 2:
+                        await _log(
+                            f"重复执行步骤 {start_num}-{end_num} 一次", "info")
+                    else:
+                        await _log(
+                            f"重复执行步骤 {start_num}-{end_num}"
+                            f"（第 {done + 2}/{rounds_total} 轮）", "info")
                     pc = target
                     continue
 

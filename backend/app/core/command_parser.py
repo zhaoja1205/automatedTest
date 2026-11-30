@@ -29,7 +29,8 @@ class CommandStep:
                  wait_seconds: float = 0.0,
                  expect_pattern: str = "",
                  expect_is_regex: bool = False,
-                 expect_timeout: Optional[float] = None):
+                 expect_timeout: Optional[float] = None,
+                 repeat_count: int = 0):
         # kind: "command" / "skip" / "wait" / "enter_dir" / "cd" / "manual" / "confirm" / "nvsipl_input" / "repeat" / "repeat_stream"
         self.kind = kind
         self.command = command
@@ -45,6 +46,8 @@ class CommandStep:
         self.expect_pattern = expect_pattern
         self.expect_is_regex = expect_is_regex
         self.expect_timeout = expect_timeout
+        # repeat 步骤的总轮数（含首次执行）；0 表示未写次数，按旧行为共 2 轮
+        self.repeat_count = max(0, int(repeat_count or 0))
 
     def __repr__(self):
         return f"<CommandStep {self.kind}: {self.command or self.description}>"
@@ -1102,23 +1105,33 @@ class CommandParser:
                     description=raw, terminal=terminal, step_num=step_num))
                 continue
 
-            # 重复步骤指令（"重复2-4步骤"、"重复第2~4步"）
-            repeat_match = re.search(r'重复[第]?(\d+)\s*[-~到至]\s*(\d+)\s*[步]?', raw)
+            # 重复步骤指令（"重复2-4步骤"、"重复第2~4步"、"重复步骤2-4"），
+            # 末尾可带次数："重复1-4步骤 10次"（N 次 = 总轮数，含首次执行）。
+            repeat_match = re.search(
+                r'重复[第]?\s*(?:步骤)?\s*(\d+)\s*[-~到至]\s*(\d+)\s*'
+                r'(?:步(?:骤)?)?\s*(?:(\d+)\s*次)?',
+                raw)
             if repeat_match:
                 start_idx = int(repeat_match.group(1))
                 end_idx = int(repeat_match.group(2))
+                count = int(repeat_match.group(3)) if repeat_match.group(3) else 0
                 steps.append(CommandStep(
                     kind="repeat", command=f"{start_idx}-{end_idx}",
-                    description=raw, terminal=terminal, step_num=step_num))
+                    description=raw, terminal=terminal, step_num=step_num,
+                    repeat_count=count))
                 continue
 
-            # 单步重复指令（"重复步骤1"、"重复第1步"、"重复1步骤"）
-            repeat_single_match = re.search(r'重复[第]?\s*(?:步骤)?\s*(\d+)\s*(?:步(?:骤)?)?', raw)
+            # 单步重复指令（"重复步骤1"、"重复第1步"、"重复1步骤"），同样可带次数
+            repeat_single_match = re.search(
+                r'重复[第]?\s*(?:步骤)?\s*(\d+)\s*(?:步(?:骤)?)?\s*(?:(\d+)\s*次)?',
+                raw)
             if repeat_single_match:
                 idx = int(repeat_single_match.group(1))
+                count = int(repeat_single_match.group(2)) if repeat_single_match.group(2) else 0
                 steps.append(CommandStep(
                     kind="repeat", command=f"{idx}-{idx}",
-                    description=raw, terminal=terminal, step_num=step_num))
+                    description=raw, terminal=terminal, step_num=step_num,
+                    repeat_count=count))
                 continue
 
             # 纯等待步骤（如「等待2秒」）：不执行命令，仅等待指定时长

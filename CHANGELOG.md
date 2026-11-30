@@ -7,6 +7,19 @@
 
 ---
 
+## [未发布] — 2026-11-30 — 「重复步骤1-3」范围写法与次数支持
+
+### 新增 — 重复指令支持「重复步骤N-M」与「重复1-4步骤 10次」
+
+- **`backend/app/core/command_parser.py`** — 重复范围正则允许「重复」与数字之间出现「步骤」，`重复步骤1-3` 现在解析为 `1-3`（此前被单步规则捕获为 `1-1`）；`CommandStep` 新增 `repeat_count`，末尾 `N次` 按总轮数解析
+- **`backend/app/core/executor_adapter.py`** — 重复指令按总轮数回跳执行（N 次 = 含首次执行共 N 轮，与「反复起流N次」一致）；未写次数保持旧行为 2 轮；命令预览显示实际轮数
+- **`frontend/src/components/TestStepRulesModal.tsx`** — 规则弹窗支持写法补充 `重复步骤1-3` 与次数写法，旧警告改为「带范围必须写数字范围」提示
+- **`docs/TEST_CASE_WRITING_RULES.md`** / **`docs/user-guide.html`** — 支持写法表与示例补充次数写法，修正重复指令的模式与序号说明
+- **`backend/app/ai/prompts/step_rewrite.py`** — AI 重写提示词同步允许该写法与次数，原文没有次数时不补充
+- **`backend/tests/test_step_repeat.py`** — 新增重复指令范围/单步/次数解析与预览轮数的测试
+
+---
+
 ## [未发布] — 2026-11-30 — 等待时间支持组合时长
 
 ### 新增 — 「等待1小时30分钟」这类组合等待写法

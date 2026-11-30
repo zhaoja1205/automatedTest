@@ -283,7 +283,7 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
           <Code>{`1. 执行命令：./nvsipl_camera -c cfg.json -m "0x0001"
 2. 输入 gc 0
 3. 输入 q
-4. 重复1-3
+4. 重复1-3 5次
 
 5. 执行命令：./nvsipl_camera -c cfg.json -m "0x0001"
 6. 输入 gc 0
@@ -291,21 +291,26 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
 8. 反复起流5次`}</Code>
           <Item>
             • 重复范围：<Text code>重复1-3</Text>、<Text code>重复1-3步骤</Text>、
-            <Text code>重复第1~3步</Text>、<Text code>重复1到3</Text>；
+            <Text code>重复第1~3步</Text>、<Text code>重复1到3</Text>、
+            <Text code>重复步骤1-3</Text>；
             单步：<Text code>重复步骤1</Text>、<Text code>重复第1步</Text>。
           </Item>
           <Item>
+            • 可在末尾写总轮数：<Text code>重复1-4步骤 10次</Text>、<Text code>重复1-4 5次</Text>，
+            N 次表示<Text strong>总共执行 N 轮</Text>（含首次执行）；不写次数时共 2 轮，
+            N=1 表示不回跳、只执行一遍。
+          </Item>
+          <Item>
             • 一条重复指令会把起始步骤到本指令之前的内容<Text strong>再执行一次</Text>（共 2 轮）。
-            需要更多轮次可写多条重复指令。
+            需要更多轮次可在指令末尾写次数，或写多条重复指令。
           </Item>
           <Item>
             • 回跳只使用<Text strong>起始编号</Text>，结束编号仅用于提示；从起始步骤会一直执行到本指令之前。
             因此重复指令应紧跟在重复范围的最后一步之后，不要把范围外的步骤夹在中间。
           </Item>
           <Item>
-            <Text type="warning">注意：</Text>不要写成 <Text code>重复步骤1-3</Text>——
-            该写法会被解析为「重复第 1 步」。正确写法是 <Text code>重复1-3</Text>、
-            <Text code>重复1-3步骤</Text> 或 <Text code>重复第1~3步</Text>。
+            <Text type="warning">注意：</Text>带范围时必须写成数字范围（如 <Text code>重复1-3</Text>），
+            <Text code>重复步骤1</Text> 只会重复第 1 步；写范围时不要漏掉中间的连字符或「到」。
           </Item>
           <Item>
             • 反复起流：<Text code>反复起流10次</Text>、<Text code>重复起流5次</Text>、
