@@ -16,6 +16,7 @@ import type {
   AIRewriteStepsResponse,
   ApiMessageResponse,
   BugListItem,
+  CommandPreviewCase,
   CommandPreviewResponse,
   ExecuteStartResponse,
   ExecutionLogRecord,
@@ -298,6 +299,12 @@ export const restoreCaseLogs = (cases: RestoreCaseLogItem[]) =>
  */
 export const previewCaseCommands = (caseKeys: string[] = []) =>
   api.post<CommandPreviewResponse>('/cases/preview-commands', { case_keys: caseKeys })
+
+/**
+ * 预览一段原始步骤文本将要下发到远端的命令（说明书 / 规则示例使用）。
+ */
+export const previewStepCommands = (testSteps: string) =>
+  api.post<CommandPreviewCase>('/steps/preview-commands', { test_steps: testSteps })
 
 export const getSSHConfig = () => api.get<SSHConfig>('/ssh/config')
 export const setSSHConfig = (config: SSHConfig) =>

@@ -6,6 +6,7 @@
  */
 import type { ReactNode } from 'react'
 import { Alert, Collapse, Modal, Tag, Typography } from 'antd'
+import StepCommandPreview from './StepCommandPreview'
 
 interface Props {
   open: boolean
@@ -38,7 +39,38 @@ function Item({ children }: { children: ReactNode }) {
 
 const { Text } = Typography
 
-export default function TestStepRulesModal({ open, onClose }: Props) {
+/** 顶部示例步骤原文：示例代码与命令预览共用，避免两处内容不一致。 */
+const EXAMPLE_STEPS = {
+  repeat: `1、输入命令：./nvsipl_camera -c MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4 -m "0x1111 0x1111 0x0111 0x0001" -R120s -Z
+2、输入 gc 0
+3、等待 5s
+4、输入 q
+5、重复1-4步骤，1000次`,
+  stability: `1、输入命令: ./nvsipl_camera -c MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4 -m "0x1111 0x1111 0x0111 0x0001" -R  -1 -2 -s --nito ./nito/ -Z
+2、输入gc 0
+3、等待4小时
+4、输入q`,
+  hotplug: `1、输入命令：./nvsipl_camera -c MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4 -m "0x0001 0 0 0" -R  -1 -2 -s --autorecovery -Z --nito ./nito/
+①、查看模组名称的方法：./nvsipl_camera -l
+②、-m 指定模组位置
+③、--autorecovery：Recover deserializer link failure automatically
+2、输入gc 0
+3、插拔对应模组
+4、输入q`,
+  multiterminal: `1、终端C：执行命令：slog2info -W | grep nvsipl
+2、终端A：输入命令：./nvsipl_camera -c MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4 -m "0 0 0x0100 0" -R -1 -2 -s --nito ./nito/ -Z
+①、查看配置名称的方法：./nvsipl_camera -l
+②、"MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4"改为需要的配置名称
+③、-m 指定模组位置
+3、终端A：输入 gc 10，选择要查看的模组
+4、终端B：执行命令：./fault_simulation_728_qnx.sh -i 9 -a 4c -n 1，注入故障
+5、终端A：输入 df，查看相关的 sensor 故障情况
+6、终端B：执行命令：./fault_simulation_728_qnx.sh -i 9 -a 4c -n 1 -c 1，清除故障
+7、终端A：输入 q 退出应用`,
+}
+
+/** 规则正文：编写规则弹窗与说明书页面共用，保证两处内容一致。 */
+export function TestStepRulesContent() {
   const sections = [
     {
       key: 'format',
@@ -268,20 +300,6 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
             <Text code>q</Text> 用于退出并回收退出码。
           </Item>
           <Item>
-            • 带 <Text code>-r N</Text> 的起流会在 N 秒后自动退出，进程退出后后续
-            <Text code>输入</Text> 不再能写入它；需要交互的用例请使用不带 <Text code>-r</Text> 的阻塞模式。
-            大写 <Text code>-R</Text> 是功能参数，与是否阻塞无关。
-          </Item>
-          <Item>
-            • 交互输入要写在<Text strong>同一个终端</Text>的步骤上。起流在终端A、输入却默认发往终端A；
-            如果起流写在终端B，后续输入也要写 <Text code>终端B：输入 gc 0</Text>。
-          </Item>
-          <Item>
-            • 系统<Text strong>不会自动注入 gc</Text>；只有步骤里显式写了
-            <Text code>输入 gc</Text>、<Text code>输入 gc 0</Text> 或
-            <Text code>执行 gc 0, ...</Text>，才会发送 gc 命令。
-          </Item>
-          <Item>
             • 用例结束时系统会对仍在运行的前台程序尝试发送 <Text code>q</Text>；
             建议在步骤里显式写 <Text code>输入 q</Text>，以便及时回收退出码并让日志顺序更清晰。
           </Item>
@@ -293,15 +311,11 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
       label: '6. 重复与压力测试',
       children: (
         <>
-          <Code>{`1. 执行命令：./nvsipl_camera -c cfg.json -m "0x0001"
-2. 输入 gc 0
-3. 输入 q
-4. 重复1-3 5次
-
-5. 执行命令：./nvsipl_camera -c cfg.json -m "0x0001"
-6. 输入 gc 0
-7. 输入 q
-8. 反复起流5次`}</Code>
+          <Code>{`1、输入命令：./nvsipl_camera -c MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4 -m "0x1111 0x1111 0x0111 0x0001" -R120s -Z
+2、输入 gc 0
+3、等待 5s
+4、输入 q
+5、重复1-4步骤，1000次`}</Code>
           <Item>
             • 重复范围：<Text code>重复1-3</Text>、<Text code>重复1-3步骤</Text>、
             <Text code>重复第1~3步</Text>、<Text code>重复1到3</Text>、
@@ -309,7 +323,8 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
             也可只写起始步：<Text code>重复步骤1</Text>、<Text code>重复第1步</Text>。
           </Item>
           <Item>
-            • 可在末尾写总轮数：<Text code>重复1-4步骤 10次</Text>、<Text code>重复1-4 5次</Text>，
+            • 可在末尾写总轮数：<Text code>重复1-4步骤 10次</Text>、<Text code>重复1-4 5次</Text>、
+            <Text code>重复1-4步骤，1000次</Text>（次数前的逗号/顿号等标点可省略），
             N 次表示<Text strong>总共执行 N 轮</Text>（含首次执行）；不写次数时共 2 轮，
             N=1 表示不回跳、只执行一遍。
           </Item>
@@ -489,20 +504,8 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
             先点该行的命令预览按钮，确认步骤是否被识别以及命令归属的终端。若显示「未识别步骤」，
             改用 <Text code>执行命令：命令</Text> 的显式写法，或点击行内 AI 按钮重写步骤。
           </Item>
-          <Item>
-            <Text strong>Q：-r 和 -R 有什么区别？</Text>
-            <br />
-            小写 <Text code>-r N</Text> 表示运行 N 秒后自动退出，属于非阻塞起流；
-            <Text code>-R</Text> 是功能参数，不控制退出。需要人工/脚本交互的用例应使用不带
-            <Text code>-r</Text> 的阻塞模式，否则进程退出后 <Text code>输入</Text> 步骤无法写入。
-          </Item>
-          <Item>
-            <Text strong>Q：输入 gc 后没有反应？</Text>
-            <br />
-            检查三点：前方是否有不带 <Text code>-r</Text> 的阻塞型起流；输入步骤是否写在同一终端
-            （必要时写 <Text code>终端B：输入 gc 0</Text>）；是否把多条子命令写成了
-            <Text code>输入 dl 0, dl 2</Text>（只会取第一条，请改用 <Text code>执行 dl 0, dl 2</Text>）。
-          </Item>
+
+
           <Item>
             <Text strong>Q：重复指令没有按预期执行？</Text>
             <br />
@@ -538,14 +541,7 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
   ]
 
   return (
-    <Modal
-      open={open}
-      onCancel={onClose}
-      footer={null}
-      width={900}
-      title="测试步骤编写规则"
-      styles={{ body: { paddingTop: 12, maxHeight: '76vh', overflow: 'auto' } }}
-    >
+    <>
       <Alert
         type="info"
         showIcon
@@ -559,20 +555,46 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
         style={{ marginBottom: 12 }}
         items={[
           {
+            key: 'example-repeat',
+            label: '示例：重复起流压力测试',
+            children: (
+              <>
+                <Code>{EXAMPLE_STEPS.repeat}</Code>
+                <StepCommandPreview steps={EXAMPLE_STEPS.repeat} />
+              </>
+            ),
+          },
+          {
+            key: 'example-stability',
+            label: '示例：稳定性测试',
+            children: (
+              <>
+                <Code>{EXAMPLE_STEPS.stability}</Code>
+                <StepCommandPreview steps={EXAMPLE_STEPS.stability} />
+              </>
+            ),
+          },
+          {
+            key: 'example-hotplug',
+            label: '示例：热插拔测试',
+            children: (
+              <>
+                <Code>{EXAMPLE_STEPS.hotplug}</Code>
+                <StepCommandPreview steps={EXAMPLE_STEPS.hotplug} />
+                <Text type="secondary">
+                第 3 步「插拔对应模组」是人工操作，
+                执行到该步会暂停并弹出确认框，确认后才继续；
+                </Text>
+              </>
+            ),
+          },
+          {
             key: 'example-multiterminal',
             label: '示例：多终端故障注入 + syslog采集',
             children: (
               <>
-                <Code>{`1、终端C：执行命令：slog2info -W | grep nvsipl
-2、终端A：输入命令：./nvsipl_camera -c MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4 -m "0 0 0x0100 0" -R -1 -2 -s --nito ./nito/ -Z
-①、查看配置名称的方法：./nvsipl_camera -l
-②、"MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4"改为需要的配置名称
-③、-m 指定模组位置
-3、终端A：输入 gc 10，选择要查看的模组
-4、终端B：执行命令：./fault_simulation_728_qnx.sh -i 9 -a 4c -n 1，注入故障
-5、终端A：输入 df，查看相关的 sensor 故障情况
-6、终端B：执行命令：./fault_simulation_728_qnx.sh -i 9 -a 4c -n 1 -c 1，清除故障
-7、终端A：输入 q 退出应用`}</Code>
+                <Code>{EXAMPLE_STEPS.multiterminal}</Code>
+                <StepCommandPreview steps={EXAMPLE_STEPS.multiterminal} />
                 <Text type="secondary">
                   说明：终端C 的 slog2info 是前台跟随命令，输出实时显示且该终端后续不再执行其他步骤；
                   终端A 的 nvsipl_camera 不带 -r，阻塞运行，gc/df/q 都写在终端A；
@@ -592,6 +614,21 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
           children: s.children,
         }))}
       />
+    </>
+  )
+}
+
+export default function TestStepRulesModal({ open, onClose }: Props) {
+  return (
+    <Modal
+      open={open}
+      onCancel={onClose}
+      footer={null}
+      width={900}
+      title="测试步骤编写规则"
+      styles={{ body: { paddingTop: 12, maxHeight: '76vh', overflow: 'auto' } }}
+    >
+      <TestStepRulesContent />
     </Modal>
   )
 }

@@ -47,6 +47,11 @@ class CommandPreviewRequest(BaseModel):
     case_keys: List[str] = []
 
 
+class StepPreviewRequest(BaseModel):
+    """步骤文本预览请求；用于说明书示例，不依赖已上传的用例。"""
+    test_steps: str = ""
+
+
 class TestCaseContent(BaseModel):
     """前端当前展示的用例定义字段；导出下载副本前先同步到会话。"""
     case_key: str = ""
@@ -422,6 +427,24 @@ async def preview_case_commands(request: Request, payload: Optional[CommandPrevi
                 "notes": [],
             })
     return {"cases": results}
+
+
+@router.post("/steps/preview-commands")
+async def preview_step_commands(request: Request, payload: StepPreviewRequest):
+    """预览一段原始步骤文本将要下发到远端的命令（不执行、不连接 SSH）。
+
+    供说明书页面与规则弹窗的示例使用，不要求先上传用例文件。
+    """
+    from app.core.executor_adapter import ExecutorAdapter
+
+    session = request.state.session
+    previewer = ExecutorAdapter(None, None, workspace=session.workspace)
+    case = TestCase(
+        case_id="示例",
+        case_key="example",
+        test_steps=payload.test_steps or "",
+    )
+    return previewer.preview_commands(case)
 
 
 @router.get("/logs/content")

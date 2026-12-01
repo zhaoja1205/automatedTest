@@ -70,7 +70,8 @@ async function copyText(text: string) {
   message.success('已复制到剪贴板')
 }
 
-function CaseCommands({ data }: { data: CommandPreviewCase }) {
+/** 单条用例/一段步骤文本的命令预览内容（命令预览弹窗与说明书示例共用）。 */
+export function CaseCommands({ data }: { data: CommandPreviewCase }) {
   const columns: ColumnsType<CommandPreviewStep> = [
     {
       title: '#',
