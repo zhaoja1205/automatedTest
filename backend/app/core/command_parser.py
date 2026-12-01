@@ -1135,9 +1135,10 @@ class CommandParser:
 
             # 重复步骤指令（"重复2-4步骤"、"重复第2~4步"、"重复步骤2-4"），
             # 末尾可带次数："重复1-4步骤 10次"（N 次 = 总轮数，含首次执行）。
+            # 次数前允许逗号/顿号等标点，如「重复1-4步骤，3次」。
             repeat_match = re.search(
                 r'重复[第]?\s*(?:步骤)?\s*(\d+)\s*[-~到至]\s*(\d+)\s*'
-                r'(?:步(?:骤)?)?\s*(?:(\d+)\s*次)?',
+                r'(?:步(?:骤)?)?\s*(?:[，,、。；;：:]\s*)?(?:(\d+)\s*次)?',
                 raw)
             if repeat_match:
                 start_idx = int(repeat_match.group(1))
@@ -1151,7 +1152,8 @@ class CommandParser:
 
             # 单步重复指令（"重复步骤1"、"重复第1步"、"重复1步骤"），同样可带次数
             repeat_single_match = re.search(
-                r'重复[第]?\s*(?:步骤)?\s*(\d+)\s*(?:步(?:骤)?)?\s*(?:(\d+)\s*次)?',
+                r'重复[第]?\s*(?:步骤)?\s*(\d+)\s*(?:步(?:骤)?)?\s*'
+                r'(?:[，,、。；;：:]\s*)?(?:(\d+)\s*次)?',
                 raw)
             if repeat_single_match:
                 idx = int(repeat_single_match.group(1))
