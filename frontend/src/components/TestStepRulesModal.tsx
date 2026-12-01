@@ -5,7 +5,7 @@
  * 帮助用例编写者写出能被正确识别、并按预期终端执行的步骤。
  */
 import type { ReactNode } from 'react'
-import { Alert, Collapse, Modal, Space, Tag, Typography } from 'antd'
+import { Alert, Collapse, Modal, Tag, Typography } from 'antd'
 
 interface Props {
   open: boolean
@@ -554,16 +554,35 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
         description="写法越规范，识别越准确。编写完成后，点击用例行的命令图标可以预览最终下发到板端的完整命令；执行中可在「板端实时日志」查看各终端输出。"
       />
 
-      <Space direction="vertical" size={6} style={{ display: 'flex', marginBottom: 12 }}>
-        <Text strong>推荐示例</Text>
-        <Code>{`1. 进入测试目录
-2. 终端A：执行命令：./nvsipl_camera -c cfg.json -m "0x0001"
-3. 输入 gc 0
-
-4. 终端B：执行命令：sudo ./fault_simulation_728.sh -i 7 -a 0x1a -n 5
-5. 等待 5 秒
-6. 终端A：输入 q`}</Code>
-      </Space>
+      <Collapse
+        size="small"
+        style={{ marginBottom: 12 }}
+        items={[
+          {
+            key: 'example-multiterminal',
+            label: '示例：多终端故障注入 + syslog采集',
+            children: (
+              <>
+                <Code>{`1、终端C：执行命令：slog2info -W | grep nvsipl
+2、终端A：输入命令：./nvsipl_camera -c MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4 -m "0 0 0x0100 0" -R -1 -2 -s --nito ./nito/ -Z
+①、查看配置名称的方法：./nvsipl_camera -l
+②、"MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4"改为需要的配置名称
+③、-m 指定模组位置
+3、终端A：输入 gc 10，选择要查看的模组
+4、终端B：执行命令：./fault_simulation_728_qnx.sh -i 9 -a 4c -n 1，注入故障
+5、终端A：输入 df，查看相关的 sensor 故障情况
+6、终端B：执行命令：./fault_simulation_728_qnx.sh -i 9 -a 4c -n 1 -c 1，清除故障
+7、终端A：输入 q 退出应用`}</Code>
+                <Text type="secondary">
+                  说明：终端C 的 slog2info 是前台跟随命令，输出实时显示且该终端后续不再执行其他步骤；
+                  终端A 的 nvsipl_camera 不带 -r，阻塞运行，gc/df/q 都写在终端A；
+                  终端B 在故障注入和清除后，回到终端A 查看故障结果。① ② ③ 为说明文字，不会下发。
+                </Text>
+              </>
+            ),
+          },
+        ]}
+      />
 
       <Collapse
         defaultActiveKey={['format', 'command', 'terminal']}

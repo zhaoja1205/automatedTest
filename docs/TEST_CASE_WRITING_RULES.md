@@ -558,6 +558,39 @@ echo ready; insmod /root/camera.ko
 生成 .yuv 文件
 ```
 
+### 11.4 多终端故障注入 + syslog采集用例
+
+**测试步骤**
+
+```text
+1、终端C：执行命令：slog2info -W | grep nvsipl
+2、终端A：输入命令：./nvsipl_camera -c MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4 -m "0 0 0x0100 0" -R -1 -2 -s --nito ./nito/ -Z
+①、查看配置名称的方法：./nvsipl_camera -l
+②、"MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4"改为需要的配置名称
+③、-m 指定模组位置
+3、终端A：输入 gc 10，选择要查看的模组
+4、终端B：执行命令：./fault_simulation_728_qnx.sh -i 9 -a 4c -n 1，注入故障
+5、终端A：输入 df，查看相关的 sensor 故障情况
+6、终端B：执行命令：./fault_simulation_728_qnx.sh -i 9 -a 4c -n 1 -c 1，清除故障
+7、终端A：输入 q 退出应用
+```
+
+**执行要点**
+
+- 终端C 的 `slog2info -W | grep nvsipl` 是前台跟随命令：输出实时显示，执行器不等待其结束；该终端后续不要再写其他步骤。
+- 终端A 的 `nvsipl_camera` 不带 `-r`，属于阻塞型起流；`gc`、`df`、`q` 都必须写在终端A。
+- 终端B 负责注入和清除故障，命令写完后回到终端A 查看结果。
+- `①`、`②`、`③` 是说明文字，不会作为命令下发。
+- 故障注入、等待、查看故障、清除故障之间可按需插入 `等待N秒` 步骤。
+
+**预期结果**
+
+```text
+终端C 实时输出包含 nvsipl 的系统日志；
+终端A 正常出流，注入故障后 df 能查看到对应 sensor 故障，清除故障后故障消失；
+输入 q 后 nvsipl_camera 正常退出。
+```
+
 ---
 
 ## 12. 常见问题
