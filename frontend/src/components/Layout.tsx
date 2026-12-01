@@ -21,6 +21,7 @@ import {
   PlayCircleOutlined,
   FileDoneOutlined,
   SettingOutlined,
+  BookOutlined,
 } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
@@ -53,6 +54,7 @@ const SWTEST_SIDER_MENUS = [
   { key: '/config/cleanup', icon: <DeleteOutlined />, label: '文件清理' },
   { key: 'divider-tools', type: 'divider' as const },
   { key: '/tools/push', icon: <CloudUploadOutlined />, label: '文件推送' },
+  { key: '/docs/manual', icon: <BookOutlined />, label: '说明书' },
 ]
 
 /** 「记录报告」模块侧边菜单 */
@@ -141,6 +143,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/config/ai-prompts')) return '/config/ai-prompts'
     if (path.startsWith('/config/ai')) return '/config/ai'
     if (path.startsWith('/config/cleanup')) return '/config/cleanup'
+    if (path.startsWith('/docs/manual')) return '/docs/manual'
     if (path.startsWith('/tools/push')) return '/tools/push'
     // 记录报告模块
     if (path.startsWith('/records/reports')) return '/records/reports'

@@ -9,6 +9,7 @@ import AIConfigPage from './pages/AIConfigPage'
 import PromptConfigPage from './pages/PromptConfigPage'
 import CleanupConfigPage from './pages/CleanupConfigPage'
 import FilePushPage from './pages/FilePushPage'
+import ManualPage from './pages/ManualPage'
 import ExecutionHistoryPage from './pages/ExecutionHistoryPage'
 import RunDetailPage from './pages/RunDetailPage'
 import RunComparePage from './pages/RunComparePage'
@@ -46,6 +47,7 @@ function App() {
           <Route path="/config/ai-prompts" element={<PromptConfigPage />} />
           <Route path="/config/cleanup" element={<CleanupConfigPage />} />
           <Route path="/tools/push" element={<FilePushPage />} />
+          <Route path="/docs/manual" element={<ManualPage />} />
           {/* 记录报告模块 */}
           <Route path="/records/runs" element={<ExecutionHistoryPage />} />
           <Route path="/records/runs/:runId" element={<RunDetailPage />} />
