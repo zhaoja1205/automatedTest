@@ -81,14 +81,25 @@
 | 前缀 | 示例 |
 | --- | --- |
 | `执行命令：` | `执行命令：ls -l /root` |
+| `执行以下命令：` | `执行以下命令：reboot` |
+| `执行如下命令：` | `执行如下命令：pwd` |
+| `执行下列命令：` | `执行下列命令：mkdir -p /root/test` |
+| `运行命令：` | `运行命令：cat /proc/version` |
+| `运行以下命令：` | `运行以下命令：sudo chmod +x /root/run.sh` |
+| `输入命令：` | `输入命令：echo hello` |
+| `输入以下命令：` | `输入以下命令：i2ctransfer -f -y 30 w2@0x36 0x30 0x1a` |
+| `输入指令：` | `输入指令：ls /root` |
+| `敲入命令：` / `键入命令：` | `敲入命令：ls -l /root` |
 | `需执行的命令：` | `需执行的命令：cat /proc/version` |
 | `所执行命令：` | `所执行命令：mkdir -p /root/test` |
 | `指令：` | `指令：sudo chmod +x /root/run.sh` |
 | `起流：` | `起流：nvsipl_camera -c cfg.json -m "0x0001" -r 5` |
 | `测试指令：` | `测试指令：i2cmastercmd -w 0x1a 0x10 0x01` |
+| `依次执行以下 shell 命令：` | `依次执行以下 shell 命令：ls -l /root` |
 | `命令：` | `命令：ls /root` |
-| `输入命令：` | `输入命令：echo hello` |
 | `故障注入：` | `故障注入：sudo ./fault.sh -i 7` |
+
+以上「执行/运行/输入/敲入/键入 + 命令或指令」的写法都无条件信任，命令里不需要再包含 `ls`、`echo` 等关键字。
 
 ### 2.2 不带前缀时可直接识别的形式
 

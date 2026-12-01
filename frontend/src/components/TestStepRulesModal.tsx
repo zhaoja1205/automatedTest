@@ -86,14 +86,21 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
 2. 起流：./nvsipl_camera -c /root/cfg.json -m "0x0001" -r 5
 3. 测试指令：i2ctransfer -f -y 30 w2@0x36 0x30 0x1a`}</Code>
           <Item>
-            始终信任的前缀：<Text code>执行命令：</Text> <Text code>需执行的命令：</Text>
-            <Text code>所执行命令：</Text> <Text code>指令：</Text> <Text code>起流：</Text>
-            <Text code>测试指令：</Text>
+            始终信任的前缀：<Text code>执行命令：</Text> <Text code>执行以下命令：</Text>
+            <Text code>执行如下命令：</Text> <Text code>执行下列命令：</Text>
+            <Text code>运行命令：</Text> <Text code>运行以下命令：</Text>
+            <Text code>输入命令：</Text> <Text code>输入以下命令：</Text>
+            <Text code>输入指令：</Text> <Text code>敲入命令：</Text> <Text code>键入命令：</Text>
           </Item>
           <Item>
-            也可使用 <Text code>命令：</Text> <Text code>输入命令：</Text>
-            <Text code>故障注入：</Text> <Text code>注入故障：</Text>
-            <Text code>故障恢复：</Text> <Text code>恢复故障：</Text>，
+            也支持：<Text code>需执行的命令：</Text> <Text code>所执行命令：</Text>
+            <Text code>指令：</Text> <Text code>起流：</Text> <Text code>测试指令：</Text>
+            <Text code>依次执行以下 shell 命令：</Text>；冒号后的内容整体按命令下发。
+          </Item>
+          <Item>
+            也可使用 <Text code>命令：</Text> <Text code>故障注入：</Text>
+            <Text code>注入故障：</Text> <Text code>故障恢复：</Text>
+            <Text code>恢复故障：</Text>，
             但这些写法仍要求命令里包含可执行关键字（如 <Text code>./</Text>、<Text code>sudo</Text>、
             <Text code>echo</Text>、<Text code>i2c</Text> 等）。
           </Item>
