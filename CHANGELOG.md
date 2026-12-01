@@ -12,7 +12,7 @@
 ### 新增 — 说明书页面，YUV 抓图作为一个条目
 
 - **`frontend/src/pages/ManualPage.tsx`** — 新增「说明书」页面，按条目用 Tab 承载内容；当前只有「YUV 抓图」一项，后续追加条目只需在 `ENTRY_ITEMS` 里加一项
-- **`frontend/src/components/manual/YuvCaptureManual.tsx`** — YUV 抓图条目正文：快速开始、整体流程（抓图→文件检查→下载→转首帧 PNG）、预期结果标注写法与格式别名表、自动识别规则、`yuv2img.py` 命令行参数与示例、局限性与注意事项（NV21/YV12 顺序、422 无法区分 UYVY、分辨率推断撞车与多帧误判、只出首帧、色彩范围固定 limited 等 12 条）、常见问题排查表、对应代码位置
+- **`frontend/src/components/manual/YuvCaptureManual.tsx`** — YUV 抓图条目只保留两块内容：「使用方法」（开启下载、预期结果尺寸/格式写法与别名表、两处看图入口与本地路径）和「注意事项」（支持的格式范围、422 无法区分 UYVY、自定义分辨率必须标注、多文件共用标注、标注回退、下载后才清理板端等 6 条）；不再包含快速开始的默认行为清单、整体流程、自动识别规则细节、多帧误判与只转首帧、色彩范围、NV21/YV12 顺序、板端抓图说明、常见问题排查表和对应代码位置，也不含命令行工具 `yuv2img.py` 的参数与示例
 - **`frontend/src/App.tsx`** — 注册路由 `/docs/manual`
 - **`frontend/src/components/Layout.tsx`** — 「软件测试」侧边栏新增「说明书」入口与选中态映射
 
