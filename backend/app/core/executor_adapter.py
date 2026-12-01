@@ -1440,7 +1440,11 @@ class ExecutorAdapter:
             elif step.kind == "nvsipl_input":
                 input_notes = [f"发送给 {step.terminal} 上运行的前台程序"]
                 expect_pattern = getattr(step, "expect_pattern", "")
-                if expect_pattern:
+                if not expect_pattern:
+                    input_notes.append(
+                        "默认发送后立即返回，不等待输出"
+                        "（需要等待时在步骤里写 等待输出）")
+                else:
                     shown = (
                         f"/{expect_pattern}/"
                         if getattr(step, "expect_is_regex", False)
@@ -1880,6 +1884,9 @@ class ExecutorAdapter:
                     sub_cmds = [
                         s.strip() for s in step.command.split(";") if s.strip()
                     ]
+                    # 默认所有交互输入发送后只收一小段输出就继续；
+                    # 只有步骤里显式写了「等待输出」时才按特征输出/超时阻塞。
+                    wait_for_output = bool(getattr(step, "expect_pattern", ""))
                     for sub_index, sub_cmd in enumerate(sub_cmds):
                         await self._send_progress(self._step_progress_message(
                             "正在发送交互输入", index, total, sub_cmd))
@@ -1940,14 +1947,24 @@ class ExecutorAdapter:
                                     f"{marker_re}|{pattern}"
                                     if pattern else marker_re)
                             await shell.send(sub_cmd)
-                            out = await self._with_wait_countdown(
-                                shell.read_until(
-                                    wait_pattern, timeout=timeout_sec,
-                                    quiet=None if pattern else 1.0),
-                                timeout_sec,
-                                f"[{label}] 正在等待输出（最多 "
-                                f"{self._format_wait(timeout_sec)}）",
-                            )
+                            if not wait_for_output:
+                                # 默认：只收极短的一段输出（约 0.2 秒静默即返回），
+                                # 用来捕获立即打印的内容和前台程序的退出标记；
+                                # 输出未读完的部分会留给后续步骤读取，不会丢。
+                                out = await shell.read_until(
+                                    wait_pattern, timeout=0.5, quiet=0.2)
+                                await _log(
+                                    f"[{label}] 已发送（不等待输出，继续下一步）",
+                                    "info")
+                            else:
+                                out = await self._with_wait_countdown(
+                                    shell.read_until(
+                                        wait_pattern, timeout=timeout_sec,
+                                        quiet=None if pattern else 1.0),
+                                    timeout_sec,
+                                    f"[{label}] 正在等待输出（最多 "
+                                    f"{self._format_wait(timeout_sec)}）",
+                                )
                             exited = (
                                 re.search(re.escape(pending) + r"=(-?\d+)", out)
                                 if pending else None)
@@ -1972,7 +1989,7 @@ class ExecutorAdapter:
                         if key == "gc":
                             if _has_real_fps(out):
                                 await _log(f"[{label}] 出帧正常", "info")
-                            else:
+                            elif wait_for_output:
                                 await _log(
                                     f"[{label}] gc 后未检测到帧率输出", "warning")
                     await self._wait_step_delay(case, step)

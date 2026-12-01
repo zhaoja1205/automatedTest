@@ -30,6 +30,7 @@ class CommandStep:
                  expect_pattern: str = "",
                  expect_is_regex: bool = False,
                  expect_timeout: Optional[float] = None,
+                 no_wait: bool = False,
                  repeat_count: int = 0):
         # kind: "command" / "skip" / "wait" / "enter_dir" / "cd" / "manual" / "confirm" / "nvsipl_input" / "repeat" / "repeat_stream"
         self.kind = kind
@@ -46,6 +47,10 @@ class CommandStep:
         self.expect_pattern = expect_pattern
         self.expect_is_regex = expect_is_regex
         self.expect_timeout = expect_timeout
+        # nvsipl_input 默认就是「发送后立即返回」，显式写「不等待 / 立即返回」
+        # 也识别为 True：保留该字段用于预览/日志说明；执行时是否阻塞只看
+        # expect_pattern（写了「等待输出」才等待）。
+        self.no_wait = bool(no_wait)
         # repeat 步骤的总轮数（含首次执行）；0 表示未写次数，按旧行为共 2 轮
         self.repeat_count = max(0, int(repeat_count or 0))
 
@@ -146,6 +151,14 @@ class CommandParser:
     #   超时同样支持组合时长（超时1小时30分钟）；首个数值可省略单位（按秒）。
     # 等待输出可以是普通文本（执行时转义后按正则需要匹配），也可以写成 /.../ 正则。
     _EXPECT_OUTPUT_MARKER = re.compile(r'等待输出\s*[：:]')
+
+    # nvsipl 交互输入默认发送后立即返回，下面的写法仍兼容识别
+    # （便于用例里显式表达意图）：
+    #   输入 gc 0，不等待
+    #   输入 al，立即返回
+    # 是否真的等待只看「等待输出」配置。
+    _NO_WAIT_MARKER = re.compile(
+        r'(?:不等待|无需等待|不要等待|不等输出|立即返回|直接返回|发送后返回)')
     _EXPECT_TIMEOUT_PATTERN = re.compile(
         r'(?:超时|最长等待|最多等待)\s*[：:]?\s*'
         r'(\d+(?:\.\d+)?)\s*(' + _DURATION_UNIT_INNER + r')?'
@@ -1206,6 +1219,7 @@ class CommandParser:
                         expect_pattern=expect_pattern,
                         expect_is_regex=expect_is_regex,
                         expect_timeout=expect_timeout,
+                        no_wait=bool(cls._NO_WAIT_MARKER.search(raw)),
                     ))
                     continue
 

@@ -7,6 +7,18 @@
 
 ---
 
+## [未发布] — 2026-11-30 — 交互输入支持「不等待 / 立即返回」
+
+### 变更 — nvsipl 交互输入默认不等待输出
+
+- **`backend/app/core/executor_adapter.py`** — 所有 nvsipl 交互输入默认发送后只收集约 0.2 秒静默输出（上限 0.5 秒）就继续下一步；只有步骤里显式写 `等待输出` 时才按特征输出/超时阻塞；仍检测前台程序中途退出，`q` 仍等待退出；命令预览标注默认不等待
+- **`backend/app/core/command_parser.py`** — 「不等待 / 无需等待 / 立即返回 / 直接返回」仍可识别（`CommandStep.no_wait`），但默认行为已是立即返回；标记不会混入发给板端的输入文本
+- **`frontend/src/components/TestStepRulesModal.tsx`** — 规则弹窗改为「默认不等待，需要时显式写 `等待输出`」
+- **`docs/TEST_CASE_WRITING_RULES.md`** / **`docs/user-guide.html`** — 同步默认行为与显式等待写法
+- **`backend/tests/test_nvsipl_expect.py`** — 新增标记解析、默认值与预览说明的测试
+
+---
+
 ## [未发布] — 2026-11-30 — 「重复步骤1-3」范围写法与次数支持
 
 ### 新增 — 重复指令支持「重复步骤N-M」与「重复1-4步骤 10次」

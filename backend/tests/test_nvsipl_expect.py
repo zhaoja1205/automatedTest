@@ -61,3 +61,55 @@ def test_multiple_inputs_keep_expect_on_step():
     assert step.command == "dl 0;dl 2"
     assert step.expect_pattern == "Link"
     assert step.expect_timeout == 8.0
+
+
+def test_no_wait_marker_sets_flag_and_keeps_input_clean():
+    for text in (
+        "1. 输入 gc 0，不等待",
+        "1. 输入 gc 0，无需等待输出",
+        "1. 输入 al，立即返回",
+        "1. 输入 ro，直接返回",
+    ):
+        step = CommandParser.parse(text)[0]
+        assert step.kind == "nvsipl_input"
+        assert step.no_wait is True
+        # 「不等待 / 立即返回」是执行标记，不能混进发给板端的输入
+        assert "不等待" not in step.command
+        assert "立即返回" not in step.command
+        assert "直接返回" not in step.command
+
+
+def test_no_wait_defaults_to_false():
+    step = CommandParser.parse("1. 输入 gc 0")[0]
+    assert step.no_wait is False
+
+
+def test_explicit_expect_output_wins_over_no_wait():
+    # 两种写法同时出现时，解析仍保留等待配置；执行器以「等待输出」为准。
+    step = CommandParser.parse("1. 输入 gc 0，等待输出：Frame rate，不等待")[0]
+    assert step.expect_pattern == "Frame rate"
+    assert step.no_wait is True
+
+
+def test_preview_marks_default_input_as_no_wait():
+    from types import SimpleNamespace
+
+    from app.core.executor_adapter import ExecutorAdapter
+    from app.core.test_case import TestCase
+
+    adapter = ExecutorAdapter(
+        None, None, workspace=SimpleNamespace(default_remote_path=""))
+
+    # 不写「等待输出」：预览明确标注默认不等待
+    case = TestCase(case_id="TC1", test_steps="1. 输入 gc 0")
+    notes = adapter.preview_commands(case)["steps"][0]["notes"]
+    assert any("默认发送后立即返回" in n for n in notes)
+
+    # 显式写「等待输出」：预览显示等待条件
+    case = TestCase(
+        case_id="TC2",
+        test_steps="1. 输入 gc 0，等待输出：Frame rate，超时20秒",
+    )
+    notes = adapter.preview_commands(case)["steps"][0]["notes"]
+    assert any("等待输出: Frame rate" in n for n in notes)
+    assert not any("默认发送后立即返回" in n for n in notes)

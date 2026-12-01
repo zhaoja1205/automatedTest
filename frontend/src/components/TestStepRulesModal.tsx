@@ -242,7 +242,13 @@ export default function TestStepRulesModal({ open, onClose }: Props) {
             其余子命令请拆成多个步骤。
           </Item>
           <Item>
-            • 可在交互输入步骤里指定本次等待的板端输出特征，超时时间可选：
+            • <Text strong>默认发送后立即返回</Text>：每条交互输入发出后最多收集约
+            0.2 秒静默输出（上限 0.5 秒）就继续下一步。未读完的输出由后续步骤或
+            收尾的 <Text code>q</Text> 读取，不会丢失。
+          </Item>
+          <Item>
+            • <Text strong>需要确认板端输出时，在步骤里显式写</Text>
+            <Text code>等待输出</Text>：
             <Text code>输入 gc 0，等待输出：Frame rate，超时20秒</Text>。
             也可以用 <Text code>/.../</Text> 写正则，如
             <Text code>等待输出:/Frame rate[^:]*:\s*[\d.]+/</Text>；
