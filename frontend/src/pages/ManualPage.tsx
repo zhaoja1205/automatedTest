@@ -16,11 +16,7 @@ const ENTRY_ITEMS = [
 export default function ManualPage() {
   return (
     <div style={{ maxWidth: 1180 }}>
-      <Title level={4} style={{ margin: '0 0 4px' }}>说明书</Title>
-      <Paragraph type="secondary" style={{ marginBottom: 12 }}>
-        按条目查阅各功能的使用方法与限制，内容以当前脚本的实际行为为准。
-        新增条目只需在页面里追加一项，YUV 条目的编号（1~8）仅用于本条目内跳转。
-      </Paragraph>
+      <Title level={4} style={{ margin: '0 0 12px' }}>说明书</Title>
 
       <Card size="small" styles={{ body: { padding: '4px 12px 12px' } }}>
         <Tabs items={ENTRY_ITEMS} />
