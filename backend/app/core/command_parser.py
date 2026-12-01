@@ -31,7 +31,8 @@ class CommandStep:
                  expect_is_regex: bool = False,
                  expect_timeout: Optional[float] = None,
                  no_wait: bool = False,
-                 repeat_count: int = 0):
+                 repeat_count: int = 0,
+                 force_follow: bool = False):
         # kind: "command" / "skip" / "wait" / "enter_dir" / "cd" / "manual" / "confirm" / "nvsipl_input" / "repeat" / "repeat_stream"
         self.kind = kind
         self.command = command
@@ -53,6 +54,8 @@ class CommandStep:
         self.no_wait = bool(no_wait)
         # repeat 步骤的总轮数（含首次执行）；0 表示未写次数，按旧行为共 2 轮
         self.repeat_count = max(0, int(repeat_count or 0))
+        # 步骤显式写了「前台跟随：命令」：无视命令关键字，强制按跟随型处理
+        self.force_follow = bool(force_follow)
 
     def __repr__(self):
         return f"<CommandStep {self.kind}: {self.command or self.description}>"
@@ -1122,6 +1125,37 @@ class CommandParser:
             had_prefix = bool(raw_body.strip()) and raw_body.strip() != raw
             if raw_body.strip():
                 raw = raw_body.strip()
+
+            # 显式前台跟随标记（「前台跟随：命令」/「FOLLOW: 命令」）：
+            # 标记后的正文整体作为命令下发，并强制按跟随型执行，
+            # 适用于 tail -f 之外的持续输出脚本（watch、自定义监控脚本等）。
+            follow_match = re.match(
+                r'^(?:前台跟随|跟随输出|FOLLOW)\s*[：:]\s*', raw,
+                re.IGNORECASE)
+            if follow_match:
+                body = raw[follow_match.end():].strip()
+                if not body:
+                    steps.append(CommandStep(
+                        kind="skip",
+                        description="前台跟随标记后没有命令（已跳过）",
+                        terminal=terminal, step_num=step_num))
+                    continue
+                cmds = cls.extract_all_commands(
+                    body, default_terminal=terminal, trust_body=True)
+                for cmd, cmd_terminal in cmds:
+                    cmd = cls.trim_inline_prose(cmd)
+                    if cmd:
+                        steps.append(CommandStep(
+                            kind="command", command=cmd,
+                            description=raw, terminal=cmd_terminal,
+                            step_num=step_num, force_follow=True))
+                if not cmds:
+                    steps.append(CommandStep(
+                        kind="skip",
+                        description="前台跟随步骤未识别出命令（已跳过）："
+                                    f"{body[:80]}",
+                        terminal=terminal, step_num=step_num))
+                continue
 
             # 反复起流N次（压力测试循环）
             repeat_stream_match = re.search(

@@ -1421,10 +1421,16 @@ class ExecutorAdapter:
                         notes.append("拍照文件名前缀已自动补充")
                     command = injected
                     capture_idx += 1
-                if CommandParser.is_follow_command(step.command):
-                    notes.append(
-                        "前台跟随：输出实时显示，执行器不等待其结束；"
-                        "该终端后续步骤会跳过")
+                force_follow = bool(getattr(step, "force_follow", False))
+                if force_follow or CommandParser.is_follow_command(step.command):
+                    if force_follow:
+                        notes.append(
+                            "前台跟随（步骤显式标记）：输出实时显示，"
+                            "执行器不等待其结束；该终端后续步骤会跳过")
+                    else:
+                        notes.append(
+                            "前台跟随：输出实时显示，执行器不等待其结束；"
+                            "该终端后续步骤会跳过")
                 row.update(
                     action="execute", command=command,
                     notes=notes, needs_tty=needs_tty,
@@ -1845,7 +1851,8 @@ class ExecutorAdapter:
                     await _log(f"[{label}] 执行: {shell_cmd}", "info")
                     await _record(label, f"$ {shell_cmd}")
 
-                    if CommandParser.is_follow_command(step.command):
+                    if (bool(getattr(step, "force_follow", False))
+                            or CommandParser.is_follow_command(step.command)):
                         # 跟随型命令：直接在前台启动，输出实时走 PTY；
                         # 执行器只等一个很短的启动窗口就继续，不跟踪进程。
                         start_exit, out = await shell.launch(

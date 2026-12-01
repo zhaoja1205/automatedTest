@@ -157,7 +157,7 @@ export function TestStepRulesContent() {
           </Item>
           <Item>
             • 两个例外：① 同一步骤的多行命令块中，以命令关键字开头的行会被直接执行；
-            ② 步骤以终端标签开头时，标签后的正文整体按命令处理（见第 3 节）。
+            ② 步骤以终端标签开头时，标签后的正文整体按命令处理（见第 4 节）。
           </Item>
           <Item>
             • <Text code>export VAR=value</Text>、<Text code>source /path/env.sh</Text> 会在当前终端执行；
@@ -172,8 +172,38 @@ export function TestStepRulesContent() {
       ),
     },
     {
+      key: 'follow',
+      label: '3. 前台跟随',
+      children: (
+        <>
+          <Code>{`1. 前台跟随：./monitor.sh
+2. 终端C：前台跟随：watch -n 1 date
+3. FOLLOW: adb logcat`}</Code>
+          <Item>
+            • <Text strong>自动识别</Text>：<Text code>slog2info -w/-W</Text>、
+            <Text code>journalctl -f/--follow</Text>、<Text code>dmesg -w/-W/--follow</Text>、
+            <Text code>tail -f/-F/--follow</Text>。
+          </Item>
+          <Item>
+            • 其它持续输出程序在步骤开头显式标记：<Text code>前台跟随：</Text>
+            或 <Text code>跟随输出：</Text>、<Text code>FOLLOW:</Text>（中英文冒号均可）；
+            标记后的正文整体按命令下发，不再要求命中可执行关键字。
+          </Item>
+          <Item>
+            • 执行时前台启动，输出实时显示；执行器只等约 1.5 秒启动窗口就继续，
+            不等待其结束。该终端后续步骤会被跳过；用例结束不发 <Text code>q</Text>
+            / <Text code>kill</Text>，关闭会话时自动结束并回收剩余输出。
+          </Item>
+          <Item>
+            •
+            建议一条前台跟随命令单独占一个终端。
+          </Item>
+        </>
+      ),
+    },
+    {
       key: 'terminal',
-      label: '3. 终端与多终端',
+      label: '4. 终端与多终端',
       children: (
         <>
           <Item>
@@ -224,7 +254,7 @@ export function TestStepRulesContent() {
     },
     {
       key: 'dir',
-      label: '4. 目录切换',
+      label: '5. 目录切换',
       children: (
         <>
           <Item><Text strong>切换远端工作目录</Text></Item>
@@ -249,7 +279,7 @@ export function TestStepRulesContent() {
     },
     {
       key: 'nvsipl',
-      label: '5. nvsipl 交互命令',
+      label: '6. nvsipl 交互命令',
       children: (
         <>
           <Code>{`1. 执行命令：./nvsipl_camera -c cfg.json -m "0x0001"
@@ -308,7 +338,7 @@ export function TestStepRulesContent() {
     },
     {
       key: 'repeat',
-      label: '6. 重复与压力测试',
+      label: '7. 重复与压力测试',
       children: (
         <>
           <Code>{`1、输入命令：./nvsipl_camera -c MIXGROUP_PREDEV_30FPS_MAX96724_CPHY_x4 -m "0x1111 0x1111 0x0111 0x0001" -R120s -Z
@@ -364,7 +394,7 @@ export function TestStepRulesContent() {
     },
     {
       key: 'wait',
-      label: '7. 等待与延时',
+      label: '8. 等待与延时',
       children: (
         <>
           <Code>{`1. 终端A：执行命令：./run_test.sh --case 1
@@ -402,7 +432,7 @@ export function TestStepRulesContent() {
     },
     {
       key: 'manual',
-      label: '8. 人工操作与人工确认',
+      label: '9. 人工操作与人工确认',
       children: (
         <>
           <Code>{`1. 手动切换 Camera 通道
@@ -433,7 +463,7 @@ export function TestStepRulesContent() {
     },
     {
       key: 'skip',
-      label: '9. 会被跳过的内容与 NA',
+      label: '10. 会被跳过的内容与 NA',
       children: (
         <>
           <Item>• <Text code>ssh ...</Text> 连接命令：由系统管理连接，步骤开头的 ssh 命令会跳过。</Item>
@@ -461,7 +491,7 @@ export function TestStepRulesContent() {
     },
     {
       key: 'ai',
-      label: '10. AI 重写测试步骤',
+      label: '11. AI 重写测试步骤',
       children: (
         <>
           <Item>
@@ -495,7 +525,7 @@ export function TestStepRulesContent() {
     },
     {
       key: 'faq',
-      label: '11. 常见问题',
+      label: '12. 常见问题',
       children: (
         <>
           <Item>
