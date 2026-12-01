@@ -7,6 +7,19 @@
 
 ---
 
+## [未发布] — 2026-11-30 — 跟随型命令改为前台启动
+
+### 变更 — slog2info -W / journalctl -f / tail -f 前台输出、执行器立即返回
+
+- **`backend/app/core/executor_adapter.py`** — 跟随型命令不再转后台、重定向日志文件或收尾 kill/tail，改用 `shell.launch()` 前台启动；执行器只等 1.5 秒启动窗口就继续下一步，输出实时走 PTY 并落盘到终端日志
+- **`backend/app/core/executor_adapter.py`** — 用例收尾只关闭会话，不再结束跟随进程或回收 `/tmp/at_follow_*.log`；关闭 PTY 时由板端挂断信号结束进程
+- **`backend/app/core/executor_adapter.py`** — 该终端被前台跟随命令占用时，后续普通命令快速跳过（不再白等 15 秒），nvsipl 交互输入也直接跳过；收尾 q 不再发给前台跟随命令
+- **`backend/app/core/executor_adapter.py`** — 用例收尾时把前台跟随命令尚未读取的输出一次性并入执行日志（最多保留末尾 512KB），解决执行日志只有一行命令回显、实时终端日志却完整的问题
+- **`backend/app/core/terminal_session.py`** — `PersistentShell` 新增 `foreground_follow` 状态，区分前台跟随与阻塞型 nvsipl
+- **注意** — 前台跟随命令会占住所在终端，后续步骤应使用其他终端，或把该命令放在该终端的最后一步
+
+---
+
 ## [未发布] — 2026-11-30 — 命令显式前缀扩充
 
 ### 新增 — 支持「输入命令：」「运行以下命令：」等显式前缀

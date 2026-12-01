@@ -1421,6 +1421,10 @@ class ExecutorAdapter:
                         notes.append("拍照文件名前缀已自动补充")
                     command = injected
                     capture_idx += 1
+                if CommandParser.is_follow_command(step.command):
+                    notes.append(
+                        "前台跟随：输出实时显示，执行器不等待其结束；"
+                        "该终端后续步骤会跳过")
                 row.update(
                     action="execute", command=command,
                     notes=notes, needs_tty=needs_tty,
@@ -1573,6 +1577,22 @@ class ExecutorAdapter:
             """
             if not shell.busy and shell.pending_marker is None:
                 return True
+            if getattr(shell, "foreground_follow", False):
+                # 前台跟随命令不是交互程序：短等一下，确认它是否已经自行退出；
+                # 仍在运行就直接跳过该终端的后续命令，不白等 15 秒超时。
+                exited, exit_code, out = await shell.wait_foreground_exit(
+                    timeout=0.5)
+                await _record(label, out)
+                if exited:
+                    shell.foreground_follow = False
+                    await _log(
+                        f"[{label}] 前台跟随命令已退出: exit_code={exit_code}",
+                        "info")
+                    return True
+                await _log(
+                    f"[{label}] 前台跟随命令仍占用该终端，跳过后续命令: "
+                    f"{command}", "error")
+                return False
             timeout = self._foreground_exit_timeout(step)
             await _log(
                 f"[{label}] 前台程序仍在运行，等待其退出后再执行"
@@ -1610,6 +1630,13 @@ class ExecutorAdapter:
                 shell = pool.get_existing(label)
                 if shell is None or not shell.busy or shell.start_failed:
                     continue
+                # 前台跟随命令没有交互菜单，发 q 只会被它忽略并白等 20 秒；
+                # 交给关闭 PTY 时的挂断信号处理。
+                if getattr(shell, "foreground_follow", False):
+                    await _log(
+                        f"[{label}] 前台跟随命令仍在运行，关闭会话时自动结束",
+                        "info")
+                    continue
                 try:
                     await shell.send("q")
                     exit_code, out = await shell.wait_exit(timeout=20)
@@ -1620,38 +1647,52 @@ class ExecutorAdapter:
                     await _log(f"[{label}] 退出前台程序失败: {exc}", "warning")
                     await shell.interrupt()
 
-        # 跟随型命令（slog2info -W、journalctl -f、tail -f …）转入后台后
-        # 记录在这里，用例结束统一结束并取回日志。
-        # 每项：(终端标签, 会话, 进程号, 板端日志路径, 原命令)
-        follow_jobs: list = []
-        follow_idx = 0
+        async def _drain_foreground_follow():
+            """把前台跟随命令尚未被读取的输出并回执行日志。
 
-        async def _stop_follow_jobs():
-            """结束后台跟随命令并取回其日志，写进该终端的日志分段。"""
-            for label, shell, pid, log_path, cmd in follow_jobs:
-                log = shlex.quote(log_path)
+            启动时 ``launch()`` 只读了 1.5 秒启动窗口，之后的输出实时走
+            PTY 并写入终端日志，但不会自动进入 ``terminal_logs``（执行日志 /
+            AI 判定输入）。收尾时一次性读取缓冲区剩余部分，避免执行日志里
+            只有一行命令回显。
+            """
+            for label in pool.labels():
+                shell = pool.get_existing(label)
+                if shell is None or not getattr(
+                        shell, "foreground_follow", False):
+                    continue
                 try:
-                    # 先结束进程组（后台作业带独立 pgid），再兜底结束组长进程
-                    await shell.run(
-                        f"kill -TERM -{pid} 2>/dev/null; "
-                        f"kill -TERM {pid} 2>/dev/null; true", timeout=5)
-                    await asyncio.sleep(0.5)
-                    await shell.run(
-                        f"kill -KILL -{pid} 2>/dev/null; true", timeout=5)
-                    # 只取回末尾 512KB，避免长时间跟随把日志/AI 输入撑爆
-                    _, out = await shell.run(
-                        f"tail -c 524288 {log} 2>/dev/null || cat {log}", timeout=20)
-                    await _record(label, f"----- [{label}] 后台日志: {cmd} -----")
+                    out = await shell.read_until(
+                        None, timeout=0.2, quiet=0.1)
+                    if not out:
+                        continue
+                    # 程序若在启动窗口之后退出，缓冲区里会带 RC 标记行；
+                    # 执行日志不需要这个内部标记。
+                    pending = shell.pending_marker
+                    if pending:
+                        out = re.sub(
+                            r'(?m)^\s*' + re.escape(pending) + r'=-?\d+\s*$',
+                            '', out)
+                    # 与后台模式一致：最多保留末尾 512KB，防止长时间刷屏
+                    if len(out) > 524288:
+                        out = "（前台跟随输出过长，仅保留末尾部分）\n" + out[-524288:]
+                    await _record(
+                        label, f"----- [{label}] 前台跟随命令输出 -----")
                     await _record(label, out)
-                    await shell.run(f"rm -f {log}", timeout=5)
+                    await _log(
+                        f"[{label}] 已收集前台跟随命令的剩余输出", "info")
                 except Exception as exc:
-                    await _log(f"[{label}] 收集后台日志失败: {exc}", "warning")
+                    await _log(
+                        f"[{label}] 收集前台跟随命令输出失败: {exc}", "warning")
 
         async def _cleanup():
-            """用例收尾：先退出前台程序，再结束后台跟随命令、取回日志，最后关会话。"""
+            """用例收尾：先收跟随输出、退出阻塞型 nvsipl，再关闭会话。
+
+            前台跟随命令不做 kill，关闭 PTY 时由板端挂断退出；
+            它的输出已经实时推送并落盘。
+            """
             try:
+                await _drain_foreground_follow()
                 await _dropdown_nvsipl_cmd()
-                await _stop_follow_jobs()
             finally:
                 await pool.close_all()
                 if self._terminal_pool is pool:
@@ -1805,32 +1846,29 @@ class ExecutorAdapter:
                     await _record(label, f"$ {shell_cmd}")
 
                     if CommandParser.is_follow_command(step.command):
-                        # 跟随型命令：转后台，立刻返回；用例结束统一结束并收集日志
-                        follow_idx += 1
-                        log_path = self._follow_log_path(case, follow_idx)
-                        follow_cmd = shell_cmd
-                        # 输出重定向到文件时 grep 默认块缓冲，结束进程会丢日志；
-                        # 板端 grep 支持 --line-buffered 时注入，保证逐行落盘。
-                        if (shell.grep_supports_line_buffered
-                                and self._pipeline_uses_grep(shell_cmd)):
-                            follow_cmd = self._force_line_buffered(shell_cmd)
-                        # 启动输出里只有后台包装命令的回显，不写进日志；
-                        # 真正的输出去向板端日志文件，用例结束时统一收集。
-                        pid, _ = await shell.launch_background(
-                            follow_cmd, log_path)
-                        if pid is None:
-                            last_exit_code = -1
+                        # 跟随型命令：直接在前台启动，输出实时走 PTY；
+                        # 执行器只等一个很短的启动窗口就继续，不跟踪进程。
+                        start_exit, out = await shell.launch(
+                            shell_cmd, timeout=1.5)
+                        await _record(label, out)
+                        if start_exit is not None:
+                            # 启动窗口内就退出：命令不存在 / 权限不足，或
+                            # 跟随条件很快结束（如日志文件不存在）。
+                            shell.foreground_follow = False
+                            if start_exit != 0:
+                                last_exit_code = start_exit
                             await _log(
-                                f"[{label}] 后台跟随命令启动失败: {shell_cmd}",
-                                "error")
+                                f"[{label}] 前台跟随命令已退出: "
+                                f"exit_code={start_exit}", "warning")
                         else:
-                            follow_jobs.append(
-                                (label, shell, pid, log_path, shell_cmd))
+                            shell.foreground_follow = True
                             await _log(
-                                f"[{label}] 跟随型命令已转入后台（pid={pid}），"
-                                f"用例结束时统一结束并收集日志: {shell_cmd}",
+                                f"[{label}] 前台跟随命令已启动，输出实时显示；"
+                                f"执行器不等待其结束，该终端后续步骤将跳过",
                                 "info")
                     elif blocking:
+                        # 该终端可能刚结束前台跟随；即将启动 nvsipl，恢复交互语义
+                        shell.foreground_follow = False
                         # 阻塞型前台程序：启动后立即返回，后续步骤继续注入交互
                         start_exit, out = await shell.launch(
                             shell_cmd, timeout=25,
@@ -1877,6 +1915,15 @@ class ExecutorAdapter:
                         # 有结果，直接跳过，不再逐个等满超时。
                         await _log(
                             f"[{label}] 前台程序未在运行（已退出或启动失败），"
+                            f"跳过交互输入: {step.command}", "warning")
+                        await self._wait_step_delay(case, step)
+                        pc += 1
+                        continue
+                    if getattr(shell, "foreground_follow", False):
+                        # 前台跟随命令没有交互菜单，输入会被它当普通 stdin
+                        # 吞掉或忽略；直接跳过，避免误发到 slog2info/tail。
+                        await _log(
+                            f"[{label}] 前台跟随命令占用该终端，"
                             f"跳过交互输入: {step.command}", "warning")
                         await self._wait_step_delay(case, step)
                         pc += 1

@@ -63,6 +63,9 @@ class PersistentShell:
         self.eof = False
         self.cwd = ""
         self.busy = False         # 已启动但未结束的前台交互程序（如 nvsipl）
+        # 前台跟随命令（slog2info -W / journalctl -f / tail -f）占用该终端时为 True。
+        # 这类命令不提供交互菜单，后续命令/输入不能写进它的 stdin，只能跳过。
+        self.foreground_follow = False
         # 前台程序已不可交互时为 True：启动窗口内就退出（命令不存在、无执行权限
         # 等），或运行中途意外退出。执行器据此跳过该终端后续的交互输入，
         # 不再逐个等满固定超时。
