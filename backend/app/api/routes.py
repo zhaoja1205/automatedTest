@@ -2725,9 +2725,13 @@ async def push_local_to_board(request: Request, payload: PushLocalRequest):
 
 
 async def _scp_to_board(ssh_config, local_path: str, remote_path: str, filename: str, is_dir: bool = False):
-    """SCP 推送文件或目录到板端。"""
+    """上传文件或目录到板端。
+
+    优先复用已建立的连接走 SFTP（直连/跳板机均适用，不依赖 sshpass），
+    连接不可用或板端未启用 SFTP 时由 ``upload_file`` 自动回退 scp。
+    """
     import asyncio
-    import subprocess
+    import shlex
 
     loop = asyncio.get_event_loop()
 
@@ -2738,42 +2742,25 @@ async def _scp_to_board(ssh_config, local_path: str, remote_path: str, filename:
     if not connected:
         raise HTTPException(status_code=400, detail=f"SSH 连接失败: {ssh.last_error}")
 
-    try:
-        remote_dir = remote_path if remote_path.endswith("/") else os.path.dirname(remote_path)
-        if remote_dir:
-            await loop.run_in_executor(
-                None, lambda: ssh.execute(f"mkdir -p {remote_dir}", timeout=10))
-    finally:
-        ssh.disconnect()
-
     target_path = remote_path
     if remote_path.endswith("/"):
         target_path = remote_path + filename
 
-    remote_spec = f"{ssh_config.username}@{ssh_config.host}:{target_path}"
     try:
-        # 自动适配直连/跳板机（跳板机模式通过 ProxyCommand 穿越）
-        scp_cmd, env, cleanup = ssh.build_scp_command(
-            local_path, remote_spec, recursive=is_dir)
-    except RuntimeError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        remote_dir = os.path.dirname(target_path)
+        if remote_dir:
+            await loop.run_in_executor(
+                None, lambda: ssh.execute(
+                    f"mkdir -p {shlex.quote(remote_dir)}", timeout=10))
 
-    try:
-        result = await loop.run_in_executor(None, lambda: subprocess.run(
-            scp_cmd, capture_output=True, text=True,
-            timeout=300, env=env, start_new_session=True,
-        ))
-
-        if result.returncode != 0:
-            raise HTTPException(
-                status_code=400,
-                detail=f"SCP 推送失败: {result.stderr or result.stdout or f'exit={result.returncode}'}",
-            )
-    finally:
         try:
-            cleanup()
-        except Exception:
-            pass
+            await loop.run_in_executor(
+                None, lambda: ssh.upload_file(
+                    local_path, target_path, recursive=is_dir, timeout=300))
+        except RuntimeError as e:
+            raise HTTPException(status_code=400, detail=f"推送失败: {e}")
+    finally:
+        ssh.disconnect()
 
     kind = "目录" if is_dir else "文件"
     return {"message": f"{kind}已推送到板端: {target_path}", "remote_path": target_path}
@@ -3008,31 +2995,13 @@ async def scan_local_tree(payload: ScanTreeRequest):
 
 async def _scp_single_file(ssh, ssh_config, local_path: str, remote_path: str,
                            timeout: int = 300) -> None:
-    """SCP 单个文件到板端（复用已建立的 SSH 配置，支持跳板机）。"""
-    import subprocess
-
+    """上传单个文件到板端（优先复用已建立的 SFTP，跳板机模式不依赖 sshpass）。"""
     loop = asyncio.get_event_loop()
-    remote_spec = f"{ssh_config.username}@{ssh_config.host}:{remote_path}"
     try:
-        cmd, env, cleanup = ssh.build_scp_command(local_path, remote_spec)
+        await loop.run_in_executor(
+            None, lambda: ssh.upload_file(local_path, remote_path, timeout=timeout))
     except RuntimeError as e:
         raise RuntimeError(str(e))
-
-    try:
-        result = await loop.run_in_executor(None, lambda: subprocess.run(
-            cmd, capture_output=True, text=True,
-            timeout=timeout, env=env, start_new_session=True,
-        ))
-        if result.returncode != 0:
-            raise RuntimeError(
-                result.stderr.strip() or result.stdout.strip()
-                or f"SCP 返回码 {result.returncode}"
-            )
-    finally:
-        try:
-            cleanup()
-        except Exception:
-            pass
 
 
 def _push_failure_hint(message: str, use_sudo: bool, board_type: str) -> str:

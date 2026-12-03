@@ -2,6 +2,7 @@
 import os
 import subprocess
 import sys
+import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _BACKEND_DIR = os.path.dirname(_HERE)
@@ -9,6 +10,13 @@ sys.path.insert(0, _BACKEND_DIR)
 
 from app.core.ssh_manager import SSHManager  # noqa: E402
 from app.core.test_case import SSHConfig  # noqa: E402
+
+
+def _make_local_file(content: str = "x") -> str:
+    fd, path = tempfile.mkstemp(prefix="scp_test_")
+    with os.fdopen(fd, "w") as f:
+        f.write(content)
+    return path
 
 
 def _jump_config() -> SSHConfig:
@@ -67,6 +75,8 @@ class _FakeChannel:
 class _FakeSFTP:
     def __init__(self):
         self.get_calls = []
+        self.put_calls = []
+        self.dirs = set()
         self.closed = False
 
     def get_channel(self):
@@ -74,6 +84,16 @@ class _FakeSFTP:
 
     def get(self, remote, local):
         self.get_calls.append((remote, local))
+
+    def put(self, local, remote):
+        self.put_calls.append((local, remote))
+
+    def stat(self, path):
+        if path not in self.dirs:
+            raise IOError(f"no such file: {path}")
+
+    def mkdir(self, path):
+        self.dirs.add(path)
 
     def close(self):
         self.closed = True
@@ -95,6 +115,117 @@ def test_download_file_prefers_sftp():
 
     assert manager.client.sftp.get_calls == [("/data/a.yuv", "/tmp/a.yuv")]
     assert manager.client.sftp.closed
+
+
+def test_upload_file_prefers_sftp_without_sshpass(monkeypatch):
+    """跳板机模式上传优先复用 SFTP，缺少 sshpass 也能成功。"""
+    monkeypatch.setattr(SSHManager, "_has_sshpass", staticmethod(lambda: False))
+    manager = SSHManager(_jump_config())
+    manager.client = _FakeClient()
+    local = _make_local_file()
+    try:
+        manager.upload_file(local, "/data/a.yuv")
+
+        assert manager.client.sftp.put_calls == [(local, "/data/a.yuv")]
+        assert manager.client.sftp.closed
+    finally:
+        os.remove(local)
+
+
+def test_upload_missing_local_file_raises_clear_error(monkeypatch):
+    monkeypatch.setattr(SSHManager, "_has_sshpass", staticmethod(lambda: False))
+    manager = SSHManager(_jump_config())
+    manager.client = _FakeClient()
+
+    try:
+        manager.upload_file("/no/such/local/file.bin", "/data/a.bin")
+    except RuntimeError as exc:
+        assert "本地路径不存在" in str(exc)
+    else:
+        raise AssertionError("本地文件不存在时应抛 RuntimeError")
+
+
+def test_upload_directory_recursive_uses_sftp(monkeypatch):
+    """目录递归上传走 SFTP：自动创建板端子目录并逐个 put。"""
+    import shutil
+    import tempfile
+
+    monkeypatch.setattr(SSHManager, "_has_sshpass", staticmethod(lambda: False))
+    manager = SSHManager(_jump_config())
+    manager.client = _FakeClient()
+
+    local_dir = tempfile.mkdtemp(prefix="upload_dir_")
+    try:
+        with open(os.path.join(local_dir, "a.txt"), "w") as f:
+            f.write("a")
+        os.makedirs(os.path.join(local_dir, "sub"))
+        with open(os.path.join(local_dir, "sub", "b.txt"), "w") as f:
+            f.write("b")
+
+        manager.upload_file(local_dir, "/data/pkg", recursive=True)
+
+        sftp = manager.client.sftp
+        assert "/data/pkg" in sftp.dirs
+        assert "/data/pkg/sub" in sftp.dirs
+        puts = {os.path.basename(local): remote for local, remote in sftp.put_calls}
+        assert "/data/pkg/a.txt" in puts.values()
+        assert "/data/pkg/sub/b.txt" in puts.values()
+        assert sftp.closed
+    finally:
+        shutil.rmtree(local_dir, ignore_errors=True)
+
+
+def test_upload_file_falls_back_to_scp(monkeypatch):
+    """无 Paramiko 连接（OpenSSH 回退）时走 scp，并带上跳板机参数。"""
+    monkeypatch.setattr(SSHManager, "_has_sshpass", staticmethod(lambda: True))
+    manager = SSHManager(_jump_config())
+
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    local = _make_local_file()
+    try:
+        manager.upload_file(local, "/data/a.yuv")
+    finally:
+        os.remove(local)
+
+    cmd = captured["cmd"]
+    assert cmd[0] == "sshpass"
+    assert any(c.startswith("ProxyCommand=") for c in cmd)
+    assert "root@10.0.0.5:/data/a.yuv" in cmd
+
+
+def test_upload_file_falls_back_when_sftp_fails(monkeypatch):
+    """SFTP 子系统不可用时回退 scp；错误信息保留 SFTP 原因。"""
+    monkeypatch.setattr(SSHManager, "_has_sshpass", staticmethod(lambda: True))
+    manager = SSHManager(_jump_config())
+
+    class _BrokenSFTP(_FakeSFTP):
+        def put(self, local, remote):
+            raise IOError("sftp-server not enabled")
+
+    broken = _BrokenSFTP()
+    manager.client = type("_BrokenClient", (), {"open_sftp": lambda self: broken})()
+
+    captured = {}
+
+    def fake_run(cmd, **kwargs):
+        captured["cmd"] = cmd
+        return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    local = _make_local_file()
+    try:
+        manager.upload_file(local, "/data/a.yuv")
+    finally:
+        os.remove(local)
+
+    assert captured["cmd"][0] == "sshpass"
+    assert broken.closed
 
 
 def test_download_file_falls_back_to_scp(monkeypatch):

@@ -9,6 +9,7 @@ v3.1.1: 新增 SystemSSHChannel，让 system SSH 回退模式也支持 PTY
 Linux 板端 cipher 不兼容场景。
 """
 import os
+import posixpath
 import select
 import shlex
 import shutil
@@ -246,6 +247,105 @@ class SSHManager:
                 pass
 
         return cmd, env, cleanup
+
+    @staticmethod
+    def _sftp_mkdirs(sftp, remote_dir: str) -> None:
+        """在板端递归创建目录（已存在则忽略）。"""
+        if not remote_dir or remote_dir == "/":
+            return
+        parts = [p for p in remote_dir.split("/") if p]
+        cur = "/" if remote_dir.startswith("/") else ""
+        for part in parts:
+            cur = posixpath.join(cur, part)
+            try:
+                sftp.stat(cur)
+            except IOError:
+                sftp.mkdir(cur)
+
+    def _sftp_upload(self, sftp, local_path: str, remote_path: str,
+                     recursive: bool) -> None:
+        """通过已建立的 SFTP 通道上传文件或目录。"""
+        if not os.path.isdir(local_path):
+            sftp.put(local_path, remote_path)
+            return
+
+        if not recursive:
+            raise RuntimeError(
+                f"本地路径是目录，未启用递归上传: {local_path}")
+
+        base = os.path.normpath(local_path)
+        self._sftp_mkdirs(sftp, remote_path)
+        for dirpath, _dirnames, filenames in os.walk(base):
+            rel = os.path.relpath(dirpath, base)
+            remote_dir = remote_path if rel == "." else posixpath.join(
+                remote_path, rel.replace(os.sep, "/"))
+            if rel != ".":
+                self._sftp_mkdirs(sftp, remote_dir)
+            for name in filenames:
+                sftp.put(os.path.join(dirpath, name),
+                         posixpath.join(remote_dir, name))
+
+    def upload_file(self, local_path: str, remote_path: str,
+                    recursive: bool = False, timeout: int = 60) -> None:
+        """上传本地文件/目录到板端。
+
+        优先复用当前已建立的 SSH 连接走 SFTP——直连与跳板机模式都适用，
+        且不依赖 sshpass；连接不可用（如已回退 OpenSSH）或板端未启用
+        SFTP 子系统时，回退到 scp（跳板机模式该回退路径需要 sshpass）。
+
+        失败时抛出 RuntimeError，消息中带板端返回的错误信息。
+        """
+        if not os.path.exists(local_path):
+            raise RuntimeError(f"本地路径不存在: {local_path}")
+
+        sftp_error = ""
+        if self.client is not None and not self.use_system_ssh:
+            try:
+                sftp = self.client.open_sftp()
+                try:
+                    channel = sftp.get_channel()
+                    if channel is not None:
+                        channel.settimeout(timeout)
+                    self._sftp_upload(sftp, local_path, remote_path, recursive)
+                finally:
+                    try:
+                        sftp.close()
+                    except Exception:
+                        pass
+                return
+            except Exception as e:
+                # 板端可能未启用 sftp-server，继续尝试 scp
+                sftp_error = str(e)
+
+        try:
+            cmd, env, cleanup = self.build_scp_command(
+                local_path,
+                f"{self.config.username}@{self.config.host}:{remote_path}",
+                recursive=recursive,
+            )
+        except Exception as e:
+            msg = str(e)
+            if sftp_error:
+                msg = f"SFTP 上传失败: {sftp_error}；{msg}"
+            raise RuntimeError(msg)
+
+        try:
+            result = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=timeout,
+                env=env, start_new_session=True,
+            )
+        finally:
+            try:
+                cleanup()
+            except Exception:
+                pass
+
+        if result.returncode != 0:
+            err = (result.stderr or result.stdout
+                   or f"exit={result.returncode}").strip()
+            if sftp_error:
+                err = f"{err}（SFTP: {sftp_error}）"
+            raise RuntimeError(f"文件上传失败: {err}")
 
     def download_file(self, remote_path: str, local_path: str,
                       timeout: int = 60) -> None:

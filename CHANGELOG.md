@@ -7,6 +7,16 @@
 
 ---
 
+## [未发布] — 2026-12-03 — 跳板机模式推送文件改用 SFTP
+
+### 修复 — 跳板机模式下 PC 向板端推送文件失败（本机缺少 sshpass）
+
+- **`backend/app/core/ssh_manager.py`** — 新增 `upload_file()`：优先复用已建立的 Paramiko 连接走 SFTP，直连/跳板机模式均不再依赖 `sshpass`；连接不可用（OpenSSH 回退）或板端未启用 SFTP 时自动回退 scp，保留原有 ProxyCommand 双密码逻辑；支持目录递归上传
+- **`backend/app/api/routes.py`** — `/files/push-tree`、`/files/push-local`、`/files/push` 的上传改走 `upload_file()`；同时给板端 `mkdir -p` 的路径加引号，避免含空格/特殊字符时失败
+- **`backend/tests/test_scp_transfer.py`** — 补充 SFTP 优先上传、目录递归上传与 scp 回退用例
+
+---
+
 ## [未发布] — 2026-12-01 — 新增内置说明书页面（YUV 抓图条目）
 
 ### 新增 — 说明书页面，YUV 抓图作为一个条目
