@@ -113,11 +113,20 @@ export default function YuvCaptureManual() {
           <Text strong>② 预期结果写清尺寸与格式（常见尺寸可自动识别）</Text>
 
         </Paragraph>
-        <Code>{`# 420（NV12 / I420）：只需写尺寸
+        <Code>{`# 单条标注：作用于该用例所有 .yuv
+# 420（NV12 / I420）：只需写尺寸
 yuv图（1920x1536）可正常查看
 
 # 422 打包：尺寸 + 格式必须都写
-yuv图（1920x1080, uyvy）可正常查看`}</Code>
+yuv图（1920x1080, uyvy）可正常查看
+
+# 多条标注：按文件名里的 cam_<序号> 匹配（序号从 0 开始）
+cam0：（1920x1080, uyvy）可正常查看
+cam1：（1920x1536, nv12）可正常查看`}</Code>
+        <Paragraph style={{ margin: '8px 0 0', fontSize: 12 }}>
+          多条标注的序号取自文件名，例如 <Text code>default_cam_10_out_0.yuv</Text>{' '}
+          对应 <Text code>cam10：（...）</Text>；没写序号的标注作为默认，作用于所有未命中的 .yuv。
+        </Paragraph>
         <Table<FormatRow>
           size="small"
           style={{ marginTop: 10 }}
@@ -153,12 +162,13 @@ yuv图（1920x1080, uyvy）可正常查看`}</Code>
           <Text code>, uyvy</Text>。
         </Paragraph>
         <Paragraph style={{ marginBottom: 6 }}>
-          3. 分辨率优先取预期结果第一个括号里的 <Text code>宽x高</Text>；没写则按文件大小在常见
+          3. 分辨率优先取对应标注里的 <Text code>宽x高</Text>；没写则按文件大小在常见
           分辨率里推断。
         </Paragraph>
         <Paragraph style={{ marginBottom: 6 }}>
-          4. 同一用例内的多个 .yuv 共用同一组标注；混拍不同分辨率时会按同一个分辨率和格式识别，
-          建议把不同分辨率的抓图拆到不同用例。
+          4. 同一用例可写多条 <Text code>cam序号：（...）</Text> 标注，按 .yuv 文件名里的
+          <Text code>cam_&lt;序号&gt;</Text> 匹配；混拍不同分辨率时建议逐路标注，
+          未命中的 .yuv 会回退默认标注或按文件大小推断。
         </Paragraph>
         <Paragraph style={{ marginBottom: 6 }}>
           5. 标注格式与实际帧长不符时会回退自动识别，

@@ -7,6 +7,16 @@
 
 ---
 
+## [未发布] — 2026-12-03 — YUV 预期标注支持多路（按 cam 序号匹配）
+
+### 新增 — 同一用例可为不同相机分别标注 YUV 分辨率与像素格式
+
+- **`backend/app/core/executor_adapter.py`** — 预期结果支持多条 YUV 标注，格式为 `cam0：（1920x1080, uyvy）`、`cam1：（1920x1536, nv12）`；按 .yuv 文件名里的 `cam_<序号>`（从 0 开始，如 `default_cam_10_out_0.yuv`）匹配对应标注；不带序号的 `yuv图（...）` 作为默认标注，未命中序号时回退；兼容旧写法，像素格式只取该条标注自己括号内的内容
+- **`backend/tests/test_yuv_annotations.py`** — 新增多条标注解析、cam 序号匹配、默认标注回退、中英文对照去重等用例
+- **`frontend/src/components/manual/YuvCaptureManual.tsx`** — 说明书补充多条标注写法与 cam 序号匹配规则
+
+---
+
 ## [未发布] — 2026-12-03 — 跳板机模式推送文件改用 SFTP
 
 ### 修复 — 跳板机模式下 PC 向板端推送文件失败（本机缺少 sshpass）

@@ -14,8 +14,9 @@ import os
 import re
 import shlex
 import time
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 from app.core.test_case import TestCase, TestResult
 from app.core.command_parser import CommandParser
 from app.core.expected_parser import ExpectedResultParser
@@ -119,6 +120,24 @@ _PIXFMT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# 一条 YUV 标注：cam<序号>：（宽x高[, 像素格式]）
+#   不带序号：yuv图（1920x1536）             —— 作用于该用例所有 .yuv
+#   带序号：  cam0：（1920x1080, uyvy）      —— 只作用于文件名含 cam_0 的 .yuv
+#            cam1：（1920x1536, nv12）
+# 序号即文件名 ``<前缀>_cam_<序号>_out_<n>.yuv`` 里的 cam 序号，从 0 开始。
+# 同时兼容旧的 ``yuv图0（...）`` 写法；冒号可省略。
+_YUV_ANNOTATION_PATTERN = re.compile(
+    r'(?<![0-9A-Za-z])(?:'
+    r'(?:yuv\s*图|yuv)\s*(?:cam_)?\s*(?P<yuv_idx>\d{0,2})'
+    r'|(?:camera|cam)(?:_)?\s*(?P<cam_idx>\d{1,2})'
+    r')\s*(?:[：:]\s*)?[（(]\s*'
+    r'(?P<width>\d{3,5})\s*[xX×]\s*(?P<height>\d{3,5})\s*(?P<inner>[^)）]*)[)）]',
+    re.IGNORECASE,
+)
+
+# 文件名里的相机序号：``default_cam_10_out_0.yuv`` → 10
+_CAM_INDEX_PATTERN = re.compile(r'cam_(\d+)', re.IGNORECASE)
+
 # nvsipl_camera 交互子命令 → (等待的输出特征, 超时秒数)
 # 新增子命令只需在这里加一行，统一执行器不需要改动。
 # 测试步骤里可用「等待输出：xxx，超时N秒」覆盖本表（超时可选），
@@ -214,6 +233,16 @@ class _TerminalStreamFilter:
         return "\n".join(cleaned) + "\n"
 
 
+@dataclass
+class _YuvAnnotation:
+    """预期结果中的一条 YUV 标注。index 为 None 时作用于所有 .yuv 文件。"""
+
+    index: Optional[int]
+    width: int
+    height: int
+    pixfmt: Optional[str] = None
+
+
 def _parse_resolution_from_text(text: str) -> Optional[Tuple[int, int]]:
     """从预期结果文本中解析分辨率，如 ``（1920x1536）`` → (1920, 1536)。
 
@@ -234,6 +263,74 @@ def _parse_pixfmt_from_text(text: str) -> Optional[str]:
     if not match:
         return None
     return _PIXFMT_ALIASES[match.group(1).lower()]
+
+
+def _parse_pixfmt_in_text(text: str) -> Optional[str]:
+    """解析一段括号内文本里的像素格式（只在该标注自己的括号里找）。"""
+    match = _PIXFMT_PATTERN.search(text or "")
+    if not match:
+        return None
+    return _PIXFMT_ALIASES[match.group(1).lower()]
+
+
+def _parse_yuv_annotations(text: str) -> List[_YuvAnnotation]:
+    """解析预期结果里的全部 YUV 标注（支持多条，按出现顺序、去重）。
+
+    多条标注按序号匹配文件名里的 ``cam_<序号>``；不带序号的标注作为默认
+    标注，作用于没有命中序号的 .yuv 文件。为避免中英文对照重复计数，
+    有中文标注时只解析含中文的行（与 ExpectedResultParser 的过滤规则一致）。
+    """
+    if not text:
+        return []
+
+    def _parse_lines(lines: List[str]) -> List[_YuvAnnotation]:
+        found: List[_YuvAnnotation] = []
+        for line in lines:
+            for match in _YUV_ANNOTATION_PATTERN.finditer(line):
+                index_text = (match.group("cam_idx")
+                              or match.group("yuv_idx"))
+                annotation = _YuvAnnotation(
+                    index=int(index_text) if index_text else None,
+                    width=int(match.group("width")),
+                    height=int(match.group("height")),
+                    pixfmt=_parse_pixfmt_in_text(match.group("inner")),
+                )
+                if annotation not in found:
+                    found.append(annotation)
+        return found
+
+    lines = text.splitlines() or [text]
+    chinese_lines = [line for line in lines if re.search(r'[一-鿿]', line)]
+    annotations = _parse_lines(chinese_lines)
+    # 纯英文预期结果（没有中文行）时退化为解析全部行
+    if not annotations:
+        annotations = _parse_lines(lines)
+    return annotations
+
+
+def _parse_cam_index_from_filename(filename: str) -> Optional[int]:
+    """从 .yuv 文件名解析相机序号：``default_cam_10_out_0.yuv`` → 10。"""
+    match = _CAM_INDEX_PATTERN.search(filename or "")
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def _select_yuv_annotation(
+        annotations: List[_YuvAnnotation],
+        filename: str) -> Optional[_YuvAnnotation]:
+    """按文件名里的 cam 序号选择标注，未命中时回退到不带序号的默认标注。"""
+    if not annotations:
+        return None
+    cam_index = _parse_cam_index_from_filename(filename)
+    if cam_index is not None:
+        for annotation in annotations:
+            if annotation.index == cam_index:
+                return annotation
+    for annotation in annotations:
+        if annotation.index is None:
+            return annotation
+    return None
 
 
 class ExecutorAdapter:
@@ -2920,9 +3017,11 @@ class ExecutorAdapter:
                                   expected_text: str = "") -> list:
         """把已下载到本机的 .yuv 首帧转成同名 .png。
 
-        分辨率优先取预期结果中的标注（如 ``yuv图（1920x1536）``），
-        取不到时按文件大小推断；像素格式取括号内标注（如 ``, uyvy``），
-        未标注时自动识别，标注格式转换失败会回退自动识别。
+        支持多条标注并按文件名 ``cam_<序号>`` 匹配：
+        ``cam0：（1920x1080, uyvy）``、``cam1：（1920x1536）`` 分别作用于
+        ``*_cam_0_*.yuv`` / ``*_cam_1_*.yuv``；不带序号的标注作为默认，
+        作用于未命中序号的 .yuv。分辨率取标注，取不到时按文件大小推断；
+        像素格式取标注，未标注时自动识别，标注格式转换失败会回退自动识别。
         转换模块不可用时只告警，不影响用例判定。
         转换结果只通过 WebSocket 实时日志反馈，不再写入用例日志。
         """
@@ -2937,11 +3036,29 @@ class ExecutorAdapter:
             await self.ws.send_log(f"[{case_id}] {msg}", "warning")
             return [msg]
 
-        resolution = _parse_resolution_from_text(expected_text)
-        pixfmt = _parse_pixfmt_from_text(expected_text)
-        if pixfmt:
+        annotations = _parse_yuv_annotations(expected_text)
+        if not annotations:
+            # 兼容旧写法：预期结果里直接写分辨率括号、没有「yuv图」前缀
+            legacy_resolution = _parse_resolution_from_text(expected_text)
+            if legacy_resolution:
+                annotations = [_YuvAnnotation(
+                    index=None,
+                    width=legacy_resolution[0],
+                    height=legacy_resolution[1],
+                    pixfmt=_parse_pixfmt_from_text(expected_text),
+                )]
+        if annotations:
+            indexed = [a for a in annotations if a.index is not None]
+            summary = "; ".join(
+                (f"cam_{a.index}" if a.index is not None else "默认")
+                + f" -> {a.width}x{a.height}"
+                + (f" {a.pixfmt}" if a.pixfmt else "")
+                for a in annotations
+            )
             await self.ws.send_log(
-                f"[{case_id}] 按预期结果指定像素格式 {pixfmt} 转换 YUV->PNG", "info")
+                f"[{case_id}] 按预期结果 YUV 标注转换（{summary}）"
+                + ("，按文件名 cam_<序号> 匹配" if indexed else ""),
+                "info")
         loop = asyncio.get_event_loop()
 
         def _convert_all():
@@ -2949,29 +3066,34 @@ class ExecutorAdapter:
             errors: list = []
             fallbacks: list = []
             for path in yuv_files:
+                filename = os.path.basename(path)
+                annotation = _select_yuv_annotation(annotations, filename)
+                resolution = ((annotation.width, annotation.height)
+                              if annotation else None)
+                pixfmt = annotation.pixfmt if annotation else None
                 width, height = (resolution
                                  or yuv2img.infer_resolution(path, pixfmt=pixfmt or "auto")
                                  or (0, 0))
                 if not width or not height:
                     errors.append(
-                        f"{os.path.basename(path)}: 无法确定分辨率，已跳过 PNG 转换")
+                        f"{filename}: 无法确定分辨率，已跳过 PNG 转换")
                     continue
                 try:
                     outputs.append(yuv2img.convert_frame_to_png(
                         path, width, height, frame=0, pixfmt=pixfmt or "auto"))
                 except Exception as exc:
                     if not pixfmt:
-                        errors.append(f"{os.path.basename(path)}: {exc}")
+                        errors.append(f"{filename}: {exc}")
                         continue
                     # 标注格式与实际数据不符时回退自动识别，保证仍能出图
                     try:
                         outputs.append(yuv2img.convert_frame_to_png(
                             path, width, height, frame=0))
                         fallbacks.append(
-                            f"{os.path.basename(path)}: 按 {pixfmt} 转换失败（{exc}），"
+                            f"{filename}: 按 {pixfmt} 转换失败（{exc}），"
                             f"已改用自动识别")
                     except Exception as exc2:
-                        errors.append(f"{os.path.basename(path)}: {exc2}")
+                        errors.append(f"{filename}: {exc2}")
             return outputs, errors, fallbacks
 
         try:
