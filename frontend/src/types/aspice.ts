@@ -560,8 +560,9 @@ export interface Swe3Structure {
   fields: Swe3StructField[]
 }
 
-export interface Swe3CommonConstant { seq: string; name: string; value: string; desc: string }
-export interface Swe3CommonVariable { seq: string; name: string; type: string; value: string; desc: string }
+// source：识别时命中的来源文件（第 15 章常量/变量表底「路径」行、前端「来源」列用）
+export interface Swe3CommonConstant { seq: string; name: string; value: string; desc: string; source?: string }
+export interface Swe3CommonVariable { seq: string; name: string; type: string; value: string; desc: string; source?: string }
 export interface Swe3ConfigFile { seq: string; location: string; function: string }
 
 export interface Swe3CommonDefs {
@@ -576,8 +577,36 @@ export interface Swe3CommonDefs {
 export interface Swe3Integration { paragraphs: string[] }
 
 /** SWE.3 顶层数据 */
+/** SWE.3 文档元信息（封面版本号 / 公司 / 修订人），留空回落 project.meta */
+export interface Swe3DocMeta {
+  version?: string
+  company?: string
+  modifier?: string
+}
+
+/** SWE.3 历史记录一行（对齐「历史记录」表：日期/版本号/作者/修改内容） */
+export interface Swe3HistoryRow {
+  date?: string
+  version?: string
+  author?: string
+  change?: string
+}
+
+/** SWE.3 正式审批一行（对齐「正式审批」表） */
+export interface Swe3ReviewRow {
+  version?: string
+  date?: string
+  reviewer?: string
+  approver?: string
+  opinion?: string
+}
+
 export interface Swe3Data {
   project_code?: string
+  /** 版本管理（可选，老项目兼容） */
+  doc_meta?: Swe3DocMeta
+  history?: Swe3HistoryRow[]
+  reviews?: Swe3ReviewRow[]
   overview: Swe3Overview
   terms: TermItem[]
   composition: Swe3Composition

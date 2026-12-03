@@ -21,21 +21,24 @@ import { useAspiceStore } from '../../stores/useAspiceStore'
 import {
   generateSwe3, exportSwe3, downloadAspiceFile,
   augmentFocusFunctions, setCameraSecurity, getModuleScan,
+  saveAspiceProject,
 } from '../../api/aspiceApi'
 import ModuleCompositionEditor from './swe3/ModuleCompositionEditor'
 import ModuleDesignEditor from './swe3/ModuleDesignEditor'
 import CommonDefsEditor from './swe3/CommonDefsEditor'
+import CommonDefsScanner from './swe3/CommonDefsScanner'
 import EngineeringUploadPanel from './swe3/EngineeringUploadPanel'
 import EngineeringScanner from './swe3/EngineeringScanner'
 import ModulePathConfigEditor from './swe3/ModulePathConfigEditor'
 import FocusFunctionsPicker from './swe3/FocusFunctionsPicker'
 import FunctionStatusTable from './swe3/FunctionStatusTable'
+import DocMetaEditor from './swe3/DocMetaEditor'
 
 export default function Swe3Step() {
   const store = useAspiceStore()
   const { projectId, aspice, setSwe3Overview, setSwe3Composition,
     setSwe3Modules, setSwe3CommonDefs, setSwe3Performance, setSwe3FunctionEvaluation,
-    setSwe3Integration, setSwe3HasCameraSecurity } = store
+    setSwe3Integration, setSwe3HasCameraSecurity, setSwe3DocMeta } = store
   const swe3 = aspice?.swe3
   const push_d = swe3?.push_d
   const [generating, setGenerating] = useState(false)
@@ -48,6 +51,12 @@ export default function Swe3Step() {
   }
 
   const hasCameraSec = push_d?.has_camera_security ?? true
+
+  const docMeta = swe3.doc_meta || {}
+  const docMetaCovered =
+    (docMeta.version?.trim() ? 1 : 0)
+    + (docMeta.company?.trim() ? 1 : 0)
+    + (docMeta.modifier?.trim() ? 1 : 0)
 
   // 关注函数汇总
   const allFocusedKeys = useMemo(() => {
@@ -78,6 +87,11 @@ export default function Swe3Step() {
     if (!projectId) return
     setExporting(true)
     try {
+      // 先把 UI 上的版本管理改动落盘，否则后端读的 project.json 还是旧值
+      // （改完版本号直接点"导出"，文档里仍是老版本号）
+      if (store.aspice) {
+        await saveAspiceProject(projectId, store.aspice)
+      }
       const res = await exportSwe3(projectId)
       setExportFiles(res.data)
       message.success('详细设计导出成功')
@@ -196,8 +210,30 @@ export default function Swe3Step() {
 
       <Collapse
         size="small"
-        defaultActiveKey={['engineering', 'paths', 'focus']}
+        defaultActiveKey={['doc-meta', 'engineering', 'paths', 'focus']}
         items={[
+          {
+            key: 'doc-meta',
+            label: (
+              <Space>
+                <FileTextOutlined />
+                <span>文档版本管理（版本号 / 公司 / 修订人 / 历史记录 / 正式审批）</span>
+                <Tag color={docMetaCovered ? 'green' : 'default'}>
+                  {docMetaCovered ? `已覆盖 ${docMetaCovered}/3` : '全走默认'}
+                </Tag>
+              </Space>
+            ),
+            children: (
+              <DocMetaEditor
+                meta={swe3.doc_meta || {}}
+                history={swe3.history || []}
+                reviews={swe3.reviews || []}
+                onChange={(next) => setSwe3DocMeta({
+                  doc_meta: next.meta, history: next.history, reviews: next.reviews,
+                })}
+              />
+            ),
+          },
           /* ---------- 推送 D 新增三段 ---------- */
           {
             key: 'engineering',
@@ -358,9 +394,17 @@ export default function Swe3Step() {
                 </Tag>
               </Space>
             ),
-            children: <CommonDefsEditor
-              commonDefs={swe3.common_defs}
-              onChange={setSwe3CommonDefs} />,
+            children: (
+              <>
+                <CommonDefsScanner
+                  projectId={projectId}
+                  engineeringFiles={push_d?.engineering?.total_files || 0}
+                  onScanned={setSwe3CommonDefs} />
+                <CommonDefsEditor
+                  commonDefs={swe3.common_defs}
+                  onChange={setSwe3CommonDefs} />
+              </>
+            ),
           },
           {
             key: 'misc',

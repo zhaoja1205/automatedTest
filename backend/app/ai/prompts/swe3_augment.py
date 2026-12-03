@@ -143,3 +143,36 @@ def build_sequence_diagram_prompt(module_name: str, focus_fns: list[dict]) -> st
         f"关注函数：{json.dumps(simplified, ensure_ascii=False, indent=2)}\n"
         "请只输出 PlantUML Sequence 图源码。"
     )
+
+
+# ---- §13 常量/变量说明 ----
+
+SYSTEM_CONST_VAR_DESC = (
+    SYSTEM_PROMPT_COMMON
+    + " 本次任务：为 C/C++ 常量与成员变量写一句中文用途说明。要求：\n"
+    "1) 每条只写一句，20~60 字，不换行，不加编号\n"
+    "2) 说清它代表什么、用在哪里、取值有什么含义\n"
+    "3) 宏和常量列出取值含义（如 1=关闭 2=开启），不要照抄名字\n"
+    "4) 原始注释可参考但不原样照抄\n"
+    "5) 严格按输入顺序，只输出一个 JSON 字符串数组，元素个数与输入条数一致，"
+    "不要 markdown 围栏、不要解释"
+)
+
+
+def build_const_var_desc_prompt(items: list[dict]) -> str:
+    """items: [{'name','type','value','kind','owner','doc'}]"""
+    payload = []
+    for it in items:
+        payload.append({
+            "name": it.get("name", ""),
+            "kind": "常量" if it.get("kind") == "const" else "变量",
+            "type": it.get("type", ""),
+            "value": (it.get("value") or "")[:60],
+            "owner": it.get("owner") or "文件级",
+            "doc": (it.get("doc") or "")[:120],
+        })
+    return (
+        "请为下列条目逐条写说明：\n"
+        f"{json.dumps(payload, ensure_ascii=False, indent=1)}\n"
+        f"共 {len(payload)} 条，输出 {len(payload)} 个元素的 JSON 字符串数组。"
+    )
