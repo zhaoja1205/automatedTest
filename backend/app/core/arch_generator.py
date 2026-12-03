@@ -842,6 +842,11 @@ def export_swe2_docx_v2(project: dict, out_path: str) -> str:
     # 失败不打断：单张图失败仅记 warning，模板里对应 image 字段缺失即渲染为空。
     renderer.auto_embed_plantuml_in_context(context)
     buf = renderer.render(context)
+    payload = buf.getvalue()
+    # 打开 w:updateFields，让 Word 打开时刷新目录域：章节随项目数据增减后，
+    # 模板里缓存的旧目录条目/页码会与正文不符，靠这一步重建。
+    from app.core.template_engine import enable_field_update  # noqa: PLC0415
+    payload = enable_field_update(payload)
     with open(out_path, "wb") as f:
-        f.write(buf.getvalue())
+        f.write(payload)
     return out_path
