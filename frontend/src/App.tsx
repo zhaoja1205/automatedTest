@@ -9,13 +9,18 @@ import AIConfigPage from './pages/AIConfigPage'
 import PromptConfigPage from './pages/PromptConfigPage'
 import CleanupConfigPage from './pages/CleanupConfigPage'
 import FilePushPage from './pages/FilePushPage'
+import ManualPage from './pages/ManualPage'
 import ExecutionHistoryPage from './pages/ExecutionHistoryPage'
 import RunDetailPage from './pages/RunDetailPage'
 import RunComparePage from './pages/RunComparePage'
 import ReportsPage from './pages/ReportsPage'
 import ReportViewPage from './pages/ReportViewPage'
 import CaseGenPage from './pages/casegen/CaseGenPage'
+import UnitTestGenPage from './pages/casegen/UnitTestGenPage'
 import MergeCasesPage from './pages/casegen/MergeCasesPage'
+import UnitTestRunPage from './pages/unittest/UnitTestRunPage'
+import UnitTestReportPage from './pages/unittest/UnitTestReportPage'
+import UnitTestConfigPage from './pages/unittest/UnitTestConfigPage'
 import AspiceProjectsPage from './pages/aspice/AspiceProjectsPage'
 import AspiceWizardPage from './pages/aspice/AspiceWizardPage'
 import FlowchartPage from './pages/flowchart/FlowchartPage'
@@ -42,15 +47,21 @@ function App() {
           <Route path="/config/ai-prompts" element={<PromptConfigPage />} />
           <Route path="/config/cleanup" element={<CleanupConfigPage />} />
           <Route path="/tools/push" element={<FilePushPage />} />
+          <Route path="/docs/manual" element={<ManualPage />} />
           {/* 记录报告模块 */}
           <Route path="/records/runs" element={<ExecutionHistoryPage />} />
           <Route path="/records/runs/:runId" element={<RunDetailPage />} />
           <Route path="/records/compare" element={<RunComparePage />} />
           <Route path="/records/reports" element={<ReportsPage />} />
           <Route path="/records/reports/:reportId" element={<ReportViewPage />} />
-          {/* 用例生成模块 */}
+          {/* 软件测试模块（用例生成） */}
           <Route path="/casegen" element={<CaseGenPage />} />
           <Route path="/casegen/merge" element={<MergeCasesPage />} />
+          {/* 单元测试模块 */}
+          <Route path="/casegen/unit" element={<UnitTestGenPage />} />
+          <Route path="/unittest/run" element={<UnitTestRunPage />} />
+          <Route path="/unittest/report" element={<UnitTestReportPage />} />
+          <Route path="/unittest/config" element={<UnitTestConfigPage />} />
           {/* ASPICE 文档模块 */}
           <Route path="/aspice/projects" element={<AspiceProjectsPage />} />
           <Route path="/aspice/new" element={<AspiceWizardPage />} />

@@ -20,11 +20,32 @@ class OpenAIProvider(BaseProvider):
 
     DEFAULT_MODEL = "gpt-4o-mini"
 
-    def __init__(self, api_key: str, base_url: str = "", default_model: str = ""):
+    def __init__(
+        self,
+        api_key: str,
+        base_url: str = "",
+        default_model: str = "",
+        disable_thinking: bool = False,
+    ):
         self.api_key = api_key
         self.base_url = base_url or None
         self.default_model = default_model or self.DEFAULT_MODEL
+        self.disable_thinking = disable_thinking
         self._client = None
+
+    def _thinking_body(self) -> dict:
+        """关闭思考时附带的兼容参数。
+
+        常见 OpenAI 兼容网关分别使用 ``enable_thinking``（Qwen/DashScope）
+        或 ``chat_template_kwargs.enable_thinking``（vLLM），两个都带上以覆盖
+        不同实现；不支持的网关通常会忽略未知字段。
+        """
+        if not self.disable_thinking:
+            return {}
+        return {
+            "enable_thinking": False,
+            "chat_template_kwargs": {"enable_thinking": False},
+        }
 
     def _get_client(self):
         if self._client is None:
@@ -55,6 +76,7 @@ class OpenAIProvider(BaseProvider):
                 {"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt},
             ],
+            **self._thinking_body(),
         }
         headers = {
             "Authorization": f"Bearer {self.api_key}",
@@ -96,6 +118,7 @@ class OpenAIProvider(BaseProvider):
                     {"role": "system", "content": system_prompt},
                     {"role": "user", "content": user_prompt},
                 ],
+                extra_body=self._thinking_body() or None,
             )
             choice = response.choices[0] if response.choices else None
             content = choice.message.content if choice else ""
@@ -154,6 +177,7 @@ class OpenAIProvider(BaseProvider):
                     {"role": "user", "content": user_prompt},
                 ],
                 stream=True,
+                extra_body=self._thinking_body() or None,
             )
             finish_reason = ""
             async for chunk in stream:
@@ -174,7 +198,8 @@ class OpenAIProvider(BaseProvider):
                     or getattr(delta, "reasoning", None)
                 ) if delta else None
                 if reasoning:
-                    yield LLMStreamEvent(type="thinking", text=reasoning)
+                    if not self.disable_thinking:
+                        yield LLMStreamEvent(type="thinking", text=reasoning)
                 text = getattr(delta, "content", None) if delta else None
                 if text:
                     emitted = True

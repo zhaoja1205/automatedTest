@@ -14,8 +14,9 @@ import os
 import re
 import shlex
 import time
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Optional, Tuple
+from typing import List, Optional, Tuple
 from app.core.test_case import TestCase, TestResult
 from app.core.command_parser import CommandParser
 from app.core.expected_parser import ExpectedResultParser
@@ -119,6 +120,24 @@ _PIXFMT_PATTERN = re.compile(
     re.IGNORECASE,
 )
 
+# 一条 YUV 标注：cam<序号>：（宽x高[, 像素格式]）
+#   不带序号：yuv图（1920x1536）             —— 作用于该用例所有 .yuv
+#   带序号：  cam0：（1920x1080, uyvy）      —— 只作用于文件名含 cam_0 的 .yuv
+#            cam1：（1920x1536, nv12）
+# 序号即文件名 ``<前缀>_cam_<序号>_out_<n>.yuv`` 里的 cam 序号，从 0 开始。
+# 同时兼容旧的 ``yuv图0（...）`` 写法；冒号可省略。
+_YUV_ANNOTATION_PATTERN = re.compile(
+    r'(?<![0-9A-Za-z])(?:'
+    r'(?:yuv\s*图|yuv)\s*(?:cam_)?\s*(?P<yuv_idx>\d{0,2})'
+    r'|(?:camera|cam)(?:_)?\s*(?P<cam_idx>\d{1,2})'
+    r')\s*(?:[：:]\s*)?[（(]\s*'
+    r'(?P<width>\d{3,5})\s*[xX×]\s*(?P<height>\d{3,5})\s*(?P<inner>[^)）]*)[)）]',
+    re.IGNORECASE,
+)
+
+# 文件名里的相机序号：``default_cam_10_out_0.yuv`` → 10
+_CAM_INDEX_PATTERN = re.compile(r'cam_(\d+)', re.IGNORECASE)
+
 # nvsipl_camera 交互子命令 → (等待的输出特征, 超时秒数)
 # 新增子命令只需在这里加一行，统一执行器不需要改动。
 # 测试步骤里可用「等待输出：xxx，超时N秒」覆盖本表（超时可选），
@@ -214,6 +233,16 @@ class _TerminalStreamFilter:
         return "\n".join(cleaned) + "\n"
 
 
+@dataclass
+class _YuvAnnotation:
+    """预期结果中的一条 YUV 标注。index 为 None 时作用于所有 .yuv 文件。"""
+
+    index: Optional[int]
+    width: int
+    height: int
+    pixfmt: Optional[str] = None
+
+
 def _parse_resolution_from_text(text: str) -> Optional[Tuple[int, int]]:
     """从预期结果文本中解析分辨率，如 ``（1920x1536）`` → (1920, 1536)。
 
@@ -234,6 +263,74 @@ def _parse_pixfmt_from_text(text: str) -> Optional[str]:
     if not match:
         return None
     return _PIXFMT_ALIASES[match.group(1).lower()]
+
+
+def _parse_pixfmt_in_text(text: str) -> Optional[str]:
+    """解析一段括号内文本里的像素格式（只在该标注自己的括号里找）。"""
+    match = _PIXFMT_PATTERN.search(text or "")
+    if not match:
+        return None
+    return _PIXFMT_ALIASES[match.group(1).lower()]
+
+
+def _parse_yuv_annotations(text: str) -> List[_YuvAnnotation]:
+    """解析预期结果里的全部 YUV 标注（支持多条，按出现顺序、去重）。
+
+    多条标注按序号匹配文件名里的 ``cam_<序号>``；不带序号的标注作为默认
+    标注，作用于没有命中序号的 .yuv 文件。为避免中英文对照重复计数，
+    有中文标注时只解析含中文的行（与 ExpectedResultParser 的过滤规则一致）。
+    """
+    if not text:
+        return []
+
+    def _parse_lines(lines: List[str]) -> List[_YuvAnnotation]:
+        found: List[_YuvAnnotation] = []
+        for line in lines:
+            for match in _YUV_ANNOTATION_PATTERN.finditer(line):
+                index_text = (match.group("cam_idx")
+                              or match.group("yuv_idx"))
+                annotation = _YuvAnnotation(
+                    index=int(index_text) if index_text else None,
+                    width=int(match.group("width")),
+                    height=int(match.group("height")),
+                    pixfmt=_parse_pixfmt_in_text(match.group("inner")),
+                )
+                if annotation not in found:
+                    found.append(annotation)
+        return found
+
+    lines = text.splitlines() or [text]
+    chinese_lines = [line for line in lines if re.search(r'[一-鿿]', line)]
+    annotations = _parse_lines(chinese_lines)
+    # 纯英文预期结果（没有中文行）时退化为解析全部行
+    if not annotations:
+        annotations = _parse_lines(lines)
+    return annotations
+
+
+def _parse_cam_index_from_filename(filename: str) -> Optional[int]:
+    """从 .yuv 文件名解析相机序号：``default_cam_10_out_0.yuv`` → 10。"""
+    match = _CAM_INDEX_PATTERN.search(filename or "")
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def _select_yuv_annotation(
+        annotations: List[_YuvAnnotation],
+        filename: str) -> Optional[_YuvAnnotation]:
+    """按文件名里的 cam 序号选择标注，未命中时回退到不带序号的默认标注。"""
+    if not annotations:
+        return None
+    cam_index = _parse_cam_index_from_filename(filename)
+    if cam_index is not None:
+        for annotation in annotations:
+            if annotation.index == cam_index:
+                return annotation
+    for annotation in annotations:
+        if annotation.index is None:
+            return annotation
+    return None
 
 
 class ExecutorAdapter:
@@ -554,10 +651,22 @@ class ExecutorAdapter:
 
     @staticmethod
     def _format_wait(seconds: float) -> str:
-        """把等待秒数格式化成便于阅读的文案。"""
-        if seconds >= 60 and seconds % 60 == 0:
-            return f"{int(seconds // 60)} 分钟"
-        return f"{seconds:g} 秒"
+        """把等待秒数格式化成便于阅读的文案（小时 / 分钟 / 秒可组合）。"""
+        if seconds < 60:
+            return f"{seconds:g} 秒"
+        total = seconds
+        hours = int(total // 3600)
+        rest = total - hours * 3600
+        minutes = int(rest // 60)
+        secs = rest - minutes * 60
+        parts = []
+        if hours:
+            parts.append(f"{hours} 小时")
+        if minutes:
+            parts.append(f"{minutes} 分钟")
+        if secs:
+            parts.append(f"{secs:g} 秒")
+        return " ".join(parts)
 
     async def _wait_step_delay(self, case: TestCase, step, prefix: str = ""):
         """执行步骤命令后按「等待N秒」的时长等待（可被 Stop 中断）。
@@ -605,7 +714,7 @@ class ExecutorAdapter:
                 pass
             self._terminal_pool = None
 
-    async def execute_all(self, cases: list, run_prerequisites: bool = True) -> list:
+    async def execute_all(self, cases: list) -> list:
         results = []
         selected = [c for c in cases if c.selected]
         total = len(selected)
@@ -620,7 +729,7 @@ class ExecutorAdapter:
             self._progress_case_id = case.case_id
             self._progress_case_key = case.case_key
             await self._send_progress("正在开始执行用例")
-            result = await self._execute_single(case, run_prerequisites)
+            result = await self._execute_single(case)
             results.append(result)
             await self.ws.send_case_complete(
                 case.case_id, result.status, result.match_reason,
@@ -630,7 +739,7 @@ class ExecutorAdapter:
 
         return results
 
-    async def _execute_single(self, case: TestCase, run_prerequisites: bool) -> TestResult:
+    async def _execute_single(self, case: TestCase) -> TestResult:
         result = TestResult(case_id=case.case_id, start_time=datetime.now())
 
         # NA 自动识别
@@ -651,24 +760,7 @@ class ExecutorAdapter:
             await self.ws.send_log(f"[{case.case_id}] 标记为 NA：{na_reason}", "info")
             return result
 
-        # 前置条件
-        if run_prerequisites and case.prerequisites:
-            await self._send_progress("正在执行前置条件")
-            await self.ws.send_log(f"[{case.case_id}] 执行前置条件...", "info")
-            ok, prereq_output = await self._run_prerequisites(case.prerequisites)
-            if not ok:
-                result.status = "Fail"
-                result.error_msg = "前置条件失败"
-                result.actual_output = prereq_output
-                result.end_time = datetime.now()
-                case.status = "Fail"
-                case.actual_result = "前置条件失败"
-                self._write_case_log(
-                    case, result,
-                    f"[前置条件失败]\n前置条件:\n{case.prerequisites}\n\n"
-                    f"执行记录:\n{prereq_output}\n",
-                )
-                return result
+        # 前置条件仅作为用例信息记录，不参与执行
 
         # 执行测试步骤
         await self._send_progress("正在解析测试步骤")
@@ -1265,9 +1357,6 @@ class ExecutorAdapter:
             "na_reason": "",
             "mode": "",
             "mode_label": "",
-            "prerequisites_enabled": bool(
-                getattr(self.workspace, "run_prerequisites", True)
-            ),
             "prerequisites": [],
             "steps": [],
             "unrecognized_count": 0,
@@ -1291,7 +1380,7 @@ class ExecutorAdapter:
             )
             return result
 
-        # 前置条件在执行时按 ; 拆分并原样下发（MANUAL_CONFIRM 除外）
+        # 前置条件仅用于预览展示，执行时不会下发
         for item in (case.prerequisites or "").split(";"):
             item = item.strip()
             if not item:
@@ -1354,8 +1443,7 @@ class ExecutorAdapter:
                 "nvsipl_multicast）：启动后立即返回，后续步骤继续向该终端注入"
                 "交互输入，用例结束时统一退出。")
         result["notes"].extend(notes)
-        if not result["prerequisites_enabled"]:
-            result["notes"].append("工作区已关闭「执行前置条件」，前置条件不会下发。")
+        result["notes"].append("前置条件仅用于展示，执行时不会下发。")
         if result["unrecognized_count"] > 0:
             result["notes"].append(
                 f"有 {result['unrecognized_count']} 个步骤未识别为命令，执行时会被跳过；"
@@ -1430,6 +1518,16 @@ class ExecutorAdapter:
                         notes.append("拍照文件名前缀已自动补充")
                     command = injected
                     capture_idx += 1
+                force_follow = bool(getattr(step, "force_follow", False))
+                if force_follow or CommandParser.is_follow_command(step.command):
+                    if force_follow:
+                        notes.append(
+                            "前台跟随（步骤显式标记）：输出实时显示，"
+                            "执行器不等待其结束；该终端后续步骤会跳过")
+                    else:
+                        notes.append(
+                            "前台跟随：输出实时显示，执行器不等待其结束；"
+                            "该终端后续步骤会跳过")
                 row.update(
                     action="execute", command=command,
                     notes=notes, needs_tty=needs_tty,
@@ -1449,7 +1547,11 @@ class ExecutorAdapter:
             elif step.kind == "nvsipl_input":
                 input_notes = [f"发送给 {step.terminal} 上运行的前台程序"]
                 expect_pattern = getattr(step, "expect_pattern", "")
-                if expect_pattern:
+                if not expect_pattern:
+                    input_notes.append(
+                        "默认发送后立即返回，不等待输出"
+                        "（需要等待时在步骤里写 等待输出）")
+                else:
                     shown = (
                         f"/{expect_pattern}/"
                         if getattr(step, "expect_is_regex", False)
@@ -1486,7 +1588,14 @@ class ExecutorAdapter:
                         if step.command.isdigit() else "反复起流指令"
                     )
                 if step.kind == "repeat":
-                    row["notes"].append("执行到此步骤时回跳并再执行一次")
+                    rounds_total = int(getattr(step, "repeat_count", 0) or 2)
+                    if rounds_total <= 1:
+                        row["notes"].append("重复次数为 1，执行时不会回跳")
+                    elif rounds_total == 2:
+                        row["notes"].append("执行到此步骤时回跳并再执行一次（共 2 轮）")
+                    else:
+                        row["notes"].append(
+                            f"执行到此步骤时回跳，步骤块共执行 {rounds_total} 轮")
                 else:
                     row["notes"].append("执行到此步骤时回到起流命令重新起一轮")
             else:  # skip
@@ -1571,6 +1680,22 @@ class ExecutorAdapter:
             """
             if not shell.busy and shell.pending_marker is None:
                 return True
+            if getattr(shell, "foreground_follow", False):
+                # 前台跟随命令不是交互程序：短等一下，确认它是否已经自行退出；
+                # 仍在运行就直接跳过该终端的后续命令，不白等 15 秒超时。
+                exited, exit_code, out = await shell.wait_foreground_exit(
+                    timeout=0.5)
+                await _record(label, out)
+                if exited:
+                    shell.foreground_follow = False
+                    await _log(
+                        f"[{label}] 前台跟随命令已退出: exit_code={exit_code}",
+                        "info")
+                    return True
+                await _log(
+                    f"[{label}] 前台跟随命令仍占用该终端，跳过后续命令: "
+                    f"{command}", "error")
+                return False
             timeout = self._foreground_exit_timeout(step)
             await _log(
                 f"[{label}] 前台程序仍在运行，等待其退出后再执行"
@@ -1593,7 +1718,6 @@ class ExecutorAdapter:
         pool = TerminalPool(
             self.ssh,
             work_dir=work_dir,
-            driver_export=self._driver_lib_path_export(),
             # 持久会话内 sudo -n 依赖会话级凭证缓存，建立终端时先缓存一次
             setup_commands=[self._sudo_cache_command()],
             on_log=_log,
@@ -1609,6 +1733,13 @@ class ExecutorAdapter:
                 shell = pool.get_existing(label)
                 if shell is None or not shell.busy or shell.start_failed:
                     continue
+                # 前台跟随命令没有交互菜单，发 q 只会被它忽略并白等 20 秒；
+                # 交给关闭 PTY 时的挂断信号处理。
+                if getattr(shell, "foreground_follow", False):
+                    await _log(
+                        f"[{label}] 前台跟随命令仍在运行，关闭会话时自动结束",
+                        "info")
+                    continue
                 try:
                     await shell.send("q")
                     exit_code, out = await shell.wait_exit(timeout=20)
@@ -1619,38 +1750,52 @@ class ExecutorAdapter:
                     await _log(f"[{label}] 退出前台程序失败: {exc}", "warning")
                     await shell.interrupt()
 
-        # 跟随型命令（slog2info -W、journalctl -f、tail -f …）转入后台后
-        # 记录在这里，用例结束统一结束并取回日志。
-        # 每项：(终端标签, 会话, 进程号, 板端日志路径, 原命令)
-        follow_jobs: list = []
-        follow_idx = 0
+        async def _drain_foreground_follow():
+            """把前台跟随命令尚未被读取的输出并回执行日志。
 
-        async def _stop_follow_jobs():
-            """结束后台跟随命令并取回其日志，写进该终端的日志分段。"""
-            for label, shell, pid, log_path, cmd in follow_jobs:
-                log = shlex.quote(log_path)
+            启动时 ``launch()`` 只读了 1.5 秒启动窗口，之后的输出实时走
+            PTY 并写入终端日志，但不会自动进入 ``terminal_logs``（执行日志 /
+            AI 判定输入）。收尾时一次性读取缓冲区剩余部分，避免执行日志里
+            只有一行命令回显。
+            """
+            for label in pool.labels():
+                shell = pool.get_existing(label)
+                if shell is None or not getattr(
+                        shell, "foreground_follow", False):
+                    continue
                 try:
-                    # 先结束进程组（后台作业带独立 pgid），再兜底结束组长进程
-                    await shell.run(
-                        f"kill -TERM -{pid} 2>/dev/null; "
-                        f"kill -TERM {pid} 2>/dev/null; true", timeout=5)
-                    await asyncio.sleep(0.5)
-                    await shell.run(
-                        f"kill -KILL -{pid} 2>/dev/null; true", timeout=5)
-                    # 只取回末尾 512KB，避免长时间跟随把日志/AI 输入撑爆
-                    _, out = await shell.run(
-                        f"tail -c 524288 {log} 2>/dev/null || cat {log}", timeout=20)
-                    await _record(label, f"----- [{label}] 后台日志: {cmd} -----")
+                    out = await shell.read_until(
+                        None, timeout=0.2, quiet=0.1)
+                    if not out:
+                        continue
+                    # 程序若在启动窗口之后退出，缓冲区里会带 RC 标记行；
+                    # 执行日志不需要这个内部标记。
+                    pending = shell.pending_marker
+                    if pending:
+                        out = re.sub(
+                            r'(?m)^\s*' + re.escape(pending) + r'=-?\d+\s*$',
+                            '', out)
+                    # 与后台模式一致：最多保留末尾 512KB，防止长时间刷屏
+                    if len(out) > 524288:
+                        out = "（前台跟随输出过长，仅保留末尾部分）\n" + out[-524288:]
+                    await _record(
+                        label, f"----- [{label}] 前台跟随命令输出 -----")
                     await _record(label, out)
-                    await shell.run(f"rm -f {log}", timeout=5)
+                    await _log(
+                        f"[{label}] 已收集前台跟随命令的剩余输出", "info")
                 except Exception as exc:
-                    await _log(f"[{label}] 收集后台日志失败: {exc}", "warning")
+                    await _log(
+                        f"[{label}] 收集前台跟随命令输出失败: {exc}", "warning")
 
         async def _cleanup():
-            """用例收尾：先退出前台程序，再结束后台跟随命令、取回日志，最后关会话。"""
+            """用例收尾：先收跟随输出、退出阻塞型 nvsipl，再关闭会话。
+
+            前台跟随命令不做 kill，关闭 PTY 时由板端挂断退出；
+            它的输出已经实时推送并落盘。
+            """
             try:
+                await _drain_foreground_follow()
                 await _dropdown_nvsipl_cmd()
-                await _stop_follow_jobs()
             finally:
                 await pool.close_all()
                 if self._terminal_pool is pool:
@@ -1724,10 +1869,19 @@ class ExecutorAdapter:
                     continue
 
                 if step.kind == "repeat":
-                    # 「重复2-4步骤」= 再执行一次，共 2 轮。
-                    # 计数器按指令自身位置记录，第 1 次到达时回跳块首，
-                    # 第 2 次到达时顺序越过（不再回跳），避免无限循环。
+                    # 「重复2-4步骤」默认再执行一次（共 2 轮）；
+                    # 「重复2-4步骤 10次」中的 N 为总轮数（含首次执行），
+                    # 与「反复起流N次」的语义保持一致。
+                    # 计数器按指令自身位置记录：未达到总轮数时回跳块首，
+                    # 达到后顺序越过（不再回跳），避免无限循环。
                     start_num, end_num = self._parse_repeat_range(step.command)
+                    rounds_total = int(getattr(step, "repeat_count", 0) or 2)
+                    if rounds_total <= 1:
+                        await _log(
+                            f"重复次数为 {rounds_total}，无需回跳，已按普通步骤执行",
+                            "info")
+                        pc += 1
+                        continue
                     target = self._find_pc_by_step_num(steps, start_num)
                     if target is None or target >= pc:
                         await _log(
@@ -1735,13 +1889,18 @@ class ExecutorAdapter:
                         pc += 1
                         continue
                     done = loop_rounds.get(pc, 0)
-                    if done >= 1:
+                    if done >= rounds_total - 1:
                         loop_rounds.pop(pc, None)
                         pc += 1
                         continue
                     loop_rounds[pc] = done + 1
-                    await _log(
-                        f"重复执行步骤 {start_num}-{end_num} 一次", "info")
+                    if rounds_total == 2:
+                        await _log(
+                            f"重复执行步骤 {start_num}-{end_num} 一次", "info")
+                    else:
+                        await _log(
+                            f"重复执行步骤 {start_num}-{end_num}"
+                            f"（第 {done + 2}/{rounds_total} 轮）", "info")
                     pc = target
                     continue
 
@@ -1789,33 +1948,31 @@ class ExecutorAdapter:
                     await _log(f"[{label}] 执行: {shell_cmd}", "info")
                     await _record(label, f"$ {shell_cmd}")
 
-                    if CommandParser.is_follow_command(step.command):
-                        # 跟随型命令：转后台，立刻返回；用例结束统一结束并收集日志
-                        follow_idx += 1
-                        log_path = self._follow_log_path(case, follow_idx)
-                        follow_cmd = shell_cmd
-                        # 输出重定向到文件时 grep 默认块缓冲，结束进程会丢日志；
-                        # 板端 grep 支持 --line-buffered 时注入，保证逐行落盘。
-                        if (shell.grep_supports_line_buffered
-                                and self._pipeline_uses_grep(shell_cmd)):
-                            follow_cmd = self._force_line_buffered(shell_cmd)
-                        # 启动输出里只有后台包装命令的回显，不写进日志；
-                        # 真正的输出去向板端日志文件，用例结束时统一收集。
-                        pid, _ = await shell.launch_background(
-                            follow_cmd, log_path)
-                        if pid is None:
-                            last_exit_code = -1
+                    if (bool(getattr(step, "force_follow", False))
+                            or CommandParser.is_follow_command(step.command)):
+                        # 跟随型命令：直接在前台启动，输出实时走 PTY；
+                        # 执行器只等一个很短的启动窗口就继续，不跟踪进程。
+                        start_exit, out = await shell.launch(
+                            shell_cmd, timeout=1.5)
+                        await _record(label, out)
+                        if start_exit is not None:
+                            # 启动窗口内就退出：命令不存在 / 权限不足，或
+                            # 跟随条件很快结束（如日志文件不存在）。
+                            shell.foreground_follow = False
+                            if start_exit != 0:
+                                last_exit_code = start_exit
                             await _log(
-                                f"[{label}] 后台跟随命令启动失败: {shell_cmd}",
-                                "error")
+                                f"[{label}] 前台跟随命令已退出: "
+                                f"exit_code={start_exit}", "warning")
                         else:
-                            follow_jobs.append(
-                                (label, shell, pid, log_path, shell_cmd))
+                            shell.foreground_follow = True
                             await _log(
-                                f"[{label}] 跟随型命令已转入后台（pid={pid}），"
-                                f"用例结束时统一结束并收集日志: {shell_cmd}",
+                                f"[{label}] 前台跟随命令已启动，输出实时显示；"
+                                f"执行器不等待其结束，该终端后续步骤将跳过",
                                 "info")
                     elif blocking:
+                        # 该终端可能刚结束前台跟随；即将启动 nvsipl，恢复交互语义
+                        shell.foreground_follow = False
                         # 阻塞型前台程序：启动后立即返回，后续步骤继续注入交互
                         start_exit, out = await shell.launch(
                             shell_cmd, timeout=25,
@@ -1866,9 +2023,21 @@ class ExecutorAdapter:
                         await self._wait_step_delay(case, step)
                         pc += 1
                         continue
+                    if getattr(shell, "foreground_follow", False):
+                        # 前台跟随命令没有交互菜单，输入会被它当普通 stdin
+                        # 吞掉或忽略；直接跳过，避免误发到 slog2info/tail。
+                        await _log(
+                            f"[{label}] 前台跟随命令占用该终端，"
+                            f"跳过交互输入: {step.command}", "warning")
+                        await self._wait_step_delay(case, step)
+                        pc += 1
+                        continue
                     sub_cmds = [
                         s.strip() for s in step.command.split(";") if s.strip()
                     ]
+                    # 默认所有交互输入发送后只收一小段输出就继续；
+                    # 只有步骤里显式写了「等待输出」时才按特征输出/超时阻塞。
+                    wait_for_output = bool(getattr(step, "expect_pattern", ""))
                     for sub_index, sub_cmd in enumerate(sub_cmds):
                         await self._send_progress(self._step_progress_message(
                             "正在发送交互输入", index, total, sub_cmd))
@@ -1929,14 +2098,24 @@ class ExecutorAdapter:
                                     f"{marker_re}|{pattern}"
                                     if pattern else marker_re)
                             await shell.send(sub_cmd)
-                            out = await self._with_wait_countdown(
-                                shell.read_until(
-                                    wait_pattern, timeout=timeout_sec,
-                                    quiet=None if pattern else 1.0),
-                                timeout_sec,
-                                f"[{label}] 正在等待输出（最多 "
-                                f"{self._format_wait(timeout_sec)}）",
-                            )
+                            if not wait_for_output:
+                                # 默认：只收极短的一段输出（约 0.2 秒静默即返回），
+                                # 用来捕获立即打印的内容和前台程序的退出标记；
+                                # 输出未读完的部分会留给后续步骤读取，不会丢。
+                                out = await shell.read_until(
+                                    wait_pattern, timeout=0.5, quiet=0.2)
+                                await _log(
+                                    f"[{label}] 已发送（不等待输出，继续下一步）",
+                                    "info")
+                            else:
+                                out = await self._with_wait_countdown(
+                                    shell.read_until(
+                                        wait_pattern, timeout=timeout_sec,
+                                        quiet=None if pattern else 1.0),
+                                    timeout_sec,
+                                    f"[{label}] 正在等待输出（最多 "
+                                    f"{self._format_wait(timeout_sec)}）",
+                                )
                             exited = (
                                 re.search(re.escape(pending) + r"=(-?\d+)", out)
                                 if pending else None)
@@ -1961,7 +2140,7 @@ class ExecutorAdapter:
                         if key == "gc":
                             if _has_real_fps(out):
                                 await _log(f"[{label}] 出帧正常", "info")
-                            else:
+                            elif wait_for_output:
                                 await _log(
                                     f"[{label}] gc 后未检测到帧率输出", "warning")
                     await self._wait_step_delay(case, step)
@@ -2364,34 +2543,6 @@ class ExecutorAdapter:
             max_len = 500
         return summary[:max_len]
 
-    def _driver_lib_path_export(self) -> str:
-        """根据工作区配置生成 LD_LIBRARY_PATH 的 export 语句。
-
-        生成：export LD_LIBRARY_PATH="<驱动目录>${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
-        未配置驱动存放路径时返回空串。
-        """
-        if not self.workspace:
-            return ""
-        driver_path = getattr(self.workspace, "driver_path", "")
-        if not driver_path:
-            return ""
-        driver_path = driver_path.rstrip("/")
-        return (
-            f'export LD_LIBRARY_PATH="'
-            f'{driver_path}${{LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}}"'
-        )
-
-    def _apply_driver_lib_path(self, cmd: str) -> str:
-        """给命令前置驱动库搜索路径（LD_LIBRARY_PATH）。
-
-        export 在同一个 shell 中执行，驱动目录会追加到 LD_LIBRARY_PATH 之前，
-        保证板端优先加载配置目录下的 .so。
-        """
-        export = self._driver_lib_path_export()
-        if not export:
-            return cmd
-        return f"{export} && {cmd}"
-
     def _apply_nito_override(self, cmd: str) -> str:
         """如果启用了 nito 路径覆盖，替换命令中的 --nito 参数路径。
 
@@ -2587,35 +2738,6 @@ class ExecutorAdapter:
             if self._stop:
                 return (-1, "", "执行被用户中止")
             raise
-
-    async def _run_prerequisites(self, prereq: str) -> Tuple[bool, str]:
-        """执行前置条件，返回 (是否通过, 执行记录)。
-
-        支持 ``MANUAL_CONFIRM <说明>`` 触发人工确认，其余按命令执行。
-        兼容用 ``;`` 分隔的多条命令。
-        """
-        outputs: list[str] = []
-        cmds = [c.strip() for c in prereq.split(";") if c.strip()]
-        for idx, cmd in enumerate(cmds, 1):
-            if cmd.startswith(CommandParser.MANUAL_CONFIRM_PREFIX):
-                desc = cmd.replace(CommandParser.MANUAL_CONFIRM_PREFIX, "").strip()
-                ok = await self.ws.request_manual_confirm(desc)
-                outputs.append(f"[人工确认] {desc}: {'通过' if ok else '未通过'}")
-                if not ok:
-                    return False, "\n".join(outputs)
-            else:
-                await self._send_progress(self._step_progress_message(
-                    "正在执行前置条件", idx, len(cmds), cmd))
-                cmd = self._apply_driver_lib_path(cmd)
-                await self.ws.send_log(f"前置条件执行: {cmd}", "info")
-                exit_code, stdout, stderr = await self._ssh_execute(cmd, timeout=60)
-                outputs.append(
-                    f"$ {cmd}\n{stdout or ''}{stderr or ''}\nexit_code={exit_code}"
-                )
-                if exit_code != 0:
-                    await self.ws.send_log(f"前置条件失败: {cmd} (exit={exit_code})", "error")
-                    return False, "\n".join(outputs)
-        return True, "\n".join(outputs)
 
     def _image_storage_path(self) -> str:
         """返回工作区配置的板端图片存储目录（未启用时为空）。"""
@@ -2895,9 +3017,11 @@ class ExecutorAdapter:
                                   expected_text: str = "") -> list:
         """把已下载到本机的 .yuv 首帧转成同名 .png。
 
-        分辨率优先取预期结果中的标注（如 ``yuv图（1920x1536）``），
-        取不到时按文件大小推断；像素格式取括号内标注（如 ``, uyvy``），
-        未标注时自动识别，标注格式转换失败会回退自动识别。
+        支持多条标注并按文件名 ``cam_<序号>`` 匹配：
+        ``cam0：（1920x1080, uyvy）``、``cam1：（1920x1536）`` 分别作用于
+        ``*_cam_0_*.yuv`` / ``*_cam_1_*.yuv``；不带序号的标注作为默认，
+        作用于未命中序号的 .yuv。分辨率取标注，取不到时按文件大小推断；
+        像素格式取标注，未标注时自动识别，标注格式转换失败会回退自动识别。
         转换模块不可用时只告警，不影响用例判定。
         转换结果只通过 WebSocket 实时日志反馈，不再写入用例日志。
         """
@@ -2912,11 +3036,29 @@ class ExecutorAdapter:
             await self.ws.send_log(f"[{case_id}] {msg}", "warning")
             return [msg]
 
-        resolution = _parse_resolution_from_text(expected_text)
-        pixfmt = _parse_pixfmt_from_text(expected_text)
-        if pixfmt:
+        annotations = _parse_yuv_annotations(expected_text)
+        if not annotations:
+            # 兼容旧写法：预期结果里直接写分辨率括号、没有「yuv图」前缀
+            legacy_resolution = _parse_resolution_from_text(expected_text)
+            if legacy_resolution:
+                annotations = [_YuvAnnotation(
+                    index=None,
+                    width=legacy_resolution[0],
+                    height=legacy_resolution[1],
+                    pixfmt=_parse_pixfmt_from_text(expected_text),
+                )]
+        if annotations:
+            indexed = [a for a in annotations if a.index is not None]
+            summary = "; ".join(
+                (f"cam_{a.index}" if a.index is not None else "默认")
+                + f" -> {a.width}x{a.height}"
+                + (f" {a.pixfmt}" if a.pixfmt else "")
+                for a in annotations
+            )
             await self.ws.send_log(
-                f"[{case_id}] 按预期结果指定像素格式 {pixfmt} 转换 YUV->PNG", "info")
+                f"[{case_id}] 按预期结果 YUV 标注转换（{summary}）"
+                + ("，按文件名 cam_<序号> 匹配" if indexed else ""),
+                "info")
         loop = asyncio.get_event_loop()
 
         def _convert_all():
@@ -2924,29 +3066,34 @@ class ExecutorAdapter:
             errors: list = []
             fallbacks: list = []
             for path in yuv_files:
+                filename = os.path.basename(path)
+                annotation = _select_yuv_annotation(annotations, filename)
+                resolution = ((annotation.width, annotation.height)
+                              if annotation else None)
+                pixfmt = annotation.pixfmt if annotation else None
                 width, height = (resolution
                                  or yuv2img.infer_resolution(path, pixfmt=pixfmt or "auto")
                                  or (0, 0))
                 if not width or not height:
                     errors.append(
-                        f"{os.path.basename(path)}: 无法确定分辨率，已跳过 PNG 转换")
+                        f"{filename}: 无法确定分辨率，已跳过 PNG 转换")
                     continue
                 try:
                     outputs.append(yuv2img.convert_frame_to_png(
                         path, width, height, frame=0, pixfmt=pixfmt or "auto"))
                 except Exception as exc:
                     if not pixfmt:
-                        errors.append(f"{os.path.basename(path)}: {exc}")
+                        errors.append(f"{filename}: {exc}")
                         continue
                     # 标注格式与实际数据不符时回退自动识别，保证仍能出图
                     try:
                         outputs.append(yuv2img.convert_frame_to_png(
                             path, width, height, frame=0))
                         fallbacks.append(
-                            f"{os.path.basename(path)}: 按 {pixfmt} 转换失败（{exc}），"
+                            f"{filename}: 按 {pixfmt} 转换失败（{exc}），"
                             f"已改用自动识别")
                     except Exception as exc2:
-                        errors.append(f"{os.path.basename(path)}: {exc2}")
+                        errors.append(f"{filename}: {exc2}")
             return outputs, errors, fallbacks
 
         try:

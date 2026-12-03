@@ -79,6 +79,35 @@ def test_exec_instruction_subcommand_without_id_still_shell_command():
     assert steps[0].command == "ls /tmp"
 
 
+def test_more_explicit_prefixes_are_trusted():
+    """输入 / 运行 / 敲入 / 键入及「以下命令」等变体都按显式引导处理。"""
+    for text, expected in (
+        ("1、输入命令：ls -l /root", "ls -l /root"),
+        ("1、输入以下命令：reboot", "reboot"),
+        ("1、输入如下指令：pwd", "pwd"),
+        ("1、运行命令：mkdir -p /tmp/test", "mkdir -p /tmp/test"),
+        ("1、运行以下命令：sudo chmod +x /root/run.sh",
+         "sudo chmod +x /root/run.sh"),
+        ("1、敲入命令：cat /proc/version", "cat /proc/version"),
+        ("1、键入指令：i2ctransfer -f -y 30 w2@0x36 0x30 0x1a",
+         "i2ctransfer -f -y 30 w2@0x36 0x30 0x1a"),
+        ("1、依次执行以下 shell 命令：ls -l /root", "ls -l /root"),
+        ("1、执行下列命令：ls /tmp", "ls /tmp"),
+        ("1、执行下面的命令：echo hi", "echo hi"),
+    ):
+        steps = CommandParser.parse(text)
+        assert len(steps) == 1, text
+        assert steps[0].kind == "command", text
+        assert steps[0].command == expected, text
+
+
+def test_input_prefix_with_shell_command_is_not_nvsipl_input():
+    # 「输入以下命令：ls …」按 shell 命令执行，不走交互输入
+    steps = CommandParser.parse("1、输入以下命令：ls -l /root")
+    assert steps[0].kind == "command"
+    assert steps[0].command == "ls -l /root"
+
+
 def test_multi_subcommand_list_not_truncated_by_exec_occasion():
     # 「执行dl 0, dl 2, dl 3」仍要完整提取，不能只留第一条
     steps = CommandParser.parse("1、执行dl 0, dl 2, dl 3")

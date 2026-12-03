@@ -37,6 +37,47 @@ def test_extract_wait_seconds_supports_hours():
     assert timeout == 7200.0
 
 
+def test_extract_wait_seconds_supports_combined_durations():
+    # 「等待1小时30分钟」这类组合时长按段累加
+    assert CommandParser.extract_wait_seconds("等待1小时30分钟") == 5400.0
+    assert CommandParser.extract_wait_seconds("等待 1 小时 30 分钟") == 5400.0
+    assert CommandParser.extract_wait_seconds("等待1小时、30分钟") == 5400.0
+    assert CommandParser.extract_wait_seconds("等待1h30m") == 5400.0
+    assert CommandParser.extract_wait_seconds("wait 1h 30m") == 5400.0
+    assert CommandParser.extract_wait_seconds("等待2分30秒") == 150.0
+    assert CommandParser.extract_wait_seconds("等待1.5小时30分钟") == 7200.0
+    # 超长时间仍受上限保护（24 小时）
+    assert CommandParser.extract_wait_seconds("等待100小时30分钟") == 86400.0
+    # 组合时长后跟说明文字时仍能提取，但不视为纯等待步骤
+    assert CommandParser.extract_wait_seconds("等待30秒后查看输出") == 30.0
+    assert not CommandParser.is_wait_only_step("等待30秒后查看输出")
+
+
+def test_combined_duration_wait_step_and_command_tail():
+    steps = CommandParser.parse("1. 等待1小时30分钟")
+    assert steps[0].kind == "wait"
+    assert steps[0].wait_seconds == 5400.0
+
+    steps = CommandParser.parse(
+        "1. 执行命令：./nvsipl_camera -c cfg -m 0 等待1小时30分钟"
+    )
+    assert steps[0].kind == "command"
+    # 等待文本整段从命令里剔除，不残留「30分钟」
+    assert steps[0].command == "./nvsipl_camera -c cfg -m 0"
+    assert steps[0].wait_seconds == 5400.0
+
+
+def test_timeout_supports_combined_duration():
+    _, _, timeout = CommandParser.extract_nvsipl_expect(
+        "输入 gc 0，等待输出：Frame rate，超时1小时30分钟"
+    )
+    assert timeout == 5400.0
+    _, _, timeout = CommandParser.extract_nvsipl_expect(
+        "输入 gc 0，等待输出：Frame rate，超时1分30秒"
+    )
+    assert timeout == 90.0
+
+
 def test_wait_only_step_becomes_wait_kind():
     steps = CommandParser.parse("1. 等待3秒")
     assert len(steps) == 1

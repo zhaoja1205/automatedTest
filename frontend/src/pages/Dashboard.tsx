@@ -1425,6 +1425,14 @@ export default function Dashboard() {
                       aiStatus.includes('review') ? '#2f54eb' : undefined
         const logText = parsed.valid ? parsed.logText : extractLogText(record.remarks)
         const hasLog = !!(logText || record.log_file)
+        const status = (record.status || '').toUpperCase()
+        const hasResult = !!(
+          record.actual_result?.trim() || record.log_file || record.judgment?.trim()
+        )
+        const canRejudge = hasResult
+          && !['', 'NT', 'NA', 'RUNNING'].includes(status)
+        const rejudgeKey = record.case_key
+          || `${record.source_sheet}:${record.row_number}:${record.case_id}`
 
         return (
           <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4 }}>
@@ -1467,6 +1475,20 @@ export default function Dashboard() {
                 />
               </span>
             </Tooltip>
+            {canRejudge && (
+              <Tooltip title="重新判定">
+                <span style={{ display: 'inline-flex', flexShrink: 0 }}>
+                  <Button
+                    type="text"
+                    size="small"
+                    icon={<ReloadOutlined />}
+                    loading={rejudgingCaseKey === rejudgeKey}
+                    onClick={() => handleRejudge(record)}
+                    style={{ padding: '0 2px', color: '#2f54eb' }}
+                  />
+                </span>
+              </Tooltip>
+            )}
             {canShowCaseImages(record.expected_result, imageAvailability[record.case_key]) && (
               <Tooltip title="查看生成的 YUV 图（PNG）">
                 <span style={{ display: 'inline-flex', flexShrink: 0 }}>
@@ -1481,48 +1503,6 @@ export default function Dashboard() {
               </Tooltip>
             )}
           </div>
-        )
-      },
-    },
-    {
-      title: '操作', key: 'actions', width: 120, fixed: 'right' as const,
-      render: (_: unknown, record: TestCase) => {
-        const status = (record.status || '').toUpperCase()
-        const canAnalyze = status === 'FAIL' || status === 'REVIEW'
-        const hasResult = !!(
-          record.actual_result?.trim() || record.log_file || record.judgment?.trim()
-        )
-        const canRejudge = hasResult
-          && !['', 'NT', 'NA', 'RUNNING'].includes(status)
-        const caseKey = record.case_key || record.case_id
-        const rejudgeKey = record.case_key
-          || `${record.source_sheet}:${record.row_number}:${record.case_id}`
-        const hasCache = !!aiAnalysisCache[caseKey]
-        if (!canAnalyze && !canRejudge) return null
-        return (
-          <Space direction="vertical" size={0}>
-            {canAnalyze && (
-              <Button
-                type="link"
-                size="small"
-                icon={hasCache ? <BulbOutlined style={{ color: '#2f54eb' }} /> : <ExperimentOutlined />}
-                onClick={() => handleAIAnalyze(record)}
-              >
-                {hasCache ? '查看' : 'AI分析'}
-              </Button>
-            )}
-            {canRejudge && (
-              <Button
-                type="link"
-                size="small"
-                icon={<ReloadOutlined />}
-                loading={rejudgingCaseKey === rejudgeKey}
-                onClick={() => handleRejudge(record)}
-              >
-                重新判定
-              </Button>
-            )}
-          </Space>
         )
       },
     },

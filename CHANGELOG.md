@@ -7,6 +7,260 @@
 
 ---
 
+## [未发布] — 2026-12-03 — 推送文件页支持一键全选
+
+### 新增 — 推送前可快速选择要推送的文件
+
+- **`frontend/src/pages/FilePushPage.tsx`** — 扫描出的文件树上方新增「全选」「取消全选」按钮：全选勾选所有匹配文件并加入下方推送列表（保留已配置的板端路径与 sudo 设置），取消全选清空勾选与推送列表
+- **`frontend/src/pages/FilePushPage.tsx`** — 下方推送列表新增「推送」勾选列（表头可一键全选/全不选）：取消勾选的文件仍保留在列表中但不会参与本次推送；推送前的路径/sudo 校验只针对勾选的文件，标题与按钮按实际待推送数量显示
+- **`frontend/src/pages/FilePushPage.tsx`** — 在树上取消勾选再重新勾选时，恢复该文件之前填好的板端目标路径、sudo 与推送标记（配置缓存同步持久化到 localStorage）；只有点击列表行的删除按钮才清掉缓存
+
+---
+
+## [未发布] — 2026-12-03 — YUV 预期标注支持多路（按 cam 序号匹配）
+
+### 新增 — 同一用例可为不同相机分别标注 YUV 分辨率与像素格式
+
+- **`backend/app/core/executor_adapter.py`** — 预期结果支持多条 YUV 标注，格式为 `cam0：（1920x1080, uyvy）`、`cam1：（1920x1536, nv12）`；按 .yuv 文件名里的 `cam_<序号>`（从 0 开始，如 `default_cam_10_out_0.yuv`）匹配对应标注；不带序号的 `yuv图（...）` 作为默认标注，未命中序号时回退；兼容旧写法，像素格式只取该条标注自己括号内的内容
+- **`backend/tests/test_yuv_annotations.py`** — 新增多条标注解析、cam 序号匹配、默认标注回退、中英文对照去重等用例
+- **`frontend/src/components/manual/YuvCaptureManual.tsx`** — 说明书补充多条标注写法与 cam 序号匹配规则
+
+---
+
+## [未发布] — 2026-12-03 — 跳板机模式推送文件改用 SFTP
+
+### 修复 — 跳板机模式下 PC 向板端推送文件失败（本机缺少 sshpass）
+
+- **`backend/app/core/ssh_manager.py`** — 新增 `upload_file()`：优先复用已建立的 Paramiko 连接走 SFTP，直连/跳板机模式均不再依赖 `sshpass`；连接不可用（OpenSSH 回退）或板端未启用 SFTP 时自动回退 scp，保留原有 ProxyCommand 双密码逻辑；支持目录递归上传
+- **`backend/app/api/routes.py`** — `/files/push-tree`、`/files/push-local`、`/files/push` 的上传改走 `upload_file()`；同时给板端 `mkdir -p` 的路径加引号，避免含空格/特殊字符时失败
+- **`backend/tests/test_scp_transfer.py`** — 补充 SFTP 优先上传、目录递归上传与 scp 回退用例
+
+---
+
+## [未发布] — 2026-12-01 — 新增内置说明书页面（YUV 抓图条目）
+
+### 新增 — 说明书页面，YUV 抓图作为一个条目
+
+- **`frontend/src/pages/ManualPage.tsx`** — 新增「说明书」页面，按条目用 Tab 承载内容；当前只有「YUV 抓图」一项，后续追加条目只需在 `ENTRY_ITEMS` 里加一项
+- **`frontend/src/components/manual/YuvCaptureManual.tsx`** — YUV 抓图条目只保留两块内容：「使用方法」（开启下载、预期结果尺寸/格式写法与别名表、两处看图入口与本地路径）和「注意事项」（支持的格式范围、422 无法区分 UYVY、自定义分辨率必须标注、多文件共用标注、标注回退、下载后才清理板端等 6 条）；不再包含快速开始的默认行为清单、整体流程、自动识别规则细节、多帧误判与只转首帧、色彩范围、NV21/YV12 顺序、板端抓图说明、常见问题排查表和对应代码位置，也不含命令行工具 `yuv2img.py` 的参数与示例
+- **`frontend/src/App.tsx`** — 注册路由 `/docs/manual`
+- **`frontend/src/components/Layout.tsx`** — 「软件测试」侧边栏新增「说明书」入口与选中态映射
+
+---
+
+## [未发布] — 2026-11-30 — 跟随型命令改为前台启动
+
+### 变更 — slog2info -W / journalctl -f / tail -f 前台输出、执行器立即返回
+
+- **`backend/app/core/executor_adapter.py`** — 跟随型命令不再转后台、重定向日志文件或收尾 kill/tail，改用 `shell.launch()` 前台启动；执行器只等 1.5 秒启动窗口就继续下一步，输出实时走 PTY 并落盘到终端日志
+- **`backend/app/core/executor_adapter.py`** — 用例收尾只关闭会话，不再结束跟随进程或回收 `/tmp/at_follow_*.log`；关闭 PTY 时由板端挂断信号结束进程
+- **`backend/app/core/executor_adapter.py`** — 该终端被前台跟随命令占用时，后续普通命令快速跳过（不再白等 15 秒），nvsipl 交互输入也直接跳过；收尾 q 不再发给前台跟随命令
+- **`backend/app/core/executor_adapter.py`** — 用例收尾时把前台跟随命令尚未读取的输出一次性并入执行日志（最多保留末尾 512KB），解决执行日志只有一行命令回显、实时终端日志却完整的问题
+- **`backend/app/core/terminal_session.py`** — `PersistentShell` 新增 `foreground_follow` 状态，区分前台跟随与阻塞型 nvsipl
+- **注意** — 前台跟随命令会占住所在终端，后续步骤应使用其他终端，或把该命令放在该终端的最后一步
+
+---
+
+## [未发布] — 2026-11-30 — 命令显式前缀扩充
+
+### 新增 — 支持「输入命令：」「运行以下命令：」等显式前缀
+
+- **`backend/app/core/command_parser.py`** — 显式引导正则改为「执行/运行/输入/敲入/键入 + 可选（依次/以下/如下/下列/下面/的/shell）+ 命令/指令 + 冒号」，新增 `输入命令：`、`输入以下命令：`、`输入指令：`、`运行命令：`、`运行以下命令：`、`敲入命令：`、`键入命令：`、`依次执行以下 shell 命令：` 等写法，冒号后内容无条件按命令下发
+- **`frontend/src/components/TestStepRulesModal.tsx`** — 规则弹窗「始终信任的前缀」清单同步扩充
+- **`docs/TEST_CASE_WRITING_RULES.md`** — 前缀表补充新增写法
+- **`backend/tests/test_exec_instruction.py`** — 新增各前缀变体与输入前缀的解析测试
+
+---
+
+## [未发布] — 2026-11-30 — 交互输入支持「不等待 / 立即返回」
+
+### 变更 — nvsipl 交互输入默认不等待输出
+
+- **`backend/app/core/executor_adapter.py`** — 所有 nvsipl 交互输入默认发送后只收集约 0.2 秒静默输出（上限 0.5 秒）就继续下一步；只有步骤里显式写 `等待输出` 时才按特征输出/超时阻塞；仍检测前台程序中途退出，`q` 仍等待退出；命令预览标注默认不等待
+- **`backend/app/core/command_parser.py`** — 「不等待 / 无需等待 / 立即返回 / 直接返回」仍可识别（`CommandStep.no_wait`），但默认行为已是立即返回；标记不会混入发给板端的输入文本
+- **`frontend/src/components/TestStepRulesModal.tsx`** — 规则弹窗改为「默认不等待，需要时显式写 `等待输出`」
+- **`docs/TEST_CASE_WRITING_RULES.md`** / **`docs/user-guide.html`** — 同步默认行为与显式等待写法
+- **`backend/tests/test_nvsipl_expect.py`** — 新增标记解析、默认值与预览说明的测试
+
+---
+
+## [未发布] — 2026-11-30 — 「重复步骤1-3」范围写法与次数支持
+
+### 新增 — 重复指令支持「重复步骤N-M」与「重复1-4步骤 10次」
+
+- **`backend/app/core/command_parser.py`** — 重复范围正则允许「重复」与数字之间出现「步骤」，`重复步骤1-3` 现在解析为 `1-3`（此前被单步规则捕获为 `1-1`）；`CommandStep` 新增 `repeat_count`，末尾 `N次` 按总轮数解析
+- **`backend/app/core/executor_adapter.py`** — 重复指令按总轮数回跳执行（N 次 = 含首次执行共 N 轮，与「反复起流N次」一致）；未写次数保持旧行为 2 轮；命令预览显示实际轮数
+- **`frontend/src/components/TestStepRulesModal.tsx`** — 规则弹窗支持写法补充 `重复步骤1-3` 与次数写法，旧警告改为「带范围必须写数字范围」提示
+- **`docs/TEST_CASE_WRITING_RULES.md`** / **`docs/user-guide.html`** — 支持写法表与示例补充次数写法，修正重复指令的模式与序号说明
+- **`backend/app/ai/prompts/step_rewrite.py`** — AI 重写提示词同步允许该写法与次数，原文没有次数时不补充
+- **`backend/tests/test_step_repeat.py`** — 新增重复指令范围/单步/次数解析与预览轮数的测试
+
+---
+
+## [未发布] — 2026-11-30 — 等待时间支持组合时长
+
+### 新增 — 「等待1小时30分钟」这类组合等待写法
+
+- **`backend/app/core/command_parser.py`** — `_WAIT_UNIT_PATTERN` 支持一个引导词后跟多段「数值 + 单位」（如 `等待1小时30分钟`、`等待2分30秒`、`wait 1h 30m`），各段累加；新增 `_sum_duration_text` 统一换算；`超时` 配置同样支持组合时长
+- **`backend/app/core/executor_adapter.py`** — `_format_wait` 按「小时 / 分钟 / 秒」组合展示，如 `5400` 秒显示为「1 小时 30 分钟」
+- **`frontend/src/components/TestStepRulesModal.tsx`** — 「等待与延时」规则补充组合时长写法示例与说明
+- **`backend/app/ai/prompts/step_rewrite.py`** — AI 重写提示词补充组合时长示例，要求保持一行、不拆分
+- **`backend/tests/test_step_wait.py`** — 新增组合时长解析、等待步骤挂载、命令尾部剔除与超时组合时长的测试
+
+---
+
+## [未发布] — 2026-11-30 — 可关闭 AI 模型的 thinking
+
+### 新增 — AI 配置新增「关闭模型思考」开关
+
+- **`backend/app/core/test_case.py`** — `AIConfig` 新增 `ai_disable_thinking`（默认 `False`）；开启后减少思考型模型的 reasoning 等待时间与 token 消耗
+- **`backend/app/ai/service.py`** — 创建 Provider 时透传 `disable_thinking`，`AIService` 与 `Swe3AI` 共用该配置
+- **`backend/app/ai/providers/anthropic_provider.py`** — 开启后请求携带 `thinking={"type": "disabled"}`，流式响应中的 `thinking_delta` 不再透传前端
+- **`backend/app/ai/providers/openai_provider.py`** — 开启后在请求体附加 `enable_thinking=false` 与 `chat_template_kwargs.enable_thinking=false`（兼容 Qwen/DashScope 与 vLLM 网关），并过滤 `reasoning_content` / `reasoning` 增量
+- **`backend/app/ai/providers/ollama_provider.py`** — 开启后在 `/api/chat` 请求体附加 `think=false`，并过滤 `message.thinking`
+- **`frontend/src/types/index.ts` / `AIConfigPanel.tsx`** — 配置类型新增字段，AI 配置页新增「关闭模型思考（thinking）」开关，提示仅对支持关闭思考的模型/网关生效
+- **`backend/tests/test_ai_thinking_toggle.py`** — 新增测试：配置默认值、服务透传、Anthropic / OpenAI / Ollama 请求参数与关闭时不带参数
+
+---
+
+## [未发布] — 2026-11-30 — AI 调用全部移除结果缓存
+
+### 变更 — 每次 AI 调用都真实请求模型
+
+- **`backend/app/ai/cache.py`** — 删除文件级 `AICache` 实现；AI 调用不再读写 `runtime/ai_cache/`
+- **`backend/app/ai/service.py`** — 移除 `AICache` 实例、提示词指纹缓存键与所有 `_cache.get/set`：结果判定、失败分析（含流式）、报告、步骤解析、步骤重写、需求解析、架构映射、函数简介、Module 划分、Bug 描述、统计页文案均改为每次真实调用模型；`_from_cache`、`_cache_hits` 不再返回；`force_refresh` / `force_ai` 参数保留仅为兼容旧前端请求，不再影响行为
+- **`backend/app/core/swe3_ai.py`** — 移除函数介绍 / 流程图 / Class 图 / 时序图的独立缓存与重试前的缓存清理，每次生成都请求模型
+- **`backend/app/core/test_case.py`** — 删除 `ai_cache_ttl_hours` 配置项；`frontend/src/types/index.ts` 与 `frontend/src/components/AIConfigPanel.tsx` 同步删除「缓存有效期（小时）」输入框
+- **`backend/app/api/casegen_routes.py` / `aspice_routes.py` / `frontend`** — 移除响应字段 `_from_cache` / `_cache_hits`，并删除「缓存结果」「缓存命中」「复用缓存」等提示与类型字段
+- **`backend/tests/*`** — 更新 AI 相关测试：重复调用同输入时 provider 调用次数增加，明确验证不缓存
+
+---
+
+## [未发布] — 2026-11-30 — AI 重写测试步骤直接输出纯文本
+
+### 变更 — AI 重写步骤不再要求返回 JSON
+
+- **`backend/app/ai/prompts/step_rewrite.py`** — 输出格式改为「直接输出完整、可直接替换原步骤的步骤文本」：删除 `只输出一个 JSON 对象` 与 `输出 JSON 结构` 说明，明确禁止 JSON、markdown 代码块、开场白和末尾解释；保留步骤编号、注释行原样保留、终端标签等原有约束；user prompt 同步改为要求直接输出文本
+- **`backend/app/ai/service.py`** — 重写结果以模型原始文本为主；仅当模型仍返回旧版 `{"rewritten_steps": ...}` JSON 时兼容解包，正常纯文本输出不再解析 JSON；`summary` / `changes` 为空时前端按可选字段隐藏
+- **`backend/tests/test_ai_prompts.py`** — 新增纯文本输出测试：直接接受模型返回的步骤文本、提示词不再包含 JSON 结构要求、旧 JSON 输出仍可兼容解析
+
+---
+
+## [未发布] — 2026-11-30 — 命令后同一行中文说明被当成命令参数
+
+### 修复 — `tail -f … | grep nvsipl_camera，若本环境…` 整段被当成命令
+
+- **`backend/app/core/command_parser.py`** — 新增 `trim_inline_prose()`：命令提取后按引号外的中文标点（`，。；、！？`）、英文逗号/分号后紧跟的中文、空白后紧跟的说明引导语（`若` / `注意` / `查看` / `确认` / `说明` / `持续` 等）截断同一行内的说明文字，避免规则解析把「，若本环境将 nvsipl_camera/驱动日志转存到 syslog…」整段作为命令参数下发；引号内的中文（`grep "故障" /var/log/app.log`、`echo "开始，结束"`）原样保留；`nvsipl_input` 的数字参数行含全角逗号，不走该截断
+- **`backend/app/core/command_parser.py`** — 在 `extract_command()`、`_extract_multiline_commands()`、`_strip_decorations()`、`export/source` 分支以及 `apply_ai_parsed_steps()` 的 shell 命令结果上统一应用截断，规则解析与 AI 兜底结果保持一致
+- **`backend/tests/test_command_prose_trim.py`** — 新增测试：全角逗号/空格引导语/英文逗号分号截断、引号内中文保留、参数内英文逗号保留、多行命令逐行截断、AI 解析结果只截断 shell 命令而保留交互输入全角逗号
+
+---
+
+## [未发布] — 2026-11-27 — 单元测试报告页面与单元测试工作区配置
+
+### 新增 — 按源文件展示单元测试报告，配置测试人员与默认目录
+
+- **`backend/app/api/unit_report_routes.py`** — 新增单元测试报告路由（挂载于 `/api/casegen/unit-report`）：
+  - `POST /build`：扫描测试目录中的 `test_*.cpp`，解析每个 `TEST` / `TEST_F` 上方的 `CASE_BEGIN` / `CASE_END` 注释块（Case 序号、详细设计ID、Unit、Function、Test Suite、Test Case、测试用例设计方法、测试方法、测试先决条件、测试环境、Case Type、Priority、Test Input、Expected Result），关联用例 `doc/test_results.xml` 得到「实际输出」「判定结论」「备注」，按源文件生成用例表；缺少注释块时回退按 `TEST` 宏生成基础行并给出提示，空占位文件返回空表；测试人员与测试日期可传入，测试日期留空时取 gtest 报告文件日期，测试环境留空字段使用配置的默认环境
+  - `POST /export`：读取项目内置模板 `backend/app/templates/unit_test/单元测试用例模板.xlsx`（封面、文件修改控制、简介、Outline、覆盖率结果统计、Module 用例表）并填写数据，不再从头新建工作簿；每个源文件（包括没有测试用例的空文件）复制一张 Module 表（页签命名为 `Module<编号>_<源文件名>`，如 `Module1.1.1_demo.cpp`，超过 Excel 31 字符上限时截断；沿用模板 21 列：19 个用例字段 + 测试日志链接 + BugID），写入用例行（超过模板预留行数时复制整行 A~U 样式，未填写的单元格同样带边框）、清理多余空行；空用例文件保留一行带边框的空白数据行并生成空表，按状态填写 Total / Pass / Fail / N/A / Block / Total test cases 统计；覆盖率统计表只针对有用例的文件，按 `doc/coverage_summary.txt` 填写行 / 函数 / 分支覆盖率和命中数，并在脚注前插入多行；Outline 页「2.2 Test object」按 Module 层级填写（空测试文件也会加入）：B 列保留为合并大单元格，C 列 = 类别（Module 1），D:G = 器件（Module 1.1），H:K = Module 编号 + 源文件名（Module 1.1.x: demo.cpp），L:R = 被测函数（按行依次排列），并删除模板中多余的模块行及对应合并区域，2.3 / 2.4 说明行自动上移且恢复原行高 / 样式
+- **`frontend/src/pages/unittest/UnitTestReportPage.tsx`** — 新增单元测试报告页面：输入测试目录（默认取配置 / 上次使用目录并自动生成）、测试人员、默认测试环境与报告日期；按源文件逐张表格展示全部 19 列字段（Case 序号、详细设计ID、Unit、Function、Test Suite、Test Case、测试用例设计方法、测试方法、测试先决条件、测试环境、Case Type、Priority、Test Input、Expected Result、实际输出、判定结论、备注、测试人员、测试日期），支持关键字搜索、按判定结论筛选、显示 / 隐藏无用例文件、导出 Excel；顶部汇总源文件数、用例总数与通过 / 失败 / 跳过 / 未执行
+- **`frontend/src/pages/unittest/UnitTestConfigPage.tsx`** — 新增「单元测试配置」页面：配置测试人员（写入报告「测试人员」列）、单元测试默认目录（报告页与执行页的初始路径）、默认测试环境（用例注释未填写时兜底）；采用完整工作区配置合并保存，不影响软件测试配置
+- **`backend/app/core/test_case.py` / `frontend/src/types/index.ts`** — 工作区配置新增 `unit_test_root`（默认测试目录）与 `unit_test_environment`（默认测试环境）
+- **`frontend/src/types/unitReport.ts` / `frontend/src/api/casegenApi.ts`** — 新增报告行 / 文件 / 汇总类型，以及生成报告与导出 Excel API
+- **`frontend/src/components/Layout.tsx` / `frontend/src/App.tsx`** — 「单元测试」侧边菜单新增「单元测试报告」（`/unittest/report`）与「单元测试配置」（`/unittest/config`）及对应路由
+- **`frontend/src/pages/unittest/UnitTestRunPage.tsx`** — 没有上次使用的目录时，自动扫描工作区配置中的单元测试默认目录
+- **`backend/app/templates/unit_test/单元测试用例模板.xlsx`** — 新增项目内置单元测试报告模板（来源：`/home/tstj/下载/单元测试用例模板.xlsx`），导出报告时直接在模板的 Module 表与覆盖率统计表中填写
+- **`backend/tests/test_unit_test_report.py`** — 新增测试：CASE_BEGIN 字段解析与 gtest 结果关联、测试环境兜底、未执行 / 跳过 / 失败结论、无注释块回退、空用例文件、无 test 文件报错、模板页面保留、每个源文件复制 Module 表、模板表头 / 统计区 / 覆盖率统计填写、Outline 按 Module 层级填写（含空测试文件）与多余行删除、无测试文件生成空 Module 表、多文件时脚注合并区移动、扩充行整行边框
+
+---
+
+## [未发布] — 2026-11-27 — 单元测试执行：扫描 Module 分层、按用例运行 / 清除并可视化 doc 报告
+
+### 新增 — 单元测试执行页面
+
+- **`backend/app/api/unit_run_routes.py`** — 新增单元测试执行路由（挂载于 `/api/casegen/unit-test`）：
+  - `POST /scan`：扫描测试目录，按目录结构识别 `1_类别 / 1.1_器件 / 1.1.1_用例` 三级 Module 分层（支持直接传入单个用例目录，或用例内的 `doc/`、`build/` 等目录自动回到所属用例），返回每个用例的源文件、`test_*.cpp` 文件（含行数与是否仍为空占位）、脚本 / Makefile 状态与 `doc/` 报告摘要（用例总数、通过 / 失败 / 跳过、行 / 函数 / 分支覆盖率、未覆盖条数、lcov HTML 是否存在），以及整个目录的汇总统计
+  - `POST /run`：调用用例目录内的 `run.sh`（build + gtest + coverage），支持 `EXTRA_INCLUDES` / `EXTRA_DEFINES` 编译参数，同一用例并发运行返回 409；执行完成后返回退出码、耗时、运行日志与解析后的完整报告
+  - `POST /clear`：调用用例 `Makefile` 的 `clean` / `clean-doc` 并兜底删除残留，清除 `build/` 与 `doc/`，不影响 `mirror/` 与用例代码；返回清除日志与已清除目录
+  - `GET /report`：解析 `doc/` 下的 `test_results.xml`（套件 / 用例状态、失败信息、文件与行号）、`coverage_summary.txt`（行 / 函数 / 分支百分比）、`coverage_uut.info`（按文件与函数的覆盖明细）、`UNCOVERED_REPORT.md`（固定 Markdown 表格：序号 / 范围类型 / 文件 / 函数 / 行号 / 分支条件 / 未覆盖代码或条件 / 未覆盖原因 / 建议补充用例 / 优先级），并列出全部产物与 lcov HTML 报告地址
+  - `POST /artifact-text` / `GET /files/{token}/{path}`：doc 产物在线预览（大小与扩展名限制）与 lcov HTML 报告（含 css / 图片等静态资源）访问；测试目录以随机 token 登记，路径校验限制在登记目录内
+- **`backend/app/main.py`** — 注册单元测试执行路由；`/api/casegen/unit-test/files/` 作为静态产物服务放行 `X-Session-ID`（浏览器 `window.open` 无法携带自定义 header）
+- **`frontend/src/types/unitRun.ts` / `frontend/src/api/casegenApi.ts`** — 新增扫描 / 运行 / 清除 / 报告 / 产物预览类型与 API
+- **`frontend/src/pages/unittest/UnitTestRunPage.tsx`** — 单元测试执行页面：测试目录输入与扫描（记住上次目录并自动扫描）、左侧 Module 分层树（类别 / 器件 / 用例，节点显示通过 / 失败 / 空用例 / 无用例 / 未运行 / 缺 `run.sh` 状态，每个用例节点直接提供运行 / 清除按钮）；用例代码仍为空占位时点击运行先弹确认框（列出空文件并说明只做编译与工具链自检），避免误以为已执行过用例、右侧用例详情；自动加载报告，运行 / 清除后刷新报告与树统计；切换用例时丢弃过期报告响应
+- **`frontend/src/components/unittest/UnitCaseDetail.tsx`** — 用例详情：运行、清除（二次确认）、刷新报告、打开 lcov HTML 报告；可选 `EXTRA_INCLUDES` / `EXTRA_DEFINES` 构建参数（本地保存）；展示被测源文件、`test_*.cpp` 行数（空文件以橙色「（空）」标注）、测试目录与报告生成时间；用例代码为空时顶部给出警告提示；无报告时提示运行 `run.sh` 后生成
+- **`frontend/src/components/unittest/UnitCaseReport.tsx`** — 报告可视化：用例总数 / 通过 / 失败 / 跳过统计，行 / 函数 / 分支覆盖率进度条；「用例结果」表格（状态、用例名、套件、文件:行、耗时、失败信息）、「覆盖率明细」表格（按源文件 + 可展开的函数覆盖情况）、「未覆盖报告」表格（按固定列渲染、优先级标签、无表格时回退展示原文）、「产物与日志」表格（类型 / 大小 / 时间 / 在线预览 / 打开产物）
+- **`frontend/src/components/unittest/UnitCaseTree.tsx`** — Module 分层树组件与状态标签，每个用例节点内嵌运行 / 清除按钮（运行中 / 清除中显示 loading，缺 `run.sh` 时禁用运行，清除前二次确认）；新增 `hasNoTestCases` 判断与「空用例」「无用例」标签（报告存在但用例数为 0 时不再显示为通过），扫描后自动展开全部类别 / 器件
+- **`backend/tests/test_unit_test_run.py`** — 新增测试：三级分层与单用例目录扫描、用例摘要、gtest XML / coverage summary / lcov / UNCOVERED_REPORT 解析、`run.sh` 执行与报告返回、未扫描 / 缺脚本拒绝、清除 build 与 doc、产物预览与路径越界拒绝、空 `test_*.cpp` 识别（0 字节与含内容文件区分）
+
+---
+
+## [未发布] — 2026-11-27 — 顶部菜单重组为「软件测试」与「单元测试」
+
+### 变更 — 顶部 Header 菜单由「运行测试 / 用例生成」重组为「软件测试 / 单元测试」
+
+- **`frontend/src/components/Layout.tsx`** — 顶部菜单调整为「软件测试 / 单元测试 / 记录报告 / ASPICE 文档 / 代码分析 / AI 配置」：原「运行测试」与原「用例生成」中的「软件测试用例」「合并测试用例」合并进「软件测试」，侧边菜单依次为测试执行、执行日志、板端实时日志、软件测试用例（`/casegen`）、合并测试用例（`/casegen/merge`）、SSH 连接、工作区配置、文件清理、文件推送；「单元测试」侧边菜单为单元测试用例（`/casegen/unit`）与单元测试执行（`/unittest/run`）；点击「单元测试」默认落地到单元测试用例页，菜单选中态与激活 Tab 同步识别 `/casegen/unit`、`/unittest/*` 路径
+- **`frontend/src/pages/unittest/UnitTestRunPage.tsx`** — 新增单元测试执行页面入口，具体功能见上一节「单元测试执行」变更
+- **`frontend/src/App.tsx`** — 新增 `/unittest/run` 路由；路由注释按「软件测试模块（用例生成）」与「单元测试模块」重新分组
+
+---
+
+## [未发布] — 2026-11-27 — 单元测试用例新增测试目录模板生成
+
+### 新增 — 指定测试目录，按 Module 划分为每个源文件生成固定测试模板
+
+- **`backend/app/templates/unit_test/`** — 新增项目内置的单元测试脚手架资源：`gtest/`（GoogleTest 头文件与 `libgtest.a` / `libgtest_main.a`）、`lcov/`（覆盖率工具）各保存一份，生成测试目录时复制到目标根目录的 `tools/` 下；同时保存固定模板 `Makefile.template`、`run.sh.template`，以及仅作后续参考、不再复制的 `stubs/`（mock 控制、SIPL / NVOS / log 头文件 shadow 模板）
+- **`backend/app/api/casegen_routes.py`** — 新增 `POST /api/casegen/unit-test/generate-scaffold`：接收源码目录、用户指定的测试目录与当前三级 Module 划分，按 `1_类别 / 1.1_器件 / 1.1.1_源文件` 生成嵌套测试目录；每个源文件目录包含 `mirror/`（源文件及同目录同主文件名头文件）、`Makefile`、空白的 `test_源文件名.cpp`、`AI_PROMPT.md`、空的 `stubs/`、空的 `doc/`、`run.sh`（依次执行 build / gtest / coverage）；测试目录根另生成一份 `AI_PROMPT.md` 总览提示词。提示词写入源码项目根目录、被测文件路径、头文件查找与直接拷贝要求、stubs 建桩要求、尽可能高覆盖率要求、static 函数的 `UT_<函数名>` direct-call wrapper / `UT_Addr_*` 地址导出要求（`UNIT_TEST_ENABLED` + `LCOV_EXCL_START/STOP`），以及每个用例固定的 `CASE_BEGIN` / `CASE_END` 注释字段格式；提示词还要求 AI 在最终覆盖率分析后于 `doc/UNCOVERED_REPORT.md` 生成固定格式的未覆盖部分报告（`UNCOVERED_REPORT_BEGIN/END` 标记、固定列名：序号 / 范围类型 / 文件 / 函数 / 行号 / 分支条件 / 未覆盖代码或条件 / 未覆盖原因 / 建议补充用例 / 优先级，覆盖率 100% 时也要生成）；`Makefile` 与 `run.sh` 把 gtest XML、执行日志、覆盖率 summary / HTML 等测试产物统一写入 `doc/`；校验文件均在源码目录内、每个文件只归入一个器件、所有选中文件均已分配，测试目录不能位于源码目录内部；单次最多 300 个源文件；已存在文件一律跳过，避免覆盖后续补充的 gtest 代码或模板调整。SDK / 项目特有的头文件路径不在页面配置，构建时通过 `EXTRA_INCLUDES` / `EXTRA_DEFINES` 传入或直接修改生成的 Makefile
+- **`frontend/src/types/casegen.ts` / `frontend/src/api/casegenApi.ts`** — 新增 `UnitTestScaffoldItem` / `UnitTestScaffoldResult` 类型与 `generateUnitTestScaffold()` API，结果包含 `prompt_file` / `doc_directory`
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 向导新增第 4 步「生成测试目录」：输入测试目录路径，展示按 Module 编号展开的生成计划（每个源文件一行），未分配文件时阻止生成；生成后展示测试目录、目录数 / 新建 / 跳过文件数、内置工具复制状态、根目录 / 单文件 AI 提示词及每个源文件的目标目录；说明中注明 `AI_PROMPT.md`、`stubs/` 为空、测试产物写入 `doc/`、AI 需生成 `doc/UNCOVERED_REPORT.md` 未覆盖报告；测试目录与生成结果一并写入 sessionStorage 与草稿箱
+- **`frontend/src/utils/casegen/unitStorage.ts` / `frontend/src/components/casegen/UnitDraftBox.tsx`** — 快照新增 `testDirectory` / `scaffoldResult`，步骤数更新为 4，草稿摘要显示已生成的测试目录数量与测试目录路径
+- **`backend/tests/test_unit_test_scaffold.py`** — 新增测试：三级编号目录、mirror 源文件与同主文件名头文件、Makefile / 空白 test / 单文件与根目录 AI_PROMPT.md / 空 stubs / doc 目录 / run.sh / tools 复制、提示词包含源码路径、static direct-call wrapper 与固定字段格式、测试产物路径、重复生成不覆盖用户内容、接口生成与测试目录越界拒绝
+
+---
+
+## [未发布] — 2026-11-27 — 单元测试用例改为向导流程并新增草稿箱与自动保存
+
+### 变更 — 单元测试用例按步骤推进
+
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 页面由整页平铺改为与「软件测试用例」一致的步骤向导：`源码目录 → 被测文件 → Module 划分`，顶部 `Steps` 可点击跳转，底部提供「上一步 / 保存草稿 / 下一步（完成）」；向后跳步会校验前置条件（未扫描目录不能进入文件选择、未勾选文件不能进入 Module 划分），扫描成功后自动进入「被测文件」步骤；步骤内容按当前步骤条件渲染，扫描结果与手动调整状态在步骤间切换时保留
+
+### 新增 — 单元测试用例草稿箱
+
+- **`frontend/src/utils/casegen/unitStorage.ts`** — 新增单元测试模块的 sessionStorage 持久化：自动保存键 `casegen.unit.autosave`、草稿键 `casegen.unit.drafts`（与软件测试用例草稿相互独立）；自动保存防抖 400ms，提供 `flushUnitAutoSave()` 在页面关闭 / 切后台时立即落盘
+- **`frontend/src/components/casegen/UnitDraftBox.tsx`** — 新增单元测试专用草稿箱：保存当前完整状态（目录、扫描结果、勾选文件、三级 Module 划分与手动调整）、显示步骤 / 文件数 / 器件数与目录摘要，支持恢复、重命名、删除
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 页面启动时从 sessionStorage 恢复全部编辑状态（当前步骤、路径、扫描结果、语言筛选、搜索关键字、被测文件勾选、目录展开状态、Module 划分与 AI 划分信息），恢复后自动继续保存；任意编辑变化自动写入 sessionStorage，刷新页面不会丢失；顶部新增「草稿箱」抽屉与「清空」按钮（清空当前编辑内容并清除自动保存，不影响草稿箱）
+- **`frontend/src/types/casegen.ts`** — 新增可编辑三级划分类型 `UnitEditableDevice` / `UnitEditableCategory` / `UnitEditableDivision` 与 `UnitDivisionInfo`，供页面、存储与草稿箱共用
+
+---
+
+## [未发布] — 2026-11-27 — 用例生成拆分为软件测试用例与单元测试用例
+
+### 变更 — 现有用例生成更名为「软件测试用例」，新增「单元测试用例」入口
+
+- **`frontend/src/components/Layout.tsx`** — 用例生成模块侧边菜单「生成测试用例」改为「软件测试用例」；新增「单元测试用例」菜单项（`/casegen/unit`），菜单选中态同步识别该路径
+- **`frontend/src/pages/casegen/CaseGenPage.tsx`** — 页面标题由「生成测试用例」改为「软件测试用例」，向导步骤与用例生成逻辑保持不变
+- **`frontend/src/App.tsx`** — 新增 `/casegen/unit` 路由指向单元测试用例页面
+
+### 新增 — 单元测试用例：输入路径扫描被测源码目录
+
+- **`backend/app/api/casegen_routes.py`** — 新增 `POST /api/casegen/unit-test/source-scan`：按用户输入的后端本机路径递归扫描目录，识别 C / C++ / CUDA / Python / Java / TS 等代码文件，返回相对路径、语言、大小与行数，并按语言汇总文件数 / 行数；跳过 `.git`、`node_modules`、`build` 等依赖、构建产物与隐藏目录，限制 20 层深度与 5000 个文件（超出标记 `truncated`），单文件超过 20MB 或单次扫描读取总量超过 200MB 时不再统计行数；遍历与统计放线程池执行，不阻塞事件循环
+- **`frontend/src/types/casegen.ts` / `frontend/src/api/casegenApi.ts`** — 新增 `SourceCodeFile` / `SourceLanguageStat` / `SourceScanResult` 类型与 `scanSourceDirectory()` API
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 页面新增「被测源码目录」路径输入与「扫描目录」按钮（路径在后端机器上解析，不上传源码）；扫描后展示目录、文件数、总行数、总大小与语言分布；识别结果按文件树展示（目录显示包含的文件数，文件显示语言与行数），可勾选被测文件并显示已选文件数 / 总行数，支持「全选当前」与「清空选择」，语言筛选与路径搜索同步作用于文件树；用例生成与导出仍待后续实现
+- **`backend/tests/test_unit_source_scan.py`** — 新增测试：目录路径解析（空路径 / 不存在 / 相对路径）、代码文件识别与行数统计、依赖与构建产物及隐藏目录跳过、文件数上限截断、空目录、接口返回结构
+
+### 新增 — 单元测试用例：AI 划分三级 Module 并支持手动调整
+
+- **`backend/app/core/unit_modules.py`** — 新增固定第一级类别清单（Serializer / Deserializer / EEPROM / CameraModule / nvsipl_camera / nvsipl_multicast / PMIC）与 `normalize_division()`：把 AI 返回的类别别名归一化、去掉器件名编号前缀、同名器件合并、过滤非输入文件与重复文件，AI 漏掉或类别无法识别的文件统一进入 `unassigned_files`
+- **`backend/app/ai/prompts/unit_module_division.py`** — 新增三级划分提示词：第一级固定类别、第二级根据文件名 / 目录推断器件型号（如 cdi_imx728.c → imx728v3）、第三级原样输出文件相对路径；只传路径 / 文件名 / 语言，不传源码内容
+- **`backend/app/ai/service.py`** — 新增 `divide_unit_modules()`：调用模型输出严格 JSON，按文件清单归一化后返回；按文件数估算输出 token 预算，结果写入 AICache，`force_refresh=True` 时跳过缓存
+- **`backend/app/ai/prompts/registry.py`** — 注册 `unit_module_division` 提示词功能，可在「AI 配置 → 提示词配置」中查看 / 自定义
+- **`backend/app/api/casegen_routes.py`** — 新增 `POST /api/casegen/unit-test/divide-modules`：校验选中文件均在源码目录内（拒绝绝对路径与 `..` 越界）、过滤扫描后已失效的文件，单次最多 300 个文件；AI 未启用或调用失败时返回明确错误
+- **`frontend/src/types/casegen.ts` / `frontend/src/api/casegenApi.ts`** — 新增 `UNIT_MODULE_CATEGORIES`、三级划分结果类型与 `divideUnitModules()` API
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 勾选文件后新增「Module 划分」步骤：一键调用 AI 划分或手动创建空白划分；按 `1 / 1.1 / 1.1.1` 展示三级结构，支持重命名器件、修改器件所属第一级类别、新增 / 删除器件、文件在器件之间移动、移出到未分配、未分配文件归入器件；重新 AI 划分需确认（会覆盖手动调整）；勾选变化时自动裁剪 / 补充划分中的文件
+- **`backend/tests/test_unit_module_division.py`** — 新增测试：类别别名与器件编号归一化、重复文件 / 非法类别 / 空器件处理、AIService 调用与缓存、划分接口的路径校验与文件数上限
+- **`backend/tests/test_ai_prompts.py`** — 提示词注册表断言补充 `unit_module_division`
+
+---
+
 ## [未发布] — 2026-11-26 — 修复同一用例 ID 的日志互相覆盖
 
 ### 修复 — 只选部分用例下载时「备注」里出现其它用例的日志

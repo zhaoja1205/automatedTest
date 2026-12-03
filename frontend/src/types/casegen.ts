@@ -600,6 +600,155 @@ export const DEFAULT_FAULT_TEST_OPTIONS: FaultTestOptions = {
   requirement_id: 'PREDEV_024-R001',
 }
 
+/** 单元测试用例：扫描到的单个代码文件 */
+export interface SourceCodeFile {
+  /** 相对于被测源码目录的路径，使用 '/' 分隔 */
+  relative_path: string
+  name: string
+  extension: string
+  /** 识别出的语言，例如 C++ / Python */
+  language: string
+  /** 文件大小（字节） */
+  size: number
+  /** 行数；超过 20MB 的文件不统计，为 null */
+  line_count: number | null
+}
+
+/** 单元测试用例：按语言汇总的扫描统计 */
+export interface SourceLanguageStat {
+  language: string
+  file_count: number
+  line_count: number
+}
+
+/** 单元测试用例：源码目录扫描结果 */
+export interface SourceScanResult {
+  /** 解析后的绝对路径 */
+  path: string
+  /** 目录名 */
+  root_name: string
+  file_count: number
+  total_size: number
+  total_lines: number
+  /** 文件数超过上限时只返回前 N 个 */
+  truncated: boolean
+  files: SourceCodeFile[]
+  languages: SourceLanguageStat[]
+}
+
+/** 单元测试用例：Module 划分的第一级固定类别（顺序即展示编号） */
+export const UNIT_MODULE_CATEGORIES = [
+  'Serializer',
+  'Deserializer',
+  'EEPROM',
+  'CameraModule',
+  'nvsipl_camera',
+  'nvsipl_multicast',
+  'PMIC',
+] as const
+
+/** 单元测试用例：参与 Module 划分的文件元数据（接口返回，不含大小 / 行数） */
+export interface UnitModuleSourceFile {
+  relative_path: string
+  name: string
+  language: string
+}
+
+/** 单元测试用例：第二级器件 */
+export interface UnitModuleDevice {
+  name: string
+  files: string[]
+}
+
+/** 单元测试用例：第一级类别及其下的器件 */
+export interface UnitModuleCategory {
+  category: string
+  devices: UnitModuleDevice[]
+}
+
+/** 单元测试用例：AI 三级 Module 划分结果 */
+export interface UnitModuleDivisionResult {
+  /** 被测源码目录绝对路径 */
+  directory: string
+  /** 第一级固定类别清单 */
+  categories: string[]
+  modules: UnitModuleCategory[]
+  /** 未归属到任何器件的文件（相对路径） */
+  unassigned_files: string[]
+  /** 参与划分的文件元数据 */
+  files: UnitModuleSourceFile[]
+  /** 扫描后已不存在、未参与划分的文件 */
+  invalid_files: string[]
+  file_count: number
+  _model?: string
+  _tokens?: number
+}
+
+/** 单元测试用例：前端可编辑的 Module 器件（id 用于手动调整时稳定定位） */
+export interface UnitEditableDevice {
+  id: string
+  name: string
+  files: string[]
+}
+
+/** 单元测试用例：前端可编辑的第一级类别 */
+export interface UnitEditableCategory {
+  key: string
+  devices: UnitEditableDevice[]
+}
+
+/** 单元测试用例：前端可编辑的三级划分结构 */
+export interface UnitEditableDivision {
+  categories: UnitEditableCategory[]
+  unassigned: string[]
+}
+
+/** 单元测试用例：划分来源信息（AI 模型 / token / 已失效文件） */
+export interface UnitDivisionInfo {
+  model: string
+  tokens: number
+  invalidFiles: string[]
+}
+
+/** 单元测试用例：为单个源文件生成的测试目录信息 */
+export interface UnitTestScaffoldItem {
+  category: string
+  category_number: number
+  device: string
+  device_number: string
+  file: string
+  file_number: string
+  /** 测试目录，相对测试目录根（例如 `1_Serializer/1.1_imx728v3/1.1.1_cdi_imx728`） */
+  test_directory: string
+  /** mirror 下已复制的源文件 / 头文件（相对测试目录根） */
+  mirror_files: string[]
+  test_file: string
+  /** 交给 AI 工具的单文件提示词，相对测试目录根 */
+  prompt_file: string
+  makefile: string
+  stubs_directory: string
+  /** 测试输出产物目录（gtest XML / 日志 / 覆盖率报告），相对测试目录根 */
+  doc_directory: string
+  script: string
+}
+
+/** 单元测试用例：固定测试目录模板生成结果 */
+export interface UnitTestScaffoldResult {
+  test_directory: string
+  /** 测试目录根下的总览提示词，相对测试目录根 */
+  prompt_file: string
+  source_directory: string
+  categories: string[]
+  directory_count: number
+  file_count: number
+  tools_directory: string
+  tools_copied: boolean
+  tools_file_count: number
+  created_files: string[]
+  skipped_files: string[]
+  items: UnitTestScaffoldItem[]
+}
+
 /** 生成出的测试用例 */
 export interface GeneratedCase {
   key: string

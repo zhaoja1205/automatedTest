@@ -1,5 +1,5 @@
 /**
- * 生成测试用例 — 向导页面。
+ * 软件测试用例 — 向导页面。
  *
  * 流程：基本信息 → 平台配置 → Sensors 配置 → 功能测试配置 → 压力测试配置
  *      → 稳定性测试配置 → 故障测试配置 → 生成与预览 → 导出。
@@ -566,7 +566,7 @@ export default function CaseGenPage() {
       <Card style={{ marginBottom: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <Title level={4} style={{ marginTop: 0, marginBottom: 8 }}>生成测试用例</Title>
+            <Title level={4} style={{ marginTop: 0, marginBottom: 8 }}>软件测试用例</Title>
             <Paragraph type="secondary" style={{ marginBottom: 0 }}>
               按向导分阶段完成用例生成：填写基本信息 → 选择平台配置 → （可选）添加 Sensor 配置 → 配置功能测试 → 配置压力测试 → 配置稳定性测试 → 配置故障测试 → 预览生成的用例 → 导出 Excel。
             </Paragraph>

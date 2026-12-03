@@ -3,7 +3,7 @@
 覆盖：
 1. strategy=only_returns_or_empty 筛选：`[returns: X]` 和空的被补，手填保留
 2. AIService.generate_func_briefs：mock provider 下按 idx 回填，结果写入 briefs
-3. 缓存命中第二次调用不再打 provider
+3. 不做缓存：第二次调用仍会请求 provider
 
 这里不打真 LLM；用 monkeypatch 把 provider 替换掉。
 """
@@ -48,14 +48,10 @@ def _make_service(tmp_path):
         "ai_api_key": "fake",
         "ai_model": "fake-model",
         "ai_base_url": "http://fake.local",
-        "ai_cache_ttl_hours": 1,
     })
-    # 替换 provider + 让 cache 落到 tmp_path，隔离测试
+    # 替换 provider，测试不依赖真实网络
     fp = _FakeProvider()
     svc._provider = fp
-    # 用 tmp_path 清空的 cache 实例
-    from app.ai.cache import AICache
-    svc._cache = AICache(cache_dir=str(tmp_path), ttl_hours=1)
     return svc, fp
 
 
@@ -79,20 +75,19 @@ def test_generate_func_briefs_fills_all_targets(tmp_path):
     assert set(briefs.keys()) == {0, 1, 2}
     assert "getExposureTimeFloat" in briefs[0]
     assert "ParseExposure" in briefs[1]
-    assert resp["_cache_hits"] == 0
     assert fp.call_count == 1
 
 
-def test_generate_func_briefs_cache_hits_on_second_call(tmp_path):
-    """同样 targets 第二次调用：全走 cache，provider.call_count 不增加。"""
+def test_generate_func_briefs_does_not_cache(tmp_path):
+    """同样 targets 第二次调用仍然请求 provider（所有 AI 调用不缓存）。"""
     svc, fp = _make_service(tmp_path)
     targets = [{"idx": 0, "function": "foo", "returns": "int",
                 "params": "void", "source_path": "x.c"}]
     _ = asyncio.run(svc.generate_func_briefs(targets))
     assert fp.call_count == 1
     resp2 = asyncio.run(svc.generate_func_briefs(targets))
-    assert resp2["_cache_hits"] == 1
-    assert fp.call_count == 1  # 没再打 provider
+    assert fp.call_count == 2
+    assert resp2["briefs"][0]
 
 
 def test_generate_func_briefs_batches_large_target_list(tmp_path):

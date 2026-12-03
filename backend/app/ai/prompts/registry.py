@@ -17,6 +17,7 @@ from app.ai.prompts import (
     statistics,
     step_parse,
     step_rewrite,
+    unit_module_division,
 )
 
 
@@ -92,6 +93,12 @@ AI_PROMPT_FEATURES: List[AIPromptFeature] = [
         name="数据统计文案",
         description="根据执行数据填写「数据统计」页的基本信息、质量目标与测试总结。",
         default_prompt=statistics.SYSTEM_PROMPT,
+    ),
+    AIPromptFeature(
+        key="unit_module_division",
+        name="单元测试 Module 划分",
+        description="把选中的被测代码文件按 Serializer / Deserializer / EEPROM / CameraModule / nvsipl_camera / nvsipl_multicast / PMIC 三级结构划分 Module。",
+        default_prompt=unit_module_division.SYSTEM_PROMPT,
     ),
 ]
 

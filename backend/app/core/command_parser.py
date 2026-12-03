@@ -29,7 +29,10 @@ class CommandStep:
                  wait_seconds: float = 0.0,
                  expect_pattern: str = "",
                  expect_is_regex: bool = False,
-                 expect_timeout: Optional[float] = None):
+                 expect_timeout: Optional[float] = None,
+                 no_wait: bool = False,
+                 repeat_count: int = 0,
+                 force_follow: bool = False):
         # kind: "command" / "skip" / "wait" / "enter_dir" / "cd" / "manual" / "confirm" / "nvsipl_input" / "repeat" / "repeat_stream"
         self.kind = kind
         self.command = command
@@ -45,6 +48,14 @@ class CommandStep:
         self.expect_pattern = expect_pattern
         self.expect_is_regex = expect_is_regex
         self.expect_timeout = expect_timeout
+        # nvsipl_input 默认就是「发送后立即返回」，显式写「不等待 / 立即返回」
+        # 也识别为 True：保留该字段用于预览/日志说明；执行时是否阻塞只看
+        # expect_pattern（写了「等待输出」才等待）。
+        self.no_wait = bool(no_wait)
+        # repeat 步骤的总轮数（含首次执行）；0 表示未写次数，按旧行为共 2 轮
+        self.repeat_count = max(0, int(repeat_count or 0))
+        # 步骤显式写了「前台跟随：命令」：无视命令关键字，强制按跟随型处理
+        self.force_follow = bool(force_follow)
 
     def __repr__(self):
         return f"<CommandStep {self.kind}: {self.command or self.description}>"
@@ -109,15 +120,30 @@ class CommandParser:
         r'另一个终端|第二个终端|新终端|新开终端|另开终端|辅终端|辅助终端|其他终端'
     )
 
-    # 步骤等待：从「等待2秒」「延时1.5s」「等待1分钟」「等待1小时」等文本中提取等待时长。
+    # 步骤等待：从「等待2秒」「延时1.5s」「等待1分钟」「等待1小时30分钟」等文本中提取等待时长。
     # 不匹配 sleep，因为 sleep 本身就是可执行命令，避免与命令重复等待。
     # 上限放宽到 24 小时，兼容稳定性用例的小时级等待（仍兜底防止笔误超长）。
     MAX_WAIT_SECONDS = 86400.0
+    # 时长单位（不带外层括号，便于按需包成捕获/非捕获组）
+    _DURATION_UNIT_INNER = (
+        r'小时|钟头?|h(?:r(?:s)?|our(?:s)?)?|毫秒|ms|'
+        r'秒(?:钟)?|s(?:ec(?:ond)?s?)?|分(?:钟)?|m(?:in(?:ute)?s?)?'
+    )
+    _DURATION_UNIT = r'(?:' + _DURATION_UNIT_INNER + r')'
+    # 单个时长片段「数值 + 单位」
+    _DURATION_COMPONENT = r'\d+(?:\.\d+)?\s*' + _DURATION_UNIT
+    # 组合时长：一个引导词后可跟多个「数值 + 单位」，如「等待1小时30分钟」「wait 1h 30m」。
+    # 多段之间允许空格、英文/中文逗号或顿号分隔，也允许直接相连（1h30m）。
     _WAIT_UNIT_PATTERN = re.compile(
         r'(?:等待|延时|延迟|停留|休眠|间隔|wait(?:ing)?)\s*[：:]?\s*'
-        r'(\d+(?:\.\d+)?)\s*'
-        r'(小时|钟头?|h(?:r(?:s)?|our(?:s)?)?|毫秒|ms|秒(?:钟)?|s(?:ec(?:ond)?s?)?|分(?:钟)?|m(?:in(?:ute)?s?)?)'
-        r'(?![A-Za-z0-9])',
+        + _DURATION_COMPONENT
+        + r'(?:\s*[，,、]?\s*' + _DURATION_COMPONENT + r')*'
+        + r'(?![A-Za-z0-9])',
+        re.IGNORECASE,
+    )
+    # 「数值 + 单位」拆分（把匹配到的组合时长逐段累加）
+    _DURATION_COMPONENT_PATTERN = re.compile(
+        r'(\d+(?:\.\d+)?)\s*(' + _DURATION_UNIT_INNER + r')',
         re.IGNORECASE,
     )
     _FULLWIDTH_DIGITS = str.maketrans("０１２３４５６７８９", "0123456789")
@@ -125,14 +151,37 @@ class CommandParser:
     # nvsipl_input 步骤内的可选「等待输出 / 超时」配置：
     #   输入 gc 0，等待输出：Frame rate，超时20秒
     #   输入 al，等待输出:/Vertical|active_w/，超时10秒
+    #   超时同样支持组合时长（超时1小时30分钟）；首个数值可省略单位（按秒）。
     # 等待输出可以是普通文本（执行时转义后按正则需要匹配），也可以写成 /.../ 正则。
     _EXPECT_OUTPUT_MARKER = re.compile(r'等待输出\s*[：:]')
+
+    # nvsipl 交互输入默认发送后立即返回，下面的写法仍兼容识别
+    # （便于用例里显式表达意图）：
+    #   输入 gc 0，不等待
+    #   输入 al，立即返回
+    # 是否真的等待只看「等待输出」配置。
+    _NO_WAIT_MARKER = re.compile(
+        r'(?:不等待|无需等待|不要等待|不等输出|立即返回|直接返回|发送后返回)')
     _EXPECT_TIMEOUT_PATTERN = re.compile(
         r'(?:超时|最长等待|最多等待)\s*[：:]?\s*'
-        r'(\d+(?:\.\d+)?)\s*'
-        r'(小时|钟头?|h(?:r(?:s)?|our(?:s)?)?|毫秒|ms|秒(?:钟)?|s(?:ec(?:ond)?s?)?|分(?:钟)?|m(?:in(?:ute)?s?)?)?'
+        r'(\d+(?:\.\d+)?)\s*(' + _DURATION_UNIT_INNER + r')?'
+        r'(?:\s*[，,、]?\s*' + _DURATION_COMPONENT + r')*'
         r'(?![A-Za-z0-9])',
         re.IGNORECASE,
+    )
+
+    # 命令尾部同一行内紧跟的中文说明。
+    # 用例常写成「输入命令：tail -f /var/log/syslog | grep nvsipl_camera，若本环境…」，
+    # 命令与说明之间没有换行，提取时必须按中文标点/说明引导语截断，否则整段中文
+    # 会被当成命令参数下发。
+    # 只在引号外截断，保留命令参数里的中文（如 `grep "故障" /var/log/app.log`）。
+    _INLINE_PROSE_PUNCT = "，。；、！？"
+    _INLINE_PROSE_MARKERS = (
+        "若", "如果", "如", "注意", "注", "并", "则", "可", "需",
+        "用于", "用来", "表示", "说明", "确认", "查看", "观察", "等待",
+        "以便", "此时", "这里", "其中", "然后", "接着", "之后",
+        "以后", "再", "持续", "保持", "直到", "从而", "必须", "需要",
+        "是否",
     )
 
     # 命令提取模式（按优先级），移植自桌面版 _extract_command
@@ -140,7 +189,22 @@ class CommandParser:
     # is_valid_command 检查；后续模式为"隐式提取"，需验证是否为有效 shell 命令。
     _EXPLICIT_PATTERN_COUNT = 8  # 前 N 个模式属于显式引导
     _EXTRACT_PATTERNS = [
-        r"执行命令\s*[：:]\s*([^\n①②③④⑤]+)",
+        # 通用显式引导：执行/运行/输入/敲入/键入 + 可选的「依次 / 以下 / 的 / shell」
+        # + 命令/指令，冒号后整体按命令下发。
+        #   执行命令：ls -l /root
+        #   执行以下命令：...
+        #   依次执行以下 shell 命令：...
+        #   运行命令：...
+        #   输入命令：...
+        #   输入以下命令：...
+        #   输入指令：...
+        #   敲入命令：...
+        r"(?:执行|运行|输入|敲入|键入)\s*"
+        r"(?:依次|分别|逐个|逐条)?\s*"
+        r"(?:以下|如下|下列|下面)?\s*"
+        r"(?:的)?\s*"
+        r"(?:shell\s*)?"
+        r"(?:命令|指令)\s*[：:]\s*([^\n①②③④⑤]+)",
         # 「执行指令 ls /tmp」「执行指令：reboot」：冒号可省略，正文整体按命令下发
         # （将其后的内容整体视为命令，例如 reboot / pwd 这类不在白名单里的命令）。
         # 冒号或空白是引导语与命令体的分隔，避免把「执行指令后确认画面正常」
@@ -486,7 +550,8 @@ class CommandParser:
     def extract_wait_seconds(cls, text: str) -> float:
         """从步骤文本中提取等待秒数。
 
-        支持「等待2秒」「等待 2 秒钟」「延时1.5s」「等待1分钟」「等待1小时」「wait 2s」等写法；
+        支持「等待2秒」「等待 2 秒钟」「延时1.5s」「等待1分钟」「等待1小时」「wait 2s」，
+        以及组合时长「等待1小时30分钟」「等待2分30秒」「wait 1h 30m」；
         同一文本中出现多处等待时累加。返回 0 表示该步骤无需额外等待。
         """
         if not text:
@@ -494,17 +559,17 @@ class CommandParser:
         normalized = str(text).translate(cls._FULLWIDTH_DIGITS)
         total = 0.0
         for match in cls._WAIT_UNIT_PATTERN.finditer(normalized):
-            value = float(match.group(1))
-            unit = match.group(2).lower()
-            if unit.startswith(("毫秒", "ms")):
-                total += value / 1000.0
-            elif unit.startswith(("小时", "钟头", "h")):
-                total += value * 3600.0
-            elif unit.startswith(("分", "m")):
-                total += value * 60.0
-            else:  # 秒 / s / sec / second ...
-                total += value
+            total += cls._sum_duration_text(match.group(0))
         return min(total, cls.MAX_WAIT_SECONDS)
+
+    @classmethod
+    def _sum_duration_text(cls, text: str) -> float:
+        """把「1小时30分钟」「2分30秒」「1h 30m」等时长文本逐段累加成秒。"""
+        total = 0.0
+        for match in cls._DURATION_COMPONENT_PATTERN.finditer(text or ""):
+            total += cls._duration_seconds(
+                float(match.group(1)), match.group(2))
+        return total
 
     @staticmethod
     def _duration_seconds(value: float, unit: str) -> float:
@@ -545,9 +610,10 @@ class CommandParser:
         timeout_match = cls._EXPECT_TIMEOUT_PATTERN.search(rest)
         timeout_seconds: Optional[float] = None
         if timeout_match:
-            timeout_seconds = cls._duration_seconds(
-                float(timeout_match.group(1)), timeout_match.group(2) or ""
-            )
+            # 组合时长逐段累加；首个数值未写单位时按秒处理
+            timeout_seconds = cls._sum_duration_text(timeout_match.group(0))
+            if not timeout_match.group(2):
+                timeout_seconds += float(timeout_match.group(1))
             rest = rest[:timeout_match.start()]
 
         raw = rest.strip()
@@ -658,6 +724,8 @@ class CommandParser:
             cmd = re.split(r'\s*[①②③④⑤⑥⑦⑧⑨⑩⑪⑫⑬⑭⑯⑰⑱⑲⑳]', cmd)[0].strip()
             # 去掉命令里夹带的终端标注（如「./tool --flag（终端B）」）
             cmd = cls._TERMINAL_ANNOTATION_PATTERN.sub('', cmd).strip()
+            # 去掉命令后同一行内紧跟的中文说明（不换行的写法）
+            cmd = cls.trim_inline_prose(cmd)
             if not cmd or len(cmd) < 2:
                 continue
             # 显式引导模式（执行命令：/ 指令：等）直接信任
@@ -804,6 +872,70 @@ class CommandParser:
                 ]
         return commands
 
+    @staticmethod
+    def _is_cjk(ch: str) -> bool:
+        return bool(ch) and '一' <= ch <= '鿿'
+
+    @classmethod
+    def trim_inline_prose(cls, command: str) -> str:
+        """截掉命令后面同一行内紧跟的中文说明。
+
+        例如：
+            ``tail -f /var/log/syslog | grep nvsipl_camera，若本环境…``
+            → ``tail -f /var/log/syslog | grep nvsipl_camera``
+
+        截断点（引号外）：
+        - 中文标点 `，。；、！？`
+        - 英文逗号/分号后紧跟中文（``grep xxx, 若…``）
+        - 空白后紧跟说明引导语（``查看 / 确认 / 若 / 注意 / 说明…``）
+
+        引号内的中文原样保留，避免误伤 ``grep "故障" file`` 这类命令；
+        引号内视为命令参数，不参与说明截断。
+        """
+        if not command:
+            return command
+        text = str(command)
+        quote = ""          # 当前所在引号（空串表示不在引号内）
+        i = 0
+        n = len(text)
+        while i < n:
+            ch = text[i]
+            if quote:
+                if quote == '"' and ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = ""
+                i += 1
+                continue
+            if ch in "\"'":
+                quote = ch
+                i += 1
+                continue
+            if ch == "\\" and i + 1 < n:
+                i += 2
+                continue
+            if ch in cls._INLINE_PROSE_PUNCT:
+                return text[:i].rstrip()
+            if ch in ",;":
+                j = i + 1
+                while j < n and text[j].isspace():
+                    j += 1
+                if j < n and cls._is_cjk(text[j]):
+                    return text[:i].rstrip()
+            if ch.isspace():
+                j = i
+                while j < n and text[j].isspace():
+                    j += 1
+                if (j < n and cls._is_cjk(text[j])
+                        and any(text[j:].startswith(m)
+                                for m in cls._INLINE_PROSE_MARKERS)):
+                    return text[:i].rstrip()
+                i = j
+                continue
+            i += 1
+        return text.rstrip()
+
     @classmethod
     def _strip_decorations(cls, text: str) -> Optional[str]:
         """去掉步骤正文里的注释、等待说明与引导语，返回可执行的命令正文。"""
@@ -813,6 +945,8 @@ class CommandParser:
         clean = clean.replace('\n', ' ').replace('\r', ' ')
         # 「终端B 执行 echo hi」→「echo hi」：去掉正文开头的引导语
         clean = cls._LEADING_PROSE_PATTERN.sub('', clean).strip()
+        # 去掉命令后同一行内的中文说明（如「… --verbose，确认输出正常」）
+        clean = cls.trim_inline_prose(clean)
         clean = re.sub(r'[。，；、\s]*$', '', clean).strip()
         return clean or None
 
@@ -869,8 +1003,9 @@ class CommandParser:
             if not stripped:
                 continue
             if _CMD_LINE_RE.match(stripped):
-                # 去掉行尾的「等待N秒」等等待说明，再清理尾部中文标点
+                # 去掉行尾的「等待N秒」等等待说明，再清理尾部中文标点与行内说明
                 stripped = cls._WAIT_UNIT_PATTERN.sub('', stripped)
+                stripped = cls.trim_inline_prose(stripped)
                 stripped = re.sub(r'[。，；、\s]*$', '', stripped)
                 cmd_lines.append(stripped)
 
@@ -991,6 +1126,37 @@ class CommandParser:
             if raw_body.strip():
                 raw = raw_body.strip()
 
+            # 显式前台跟随标记（「前台跟随：命令」/「FOLLOW: 命令」）：
+            # 标记后的正文整体作为命令下发，并强制按跟随型执行，
+            # 适用于 tail -f 之外的持续输出脚本（watch、自定义监控脚本等）。
+            follow_match = re.match(
+                r'^(?:前台跟随|跟随输出|FOLLOW)\s*[：:]\s*', raw,
+                re.IGNORECASE)
+            if follow_match:
+                body = raw[follow_match.end():].strip()
+                if not body:
+                    steps.append(CommandStep(
+                        kind="skip",
+                        description="前台跟随标记后没有命令（已跳过）",
+                        terminal=terminal, step_num=step_num))
+                    continue
+                cmds = cls.extract_all_commands(
+                    body, default_terminal=terminal, trust_body=True)
+                for cmd, cmd_terminal in cmds:
+                    cmd = cls.trim_inline_prose(cmd)
+                    if cmd:
+                        steps.append(CommandStep(
+                            kind="command", command=cmd,
+                            description=raw, terminal=cmd_terminal,
+                            step_num=step_num, force_follow=True))
+                if not cmds:
+                    steps.append(CommandStep(
+                        kind="skip",
+                        description="前台跟随步骤未识别出命令（已跳过）："
+                                    f"{body[:80]}",
+                        terminal=terminal, step_num=step_num))
+                continue
+
             # 反复起流N次（压力测试循环）
             repeat_stream_match = re.search(
                 r'(?:反复|重复|循环)\s*(?:起流|启动|执行|运行)\s*(\d+)\s*次', raw)
@@ -1001,23 +1167,35 @@ class CommandParser:
                     description=raw, terminal=terminal, step_num=step_num))
                 continue
 
-            # 重复步骤指令（"重复2-4步骤"、"重复第2~4步"）
-            repeat_match = re.search(r'重复[第]?(\d+)\s*[-~到至]\s*(\d+)\s*[步]?', raw)
+            # 重复步骤指令（"重复2-4步骤"、"重复第2~4步"、"重复步骤2-4"），
+            # 末尾可带次数："重复1-4步骤 10次"（N 次 = 总轮数，含首次执行）。
+            # 次数前允许逗号/顿号等标点，如「重复1-4步骤，3次」。
+            repeat_match = re.search(
+                r'重复[第]?\s*(?:步骤)?\s*(\d+)\s*[-~到至]\s*(\d+)\s*'
+                r'(?:步(?:骤)?)?\s*(?:[，,、。；;：:]\s*)?(?:(\d+)\s*次)?',
+                raw)
             if repeat_match:
                 start_idx = int(repeat_match.group(1))
                 end_idx = int(repeat_match.group(2))
+                count = int(repeat_match.group(3)) if repeat_match.group(3) else 0
                 steps.append(CommandStep(
                     kind="repeat", command=f"{start_idx}-{end_idx}",
-                    description=raw, terminal=terminal, step_num=step_num))
+                    description=raw, terminal=terminal, step_num=step_num,
+                    repeat_count=count))
                 continue
 
-            # 单步重复指令（"重复步骤1"、"重复第1步"、"重复1步骤"）
-            repeat_single_match = re.search(r'重复[第]?\s*(?:步骤)?\s*(\d+)\s*(?:步(?:骤)?)?', raw)
+            # 单步重复指令（"重复步骤1"、"重复第1步"、"重复1步骤"），同样可带次数
+            repeat_single_match = re.search(
+                r'重复[第]?\s*(?:步骤)?\s*(\d+)\s*(?:步(?:骤)?)?\s*'
+                r'(?:[，,、。；;：:]\s*)?(?:(\d+)\s*次)?',
+                raw)
             if repeat_single_match:
                 idx = int(repeat_single_match.group(1))
+                count = int(repeat_single_match.group(2)) if repeat_single_match.group(2) else 0
                 steps.append(CommandStep(
                     kind="repeat", command=f"{idx}-{idx}",
-                    description=raw, terminal=terminal, step_num=step_num))
+                    description=raw, terminal=terminal, step_num=step_num,
+                    repeat_count=count))
                 continue
 
             # 纯等待步骤（如「等待2秒」）：不执行命令，仅等待指定时长
@@ -1067,7 +1245,8 @@ class CommandParser:
                 # 也匹配直接以 export/source 开头的步骤
                 shell_builtin_match = re.match(r'((?:export|source)\s+\S+.*)', raw.strip(), re.IGNORECASE)
             if shell_builtin_match:
-                shell_cmd = shell_builtin_match.group(1).strip()
+                shell_cmd = cls.trim_inline_prose(
+                    shell_builtin_match.group(1).strip())
                 steps.append(CommandStep(kind="command", command=shell_cmd, description=raw, terminal=terminal, step_num=step_num))
                 continue
 
@@ -1091,6 +1270,7 @@ class CommandParser:
                         expect_pattern=expect_pattern,
                         expect_is_regex=expect_is_regex,
                         expect_timeout=expect_timeout,
+                        no_wait=bool(cls._NO_WAIT_MARKER.search(raw)),
                     ))
                     continue
 
@@ -1184,6 +1364,11 @@ class CommandParser:
                     continue
 
                 if confidence >= MIN_CONFIDENCE:
+                    # AI 也可能把命令后的中文说明整段放进 command 字段；
+                    # 只对 shell 命令做截断，nvsipl_input 的数字参数行含全角逗号，
+                    # 不能按中文标点截断。
+                    if kind in ("command", "cd"):
+                        command = CommandParser.trim_inline_prose(command)
                     replaced_steps.append(CommandStep(
                         kind=kind,
                         command=command,

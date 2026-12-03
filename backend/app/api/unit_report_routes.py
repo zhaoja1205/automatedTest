@@ -1,0 +1,780 @@
+"""
+单元测试报告。
+
+从测试目录中的 `test_*.cpp` 提取 AI 写入的 `CASE_BEGIN` / `CASE_END`
+用例设计注释，结合用例 `doc/test_results.xml` 中的实际执行结果，按
+「每个源文件一张表」的形式生成报告数据，并支持导出 Excel。
+"""
+from __future__ import annotations
+
+import io
+import os
+import re
+import urllib.parse
+from datetime import date, datetime
+from typing import Optional
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel
+
+from app.api.unit_run_routes import (
+    _SKIP_DIRS,
+    _iso,
+    _normalize_scan_root,
+    _parse_coverage_summary,
+    _parse_gtest_results,
+    _resolve_existing_dir,
+)
+
+router = APIRouter(prefix="/unit-report")
+
+_MAX_TEST_FILES = 2000
+_NEAR_LINE_DISTANCE = 20
+
+# CASE_BEGIN 注释字段 → 报告列
+_BLOCK_FIELDS = {
+    "case序号": "case_no",
+    "详细设计id": "design_id",
+    "unit": "unit",
+    "function": "function",
+    "testsuite": "suite",
+    "testcase": "case_name",
+    "测试用例设计方法": "design_method",
+    "测试方法": "test_method",
+    "测试先决条件": "precondition",
+    "测试环境": "environment",
+    "casetype": "case_type",
+    "priority": "priority",
+    "testinput": "test_input",
+    "expectedresult": "expected_result",
+    "实际输出": "actual_output",
+    "判定结论": "conclusion",
+    "备注": "remark",
+    "测试人员": "tester",
+    "测试日期": "test_date",
+}
+
+# 报告列（顺序与页面 / Excel 一致）
+REPORT_COLUMNS = [
+    ("Case 序号", "case_no"),
+    ("详细设计ID", "design_id"),
+    ("Unit", "unit"),
+    ("Function", "function"),
+    ("Test Suite", "suite"),
+    ("Test Case", "case_name"),
+    ("测试用例设计方法", "design_method"),
+    ("测试方法", "test_method"),
+    ("测试先决条件", "precondition"),
+    ("测试环境", "environment"),
+    ("Case Type", "case_type"),
+    ("Priority", "priority"),
+    ("Test Input", "test_input"),
+    ("Expected Result", "expected_result"),
+    ("实际输出", "actual_output"),
+    ("判定结论", "conclusion"),
+    ("备注", "remark"),
+    ("测试人员", "tester"),
+    ("测试日期", "test_date"),
+]
+
+_TEST_MACRO_RE = re.compile(
+    r"\bTEST(?:_F|_P)?\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)"
+)
+
+
+class UnitReportRequest(BaseModel):
+    directory: str = ""
+    tester: str = ""
+    test_date: str = ""
+    environment: str = ""
+
+
+# ---------------------------------------------------------------------------
+# 源码 / 注释解析
+# ---------------------------------------------------------------------------
+def _normalize_field_key(raw: str) -> str:
+    return re.sub(r"\s+", "", (raw or "").replace("：", ":")).strip().lower()
+
+
+def _comment_content(line: str) -> Optional[str]:
+    stripped = line.strip()
+    if stripped.startswith("//"):
+        return stripped[2:].strip()
+    return None
+
+
+def _parse_test_source(path: str) -> tuple[list[dict], list[dict]]:
+    """解析 CASE_BEGIN/END 注释块与 TEST/TEST_F 宏。"""
+    blocks: list[dict] = []
+    tests: list[dict] = []
+    current: Optional[dict] = None
+    try:
+        handle = open(path, "r", encoding="utf-8", errors="ignore")
+    except OSError:
+        return blocks, tests
+    with handle:
+        for lineno, line in enumerate(handle, 1):
+            content = _comment_content(line)
+            if content is not None:
+                normalized = content.strip()
+                if normalized.startswith("CASE_BEGIN"):
+                    current = {"line": lineno, "end_line": None}
+                    continue
+                if normalized.startswith("CASE_END"):
+                    if current is not None:
+                        current["end_line"] = lineno
+                        blocks.append(current)
+                        current = None
+                    continue
+                if current is not None and ":" in normalized:
+                    key, _, value = normalized.partition(":")
+                    field = _BLOCK_FIELDS.get(_normalize_field_key(key))
+                    if field:
+                        current[field] = value.strip()
+                continue
+            matched = _TEST_MACRO_RE.search(line)
+            if matched:
+                tests.append({
+                    "line": lineno,
+                    "suite": matched.group(1),
+                    "case_name": matched.group(2),
+                })
+    return blocks, tests
+
+
+def _result_lookup(results: Optional[dict]) -> dict:
+    lookup: dict[tuple[str, str], dict] = {}
+    if not results:
+        return lookup
+    for suite in results.get("suites") or []:
+        suite_name = suite.get("name", "")
+        for case in suite.get("cases") or []:
+            name = case.get("name", "")
+            lookup[(suite_name, name)] = case
+            classname = case.get("classname", "")
+            if classname:
+                lookup.setdefault((classname, name), case)
+    return lookup
+
+
+def _find_result(lookup: dict, suite: str, case_name: str) -> Optional[dict]:
+    if not case_name:
+        return None
+    if (suite, case_name) in lookup:
+        return lookup[(suite, case_name)]
+    for (_suite, name), case in lookup.items():
+        if name == case_name:
+            return case
+    return None
+
+
+def _report_date(path: Optional[str]) -> str:
+    if path and os.path.isfile(path):
+        try:
+            return datetime.fromtimestamp(os.stat(path).st_mtime).strftime("%Y-%m-%d")
+        except OSError:
+            pass
+    return date.today().isoformat()
+
+
+def _conclusion_of(result: Optional[dict]) -> tuple[str, str, str]:
+    """返回（判定结论, 实际输出, 备注兜底）。"""
+    if result is None:
+        return "未执行", "未执行（尚无 gtest 报告）", "尚未运行"
+    status = result.get("status")
+    message = (result.get("failure_message") or "").strip()
+    duration = int(result.get("time_ms") or 0)
+    if status == "failed":
+        output = message[:4000] if message else "gtest 断言失败"
+        remark = (result.get("failure_type") or "").strip() or f"gtest 耗时 {duration} ms"
+        return "失败", output, remark
+    if status == "skipped":
+        return "跳过", message[:4000] if message else "用例被跳过", "gtest 跳过"
+    return "通过", "断言全部通过", f"gtest 耗时 {duration} ms"
+
+
+def _build_rows(
+    blocks: list[dict],
+    tests: list[dict],
+    lookup: dict,
+    report_date: str,
+    tester: str,
+    environment: str,
+    unit_name: str,
+) -> tuple[list[dict], str]:
+    pairs: list[tuple[Optional[dict], Optional[dict]]] = []
+    used_blocks: set[int] = set()
+    used_tests: set[int] = set()
+
+    for block_index, block in enumerate(blocks):
+        end_line = block.get("end_line") or block.get("line") or 0
+        candidates = [
+            (test_index, test)
+            for test_index, test in enumerate(tests)
+            if test_index not in used_tests
+            and 0 < test["line"] - end_line <= _NEAR_LINE_DISTANCE
+        ]
+        matched = None
+        for test_index, test in candidates:
+            if (str(block.get("suite", "")).strip() == test["suite"]
+                    and str(block.get("case_name", "")).strip() == test["case_name"]):
+                matched = (test_index, test)
+                break
+        if matched is None and candidates:
+            matched = candidates[0]
+        if matched is not None:
+            used_blocks.add(block_index)
+            used_tests.add(matched[0])
+            pairs.append((matched[1], block))
+
+    for test_index, test in enumerate(tests):
+        if test_index not in used_tests:
+            pairs.append((test, None))
+    for block_index, block in enumerate(blocks):
+        if block_index not in used_blocks:
+            pairs.append((None, block))
+
+    pairs.sort(key=lambda item: (
+        (item[0] or {}).get("line") or (item[1] or {}).get("line") or 0
+    ))
+
+    rows: list[dict] = []
+    for order, (test, block) in enumerate(pairs, 1):
+        block = block or {}
+        test = test or {}
+        suite = str(block.get("suite") or test.get("suite") or "N/A").strip() or "N/A"
+        case_name = str(block.get("case_name") or test.get("case_name") or "N/A").strip() or "N/A"
+        result = _find_result(lookup, suite, case_name)
+        if result is None and test.get("case_name"):
+            result = _find_result(lookup, test["suite"], test["case_name"])
+        conclusion, actual, remark_fallback = _conclusion_of(result)
+
+        row_env = str(block.get("environment") or "").strip()
+        if not row_env or row_env.upper() == "N/A":
+            row_env = environment or "N/A"
+
+        remark = str(block.get("remark") or "").strip() or remark_fallback
+        if block and not test:
+            conclusion = "未执行"
+            actual = "未执行（CASE 注释后未找到对应的 TEST 宏）"
+            remark = "请检查用例代码"
+
+        rows.append({
+            "case_no": str(block.get("case_no") or order),
+            "design_id": str(block.get("design_id") or "N/A"),
+            "unit": str(block.get("unit") or unit_name),
+            "function": str(block.get("function") or "N/A"),
+            "suite": suite,
+            "case_name": case_name,
+            "design_method": str(block.get("design_method") or "N/A"),
+            "test_method": str(block.get("test_method") or "N/A"),
+            "precondition": str(block.get("precondition") or "N/A"),
+            "environment": row_env,
+            "case_type": str(block.get("case_type") or "N/A"),
+            "priority": str(block.get("priority") or "N/A"),
+            "test_input": str(block.get("test_input") or "N/A"),
+            "expected_result": str(block.get("expected_result") or "N/A"),
+            "actual_output": str(block.get("actual_output") or actual),
+            "conclusion": str(block.get("conclusion") or conclusion),
+            "remark": remark,
+            "tester": tester or "N/A",
+            "test_date": report_date,
+            "source_line": test.get("line") or (block or {}).get("line"),
+        })
+
+    warning = ""
+    if not blocks and tests:
+        warning = "未找到 CASE_BEGIN 注释块，已按 TEST 宏生成基础用例行"
+    elif not blocks and not tests:
+        warning = "未找到 CASE_BEGIN 注释块与 TEST 宏"
+    return rows, warning
+
+
+def _collect_test_files(root: str) -> list[str]:
+    files: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(
+            name for name in dirnames
+            if not name.startswith(".") and name not in _SKIP_DIRS
+        )
+        for filename in sorted(filenames):
+            if filename.startswith("test_") and filename.endswith(".cpp"):
+                files.append(os.path.join(dirpath, filename))
+                if len(files) >= _MAX_TEST_FILES:
+                    return files
+    return files
+
+
+def _unit_name(test_file: str) -> str:
+    name = os.path.basename(test_file)
+    if name.startswith("test_"):
+        name = name[len("test_"):]
+    return name or os.path.basename(test_file)
+
+
+def _count_rows(rows: list[dict]) -> dict:
+    totals = {"cases": len(rows), "passed": 0, "failed": 0, "skipped": 0, "not_run": 0}
+    for row in rows:
+        conclusion = row.get("conclusion")
+        if conclusion == "通过":
+            totals["passed"] += 1
+        elif conclusion == "失败":
+            totals["failed"] += 1
+        elif conclusion == "跳过":
+            totals["skipped"] += 1
+        else:
+            totals["not_run"] += 1
+    return totals
+
+
+def _default_tester(request: Optional[Request] = None) -> str:
+    if request is None:
+        return ""
+    session = getattr(request.state, "session", None)
+    workspace = getattr(session, "workspace", None)
+    return str(getattr(workspace, "tester_name", "") or "").strip()
+
+
+def _build_report(req: UnitReportRequest, request: Optional[Request] = None) -> dict:
+    directory = _resolve_existing_dir(req.directory, "单元测试目录")
+    root = _normalize_scan_root(directory)
+    tester = (req.tester or "").strip() or _default_tester(request)
+
+    test_files = _collect_test_files(root)
+    if not test_files:
+        raise HTTPException(
+            status_code=400,
+            detail=f"测试目录中没有找到 test_*.cpp 用例文件: {root}",
+        )
+
+    files: list[dict] = []
+    for test_file in test_files:
+        blocks, tests = _parse_test_source(test_file)
+        case_dir = os.path.dirname(test_file)
+        results_path = os.path.join(case_dir, "doc", "test_results.xml")
+        results = _parse_gtest_results(results_path) if os.path.isfile(results_path) else None
+        lookup = _result_lookup(results)
+        report_date = (req.test_date or "").strip() or _report_date(
+            results_path if os.path.isfile(results_path) else None)
+        rows, warning = _build_rows(
+            blocks, tests, lookup, report_date,
+            tester, (req.environment or "").strip(), _unit_name(test_file),
+            )
+        coverage_path = os.path.join(case_dir, "doc", "coverage_summary.txt")
+        coverage_summary = (
+            _parse_coverage_summary(coverage_path)
+            if os.path.isfile(coverage_path) else None
+        )
+        relative_directory = os.path.relpath(case_dir, root).replace(os.sep, "/")
+        files.append({
+            "directory": case_dir,
+            "relative_directory": relative_directory,
+            "test_file": os.path.basename(test_file),
+            "unit": _unit_name(test_file),
+            "source_file": _unit_name(test_file),
+            "has_report": results is not None,
+            "report_generated_at": (
+                _iso(os.stat(results_path).st_mtime)
+                if os.path.isfile(results_path) else None
+            ),
+            "warning": warning,
+            "rows": rows,
+            "coverage": (
+                coverage_summary.get("summary") if coverage_summary else None
+            ),
+            "totals": _count_rows(rows),
+        })
+
+    overall = {"files": len(files), "cases": 0, "passed": 0, "failed": 0,
+               "skipped": 0, "not_run": 0}
+    for item in files:
+        for key in ("cases", "passed", "failed", "skipped", "not_run"):
+            overall[key] += item["totals"][key]
+
+    return {
+        "directory": root,
+        "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "tester": tester,
+        "test_date": (req.test_date or "").strip() or date.today().isoformat(),
+        "environment": (req.environment or "").strip(),
+        "files": files,
+        "totals": overall,
+    }
+
+
+_TEMPLATE_PATH = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "templates", "unit_test", "单元测试用例模板.xlsx",
+)
+_MODULE_SHEET_NAME = "Module1.1.1"
+_MODULE_FIRST_DATA_ROW = 10
+_MODULE_TEMPLATE_DATA_ROWS = 10  # 模板在 10~19 行预留了带样式的数据行
+_MODULE_TABLE_COLUMNS = 21      # A~U：19 个用例字段 + 测试日志链接 + BugID
+_MODULE_COLUMN_KEYS = [key for _, key in REPORT_COLUMNS]
+
+
+def _module_sheet_title(item: dict, used: set[str]) -> str:
+    leaf = os.path.basename(
+        (item.get("relative_directory") or "").rstrip("/")) or item.get("unit", "")
+    matched = re.match(r"^(\d+(?:\.\d+)*)_", leaf)
+    source = os.path.basename(
+        str(item.get("unit") or item.get("test_file") or "Unit").replace("\\", "/"))
+    source = re.sub(r"[\[\]:*?/\\]", "_", source) or "Unit"
+    prefix = f"Module{matched.group(1)}" if matched else "Module"
+    base = f"{prefix}_{source}"
+    if len(base) > 31:
+        base = base[:31].rstrip("_")
+    title = base
+    suffix = 1
+    while title in used:
+        suffix += 1
+        tail = f"_{suffix}"
+        title = f"{base[:31 - len(tail)]}{tail}"
+    used.add(title)
+    return title
+
+
+def _copy_row_style(sheet, source_row: int, target_row: int, max_column: int) -> None:
+    from copy import copy
+
+    for column in range(1, max_column + 1):
+        source = sheet.cell(source_row, column)
+        target = sheet.cell(target_row, column)
+        target._style = copy(source._style)
+    height = sheet.row_dimensions[source_row].height
+    if height:
+        sheet.row_dimensions[target_row].height = height
+
+
+def _percent(part: int, total: int) -> str:
+    if not total:
+        return "0.0%"
+    return f"{part * 100.0 / total:.1f}%"
+
+
+def _fill_module_sheet(sheet, item: dict, title: str) -> None:
+    sheet.title = title
+    rows = item.get("rows") or []
+    totals = item.get("totals") or {}
+
+    for index, row in enumerate(rows):
+        excel_row = _MODULE_FIRST_DATA_ROW + index
+        if excel_row >= _MODULE_FIRST_DATA_ROW + _MODULE_TEMPLATE_DATA_ROWS:
+            # 扩充行必须复制整行（A~U）的样式，未填写的 T/U 列也要有边框
+            _copy_row_style(
+                sheet, _MODULE_FIRST_DATA_ROW, excel_row, _MODULE_TABLE_COLUMNS)
+        for column, key in enumerate(_MODULE_COLUMN_KEYS, 1):
+            value = row.get(key, "")
+            if key == "case_no" and isinstance(value, str) and value.isdigit():
+                value = int(value)
+            sheet.cell(excel_row, column, value)
+
+    # 无用例的源文件也保留一行带边框的空白数据行，让报告里仍能看到完整空表
+    kept_rows = max(len(rows), 1)
+    if kept_rows < _MODULE_TEMPLATE_DATA_ROWS:
+        sheet.delete_rows(
+            _MODULE_FIRST_DATA_ROW + kept_rows,
+            _MODULE_TEMPLATE_DATA_ROWS - kept_rows,
+        )
+
+    total = int(totals.get("cases") or 0)
+    passed = int(totals.get("passed") or 0)
+    failed = int(totals.get("failed") or 0)
+    skipped = int(totals.get("skipped") or 0)
+    not_run = int(totals.get("not_run") or 0)
+
+    sheet["P2"] = total
+    sheet["P3"] = passed
+    sheet["Q3"] = _percent(passed, total)
+    sheet["P4"] = failed
+    sheet["Q4"] = _percent(failed, total)
+    sheet["P5"] = skipped
+    sheet["Q5"] = _percent(skipped, total)
+    sheet["P6"] = not_run
+    sheet["Q6"] = _percent(not_run, total)
+    sheet["P7"] = total
+    sheet["Q7"] = _percent(passed, total)
+
+
+_OUTLINE_TABLE_START = 10
+_OUTLINE_TEMPLATE_TABLE_ROWS = 22   # 模板 10~31 行
+_OUTLINE_FUNCTION_COLUMNS = (12, 13, 14, 15, 16, 17, 18)  # L~R
+_OUTLINE_FUNCTIONS_PER_ROW = 7
+
+
+def _hierarchy_labels(item: dict) -> tuple[str, str, str]:
+    """从相对目录的编号名称生成 类别 / 器件 / 用例 三级 Module 标签。"""
+    series: list[tuple[str, str]] = []
+    for part in (item.get("relative_directory") or "").split("/"):
+        matched = re.match(r"^(\d+(?:\.\d+)*)_(.*)$", part)
+        if matched:
+            series.append((matched.group(1), matched.group(2)))
+    unit = item.get("unit") or "Unit"
+    category = (f"Module {series[0][0]}: {series[0][1]}"
+                if len(series) > 0 else f"Module: {unit}")
+    device = (f"Module {series[1][0]}: {series[1][1]}"
+              if len(series) > 1 else category)
+    source = (f"Module {series[2][0]}: {unit}"
+              if len(series) > 2 else f"Module: {unit}")
+    return category, device, source
+
+
+def _unique_functions(item: dict) -> list[str]:
+    names: list[str] = []
+    for row in item.get("rows") or []:
+        name = str(row.get("function") or "").strip()
+        if name and name.upper() != "N/A" and name not in names:
+            names.append(name)
+    return names
+
+
+def _outline_layout(items: list[dict]) -> list[dict]:
+    layout: list[dict] = []
+    cursor = _OUTLINE_TABLE_START
+    for item in items:
+        functions = _unique_functions(item)
+        blocks = max(1, -(-len(functions) // _OUTLINE_FUNCTIONS_PER_ROW))
+        rows = blocks
+        category, device, source = _hierarchy_labels(item)
+        layout.append({
+            "start": cursor,
+            "end": cursor + rows - 1,
+            "rows": rows,
+            "category": category,
+            "device": device,
+            "source": source,
+            "functions": functions,
+        })
+        cursor += rows
+    return layout
+
+
+def _fill_outline_sheet(workbook, items: list[dict]) -> None:
+    """填充 Outline 的 2.2 Test object：按 Module 分层写入右侧单元格，并删除多余行。"""
+    from copy import copy
+
+    sheet = workbook["Outline"]
+    layout = _outline_layout(items)
+    needed_rows = layout[-1]["end"] - _OUTLINE_TABLE_START + 1
+
+    # 记录 2.2 表格下方两行说明文字的样式 / 行高 / 内容
+    tool_rows: list[dict] = []
+    for offset, source_row in enumerate((32, 33)):
+        cells = []
+        for column in range(3, 19):
+            cell = sheet.cell(source_row, column)
+            cells.append((copy(cell._style), cell.value))
+        tool_rows.append({
+            "height": sheet.row_dimensions[source_row].height,
+            "cells": cells,
+        })
+
+    # 解除 2.2 表格及下方说明行的全部合并，便于删除 / 插入行
+    for rng in list(sheet.merged_cells.ranges):
+        if rng.min_row >= _OUTLINE_TABLE_START:
+            try:
+                sheet.unmerge_cells(str(rng))
+            except (ValueError, KeyError):
+                pass
+
+    delta = needed_rows - _OUTLINE_TEMPLATE_TABLE_ROWS
+    if delta > 0:
+        sheet.insert_rows(32, delta)
+    elif delta < 0:
+        sheet.delete_rows(_OUTLINE_TABLE_START + needed_rows, -delta)
+    if delta > 0:
+        new_tool_row = 32 + delta
+        new_ref_row = 33 + delta
+    else:
+        new_tool_row = _OUTLINE_TABLE_START + needed_rows
+        new_ref_row = new_tool_row + 1
+
+    # 恢复说明行的样式 / 行高（delete_rows / insert_rows 不会移动单元格样式）
+    for offset, saved in enumerate(tool_rows):
+        row_index = new_tool_row + offset
+        for index, column in enumerate(range(3, 19)):
+            style, _value = saved["cells"][index]
+            sheet.cell(row_index, column)._style = copy(style)
+        if saved["height"]:
+            sheet.row_dimensions[row_index].height = saved["height"]
+
+    base_style = copy(sheet.cell(_OUTLINE_TABLE_START, 12)._style)
+    for row_index in range(_OUTLINE_TABLE_START, _OUTLINE_TABLE_START + needed_rows):
+        sheet.row_dimensions[row_index].height = 45.6
+        for column in range(2, 19):
+            cell = sheet.cell(row_index, column)
+            cell._style = copy(base_style)
+            cell.value = None
+
+    # 填充分层：C=类别，D:G=器件，H:K=用例（源文件），L~R=函数名
+    for entry in layout:
+        sheet.cell(entry["start"], 3, entry["category"])
+        sheet.cell(entry["start"], 4, entry["device"])
+        sheet.cell(entry["start"], 8, entry["source"])
+        functions = entry["functions"]
+        for block in range(entry["rows"]):
+            row_index = entry["start"] + block
+            chunk = functions[block * _OUTLINE_FUNCTIONS_PER_ROW:
+                              (block + 1) * _OUTLINE_FUNCTIONS_PER_ROW]
+            for index, name in enumerate(chunk):
+                sheet.cell(row_index, _OUTLINE_FUNCTION_COLUMNS[index], name)
+
+    # 合并单元格：B 大单元格 + 类别 / 器件 / 源文件分层
+    sheet["B10"] = "2.2Test object"
+    if needed_rows > 1:
+        sheet.merge_cells(
+            start_row=_OUTLINE_TABLE_START, start_column=2,
+            end_row=_OUTLINE_TABLE_START + needed_rows - 1, end_column=2)
+
+    category_groups: list[dict] = []
+    device_groups: list[dict] = []
+    for entry in layout:
+        if category_groups and category_groups[-1]["label"] == entry["category"]:
+            category_groups[-1]["end"] = entry["end"]
+        else:
+            category_groups.append({"label": entry["category"],
+                                    "start": entry["start"],
+                                    "end": entry["end"]})
+        if device_groups and device_groups[-1]["label"] == entry["device"]:
+            device_groups[-1]["end"] = entry["end"]
+        else:
+            device_groups.append({"label": entry["device"],
+                                  "start": entry["start"],
+                                  "end": entry["end"]})
+
+    for group in category_groups:
+        if group["start"] != group["end"]:
+            sheet.merge_cells(
+                start_row=group["start"], start_column=3,
+                end_row=group["end"], end_column=3)
+    for group in device_groups:
+        sheet.merge_cells(
+            start_row=group["start"], start_column=4,
+            end_row=group["end"], end_column=7)
+    for entry in layout:
+        sheet.merge_cells(
+            start_row=entry["start"], start_column=8,
+            end_row=entry["end"], end_column=11)
+
+    sheet.merge_cells(
+        start_row=new_tool_row, start_column=3,
+        end_row=new_tool_row, end_column=18)
+    sheet.merge_cells(
+        start_row=new_ref_row, start_column=3,
+        end_row=new_ref_row, end_column=18)
+
+
+def _fill_coverage_sheet(workbook, items: list[dict]) -> None:
+    sheet = workbook["覆盖率结果统计Coverage Statistics"]
+    if not items:
+        for column in range(1, 10):
+            sheet.cell(3, column).value = None
+        return
+    extra_rows = len(items) - 1
+    if extra_rows > 0:
+        # 先解除脚注合并，再插入数据行；insert_rows 不会移动合并单元格
+        try:
+            sheet.unmerge_cells("A5:I5")
+        except (ValueError, KeyError):
+            pass
+        sheet.insert_rows(4, extra_rows)
+        note_row = 5 + extra_rows
+        sheet.merge_cells(start_row=note_row, start_column=1,
+                          end_row=note_row, end_column=9)
+
+    for index, item in enumerate(items):
+        row_index = 3 + index
+        if index > 0:
+            _copy_row_style(sheet, 3, row_index, 9)
+            sheet.row_dimensions[row_index].height = 28
+        coverage = item.get("coverage") or {}
+        lines = coverage.get("lines") or {}
+        functions = coverage.get("functions") or {}
+        branches = coverage.get("branches") or {}
+        totals = item.get("totals") or {}
+        remark_parts = [f"用例 {totals.get('cases', 0)}",
+                        f"通过 {totals.get('passed', 0)}"]
+        if totals.get("failed"):
+            remark_parts.append(f"失败 {totals.get('failed')}")
+        if totals.get("not_run"):
+            remark_parts.append(f"未执行 {totals.get('not_run')}")
+        if not coverage:
+            remark_parts.append("无覆盖率报告")
+
+        sheet.cell(row_index, 1, index + 1)
+        sheet.cell(row_index, 2, item.get("unit", ""))
+        sheet.cell(row_index, 3,
+                   f"{lines.get('pct')}%" if lines.get("pct") is not None else "")
+        sheet.cell(row_index, 4,
+                   f"{lines.get('hit', 0)}/{lines.get('total', 0)}" if lines else "")
+        sheet.cell(row_index, 5,
+                   f"{functions.get('pct')}%" if functions.get("pct") is not None else "")
+        sheet.cell(row_index, 6,
+                   f"{functions.get('hit', 0)}/{functions.get('total', 0)}" if functions else "")
+        sheet.cell(row_index, 7,
+                   f"{branches.get('pct')}%" if branches.get("pct") is not None else "")
+        sheet.cell(row_index, 8,
+                   f"{branches.get('hit', 0)}/{branches.get('total', 0)}" if branches else "")
+        sheet.cell(row_index, 9, "，".join(remark_parts))
+
+
+def _export_workbook(report: dict) -> io.BytesIO:
+    """把报告数据填写到项目内的单元测试用例模板，而不是新建工作簿。"""
+    from openpyxl import load_workbook
+
+    if not os.path.isfile(_TEMPLATE_PATH):
+        raise HTTPException(
+            status_code=500,
+            detail=f"单元测试报告模板不存在: {_TEMPLATE_PATH}",
+        )
+
+    items = list(report.get("files") or [])
+    if not items:
+        raise HTTPException(status_code=400, detail="没有可写入报告的测试文件")
+
+    workbook = load_workbook(_TEMPLATE_PATH)
+    module_template = workbook[_MODULE_SHEET_NAME]
+    used_titles = {name for name in workbook.sheetnames if name != _MODULE_SHEET_NAME}
+    titles = [_module_sheet_title(item, used_titles) for item in items]
+
+    # 先基于未填写的模板复制全部 Module 表，再逐表填写；
+    # 避免后续表复制到已删除空行的第一张表而丢失模板行样式。
+    module_sheets = [workbook.copy_worksheet(module_template) for _ in items]
+    workbook.remove(module_template)
+    for sheet, item, title in zip(module_sheets, items, titles):
+        _fill_module_sheet(sheet, item, title)
+
+    _fill_outline_sheet(workbook, items)
+    # 覆盖率统计只为有用例 / 有覆盖率数据的文件生成数据行
+    _fill_coverage_sheet(workbook, [item for item in items if item.get("rows")])
+
+    buffer = io.BytesIO()
+    workbook.save(buffer)
+    buffer.seek(0)
+    return buffer
+
+
+@router.post("/build")
+def build_unit_test_report(payload: UnitReportRequest, request: Request):
+    """按源文件解析单元测试用例表。"""
+    return _build_report(payload, request)
+
+
+@router.post("/export")
+def export_unit_test_report(payload: UnitReportRequest, request: Request):
+    """导出 Excel：汇总页 + 每个源文件一张用例表。"""
+    report = _build_report(payload, request)
+    buffer = _export_workbook(report)
+    filename = f"单元测试报告_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    quoted = urllib.parse.quote(filename)
+    headers = {
+        "Content-Disposition": (
+            f"attachment; filename=\"unit_test_report.xlsx\"; filename*=UTF-8''{quoted}"
+        )
+    }
+    return StreamingResponse(
+        buffer,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=headers,
+    )

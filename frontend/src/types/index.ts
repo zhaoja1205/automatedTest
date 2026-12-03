@@ -72,7 +72,6 @@ export interface WorkspaceConfig {
   /** 下载结果时是否把失败用例登记到 BugList统计 页 */
   generate_bug_list: boolean
   default_remote_path: string
-  driver_path: string
   nito_override_path: string
   nito_override_enabled: boolean
   image_storage_path: string
@@ -93,9 +92,12 @@ export interface WorkspaceConfig {
   judge_log_max_kb: number
   /** 用例执行日志上限（KB）：超过时从末尾截取（保留最近输出）；0 表示不限制 */
   case_log_max_kb: number
-  run_prerequisites: boolean
   auto_save: boolean
   output_dir: string
+  /** 单元测试模块默认测试目录 */
+  unit_test_root: string
+  /** 单元测试报告默认「测试环境」 */
+  unit_test_environment: string
 }
 
 export interface ExecutionTask {
@@ -366,8 +368,9 @@ export interface AIConfig {
   ai_base_url: string
   ai_auto_analyze: boolean
   ai_auto_parse_steps: boolean
+  /** 关闭思考型模型的 reasoning/thinking，减少等待时间和 token 消耗 */
+  ai_disable_thinking: boolean
   ai_judge_mode: 'off' | 'uncertain' | 'always'
-  ai_cache_ttl_hours: number
   /** 各 AI 功能的自定义系统提示词，键为功能标识；空值表示使用内置默认 */
   ai_system_prompts?: Record<string, string>
 }
@@ -417,7 +420,6 @@ export interface AIAnalysis {
   suggestion: string[]
   confidence: number
   is_likely_real_bug: boolean
-  _from_cache?: boolean
   _model?: string
   _tokens?: number
 }
@@ -463,7 +465,6 @@ export interface AIParseStepsResponse {
   ai_recognized: number
   _model?: string
   _tokens?: number
-  _from_cache?: boolean
   _error?: string
 }
 
@@ -501,7 +502,6 @@ export interface AIRewriteStepsResponse {
   original_validation?: AIRewriteValidation
   _model?: string
   _tokens?: number
-  _from_cache?: boolean
   _error?: string
 }
 
@@ -537,7 +537,6 @@ export interface CommandPreviewCase {
   mode: string
   mode_label: string
   terminals?: string[]
-  prerequisites_enabled: boolean
   prerequisites: CommandPreviewPrerequisite[]
   steps: CommandPreviewStep[]
   unrecognized_count: number

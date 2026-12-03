@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# ============================================================================
+# run.sh — build + gtest + coverage for {{SOURCE_NAME}}
+#
+# Generated as part of the fixed unit-test scaffold.  The test file
+# test_{{SOURCE_STEM}}.cpp is empty at this stage; gtest still builds and runs
+# (0 tests) so the full toolchain can be verified immediately.
+#
+# Usage:
+#   bash run.sh
+#   EXTRA_INCLUDES="-I/path/to/sdk/include" bash run.sh
+#   EXTRA_DEFINES="-DFOO=1" bash run.sh
+#   MOCK_SRCS="" bash run.sh          # build without stub *.c (if any)
+# Outputs:
+#   build/test_runner          compiled test binary
+#   doc/build.log              compilation log
+#   doc/test_execution.log     gtest output
+#   doc/test_results.xml       gtest XML report
+#   doc/coverage_summary.txt   line / branch coverage summary
+#   doc/coverage/html/         lcov HTML report
+#   doc/make_test.log          full `make test` console log
+#   doc/coverage.log           full `make coverage` console log
+# ============================================================================
+set -uo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}"
+
+DOC_DIR="doc"
+mkdir -p build "${DOC_DIR}"
+RC=0
+
+MAKE_ARGS=(
+    "EXTRA_INCLUDES=${EXTRA_INCLUDES:-}"
+    "EXTRA_DEFINES=${EXTRA_DEFINES:-}"
+)
+if [[ -n "${MOCK_SRCS+x}" ]]; then
+    MAKE_ARGS+=("MOCK_SRCS=${MOCK_SRCS}")
+fi
+
+echo "=== [1/3] build ==="
+make clean >/dev/null 2>&1 || true
+if ! make all "${MAKE_ARGS[@]}" >"${DOC_DIR}/build.log" 2>&1; then
+    echo "BUILD FAILED (see ${DOC_DIR}/build.log)" >&2
+    tail -30 "${DOC_DIR}/build.log" >&2
+    exit 1
+fi
+echo "build OK -> build/test_runner"
+
+echo "=== [2/3] gtest ==="
+make test "${MAKE_ARGS[@]}" >"${DOC_DIR}/make_test.log" 2>&1
+TEST_RC=$?
+cat "${DOC_DIR}/make_test.log"
+if [[ ${TEST_RC} -ne 0 ]]; then
+    echo "GTEST FAILED (rc=${TEST_RC})" >&2
+    RC=${TEST_RC}
+else
+    echo "gtest OK -> ${DOC_DIR}/test_results.xml"
+fi
+
+echo "=== [3/3] coverage ==="
+make coverage "${MAKE_ARGS[@]}" >"${DOC_DIR}/coverage.log" 2>&1
+COV_RC=$?
+if [[ ${COV_RC} -ne 0 ]]; then
+    echo "COVERAGE FAILED (rc=${COV_RC}, see ${DOC_DIR}/coverage.log)" >&2
+    tail -20 "${DOC_DIR}/coverage.log" >&2
+    RC=${COV_RC}
+else
+    cat "${DOC_DIR}/coverage_summary.txt" 2>/dev/null || true
+    echo "coverage OK -> ${DOC_DIR}/coverage/html/index.html"
+fi
+
+echo
+if [[ ${RC} -eq 0 ]]; then
+    echo "=== DONE: build + gtest + coverage succeeded ==="
+else
+    echo "=== DONE WITH FAILURES (rc=${RC}) ===" >&2
+fi
+exit ${RC}

@@ -186,7 +186,6 @@ class WorkspaceConfig(BaseModel):
     # 下载结果时是否把失败用例登记到 BugList统计 页
     generate_bug_list: bool = True
     default_remote_path: str = ""
-    driver_path: str = ""
     nito_override_path: str = ""
     nito_override_enabled: bool = False
     image_storage_path: str = ""
@@ -207,9 +206,11 @@ class WorkspaceConfig(BaseModel):
     judge_log_max_kb: int = 0
     # 用例执行日志上限（KB）：保存日志超过该大小时从末尾截取（保留最近输出）；0 表示不限制
     case_log_max_kb: int = 2048
-    run_prerequisites: bool = True
     auto_save: bool = True
     output_dir: str = "output"
+    # 单元测试模块：默认测试目录与报告中的「测试环境」默认值
+    unit_test_root: str = ""
+    unit_test_environment: str = "host gtest + stubs"
 
 
 # 旧版按供应商配置的值 → 协议（兼容已持久化的 ai_provider）
@@ -231,10 +232,12 @@ class AIConfig(BaseModel):
     ai_base_url: str = "https://llm.thundersoft.com"  # 默认接入地址
     ai_auto_analyze: bool = False        # 自动分析所有 Fail
     ai_auto_parse_steps: bool = True     # 上传后自动 AI 识别测试步骤
+    # 关闭思考型模型的 reasoning/thinking：减少等待时间与 token 消耗。
+    # 各协议按各自参数尽量关闭；模型本身不支持关闭时，至少不再透传思考内容。
+    ai_disable_thinking: bool = False
     # 已弃用：结果判定始终走 AI，不再使用规则引擎；
     # 保留该字段仅用于兼容旧配置与旧前端请求。
     ai_judge_mode: str = "always"
-    ai_cache_ttl_hours: int = 24
     # 各 AI 功能的自定义系统提示词，键为功能标识（见 app.ai.prompts.registry）；
     # 留空或未配置时使用 prompts 目录中内置的默认提示词。
     ai_system_prompts: Dict[str, str] = Field(default_factory=dict)

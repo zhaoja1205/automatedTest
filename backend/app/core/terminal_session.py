@@ -63,6 +63,9 @@ class PersistentShell:
         self.eof = False
         self.cwd = ""
         self.busy = False         # 已启动但未结束的前台交互程序（如 nvsipl）
+        # 前台跟随命令（slog2info -W / journalctl -f / tail -f）占用该终端时为 True。
+        # 这类命令不提供交互菜单，后续命令/输入不能写进它的 stdin，只能跳过。
+        self.foreground_follow = False
         # 前台程序已不可交互时为 True：启动窗口内就退出（命令不存在、无执行权限
         # 等），或运行中途意外退出。执行器据此跳过该终端后续的交互输入，
         # 不再逐个等满固定超时。
@@ -376,13 +379,12 @@ class PersistentShell:
 class TerminalPool:
     """按标签懒创建 / 复用终端会话，用例结束时统一关闭。"""
 
-    def __init__(self, ssh, *, work_dir: str = "", driver_export: str = "",
+    def __init__(self, ssh, *, work_dir: str = "",
                  setup_commands: Optional[list] = None,
                  on_log: Optional[Callable[[str], Awaitable[None]]] = None,
                  on_output: Optional[Callable[[str, str], Awaitable[None]]] = None):
         self._ssh = ssh
         self._work_dir = work_dir
-        self._driver_export = driver_export
         self._setup_commands = list(setup_commands or [])
         self._on_log = on_log
         self._on_output = on_output
@@ -407,10 +409,6 @@ class TerminalPool:
             on_log=self._on_log, on_output=self._on_output)
         await shell.open()
         await self._log(f"[{label}] 持久化终端已就绪")
-        if self._driver_export:
-            exit_code, _ = await shell.run(self._driver_export, timeout=15)
-            if exit_code == 0:
-                await self._log(f"[{label}] 已设置驱动库路径: {self._driver_export}")
         if self._work_dir:
             exit_code, _ = await shell.set_cwd(self._work_dir)
             if exit_code != 0:

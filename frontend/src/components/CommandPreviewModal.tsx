@@ -70,7 +70,8 @@ async function copyText(text: string) {
   message.success('已复制到剪贴板')
 }
 
-function CaseCommands({ data }: { data: CommandPreviewCase }) {
+/** 单条用例/一段步骤文本的命令预览内容（命令预览弹窗与说明书示例共用）。 */
+export function CaseCommands({ data }: { data: CommandPreviewCase }) {
   const columns: ColumnsType<CommandPreviewStep> = [
     {
       title: '#',
@@ -150,11 +151,6 @@ function CaseCommands({ data }: { data: CommandPreviewCase }) {
 
   const copyAll = () => {
     const lines: string[] = []
-    if (data.prerequisites_enabled) {
-      data.prerequisites.forEach((p) => {
-        lines.push(p.manual_confirm ? `MANUAL_CONFIRM ${p.command}` : p.command)
-      })
-    }
     data.steps.filter((s) => s.action === 'execute').forEach((s) => lines.push(s.command))
     if (lines.length === 0) {
       message.info('没有可复制的命令')
@@ -204,11 +200,9 @@ function CaseCommands({ data }: { data: CommandPreviewCase }) {
         <>
           <Typography.Text strong style={{ fontSize: 13 }}>
             前置条件
-            {!data.prerequisites_enabled && (
-              <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 6 }}>
-                （工作区已关闭，不会执行）
-              </Typography.Text>
-            )}
+            <Typography.Text type="secondary" style={{ fontSize: 12, marginLeft: 6 }}>
+              （仅展示，不会执行）
+            </Typography.Text>
           </Typography.Text>
           {data.prerequisites.length === 0 ? (
             <div style={{ color: '#9ca3af', fontSize: 12, margin: '4px 0 12px' }}>无</div>
@@ -220,7 +214,6 @@ function CaseCommands({ data }: { data: CommandPreviewCase }) {
                 background: '#fafafa',
                 border: '1px solid #eee',
                 borderRadius: 4,
-                opacity: data.prerequisites_enabled ? 1 : 0.55,
               }}
             >
               {data.prerequisites.map((p, i) => (

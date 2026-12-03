@@ -19,10 +19,21 @@ class OllamaProvider(BaseProvider):
     DEFAULT_MODEL = "qwen2.5:7b"
     DEFAULT_BASE_URL = "http://localhost:11434"
 
-    def __init__(self, base_url: str = "", default_model: str = "", **_):
+    def __init__(
+        self,
+        base_url: str = "",
+        default_model: str = "",
+        disable_thinking: bool = False,
+        **_,
+    ):
         self.base_url = (base_url or self.DEFAULT_BASE_URL).rstrip("/")
         self.default_model = default_model or self.DEFAULT_MODEL
+        self.disable_thinking = disable_thinking
         self._httpx = None
+
+    def _thinking_body(self) -> dict:
+        """Ollama 原生参数：``think: false`` 关闭思考型模型的推理。"""
+        return {"think": False} if self.disable_thinking else {}
 
     def _get_httpx(self):
         if self._httpx is None:
@@ -58,6 +69,7 @@ class OllamaProvider(BaseProvider):
                     "temperature": temperature,
                     "num_predict": max_tokens,
                 },
+                **self._thinking_body(),
             }
             resp = await client.post(
                 f"{self.base_url}/api/chat",
@@ -112,6 +124,7 @@ class OllamaProvider(BaseProvider):
                     "temperature": temperature,
                     "num_predict": max_tokens,
                 },
+                **self._thinking_body(),
             }
             async with client.stream(
                 "POST", f"{self.base_url}/api/chat", json=payload,
@@ -126,7 +139,7 @@ class OllamaProvider(BaseProvider):
                         continue
                     message = data.get("message") or {}
                     thinking = message.get("thinking", "")
-                    if thinking:
+                    if thinking and not self.disable_thinking:
                         yield LLMStreamEvent(type="thinking", text=thinking)
                     text = message.get("content", "")
                     if text:

@@ -1,0 +1,113 @@
+# ============================================================================
+# Unit test scaffold for {{SOURCE_NAME}}
+# Module: {{CATEGORY_INDEX}} {{CATEGORY}} / {{DEVICE_INDEX}} {{DEVICE}} / {{FILE_INDEX}} {{SOURCE_NAME}}
+#
+# Generated as a fixed template by the 单元测试用例 module.  This stage does
+# not analyse the source code; the test file is intentionally left empty.
+#
+#   UUT   : mirror/{{SOURCE_NAME}}  (verbatim copy of the selected source file,
+#           plus same-stem headers that exist next to the source)
+#   Stubs : stubs/  fixed mock / shadow-header harness copied from the project
+#   Tests : test_{{SOURCE_STEM}}.cpp  empty placeholder for later gtest code
+#
+# Usage:
+#   make clean && make all     # build build/test_runner
+#   make test                  # run tests -> doc/test_results.xml + log
+#   make coverage              # lcov/genhtml -> doc/coverage/html/index.html
+#   bash run.sh                # build + gtest + coverage in one shot
+# ============================================================================
+SHELL := /bin/bash
+
+# Root of the generated test directory (it contains tools/gtest and tools/lcov)
+UT_ROOT   := {{ROOT_REL}}
+TOOLS_DIR := $(UT_ROOT)/tools
+GTEST_INC := $(TOOLS_DIR)/gtest/include
+GTEST_LIB := $(TOOLS_DIR)/gtest/lib
+LCOV      := $(TOOLS_DIR)/lcov/bin/lcov
+GENHTML   := $(TOOLS_DIR)/lcov/bin/genhtml
+
+MIRROR_DIR := mirror
+STUB_DIR   := stubs
+BUILD_DIR  := build
+OBJ_DIR    := $(BUILD_DIR)/obj
+# 测试输出产物目录：gtest XML / 执行日志 / 覆盖率报告
+DOC_DIR    := doc
+
+UUT_SRC := $(MIRROR_DIR)/{{SOURCE_NAME}}
+UUT_OBJ := $(OBJ_DIR)/{{SOURCE_STEM}}.o
+
+MOCK_SRCS := $(wildcard $(STUB_DIR)/*.c)
+MOCK_OBJS := $(patsubst $(STUB_DIR)/%.c,$(OBJ_DIR)/stub_%.o,$(MOCK_SRCS))
+
+TEST_SRCS := $(wildcard test_*.cpp)
+TEST_OBJS := $(patsubst %.cpp,$(OBJ_DIR)/%.o,$(TEST_SRCS))
+
+TARGET := $(BUILD_DIR)/test_runner
+
+# Fixed common flags.  Project-specific include paths / defines can be
+# appended without editing the rules, e.g.:
+#   make all EXTRA_INCLUDES="-I/path/to/sdk/include" EXTRA_DEFINES="-DFOO=1"
+DEFINES    := -DUNIT_TEST_ENABLED -D_FILE_OFFSET_BITS=64
+EXTRA_DEFINES ?=
+EXTRA_INCLUDES ?=
+INCLUDES   := -I$(STUB_DIR) -I$(MIRROR_DIR) -I. -I$(GTEST_INC) $(EXTRA_INCLUDES)
+
+CFLAGS   := -std=gnu11 -g -O0 --coverage -fPIC $(DEFINES) $(EXTRA_DEFINES) $(INCLUDES) \
+            -Wall -Wno-unused-parameter -Wno-sign-compare \
+            -Wno-missing-field-initializers -Wno-unused-but-set-variable
+CXXFLAGS := -std=gnu++14 -g -O0 --coverage -fPIC $(DEFINES) $(EXTRA_DEFINES) $(INCLUDES) \
+            -Wall -Wno-unused-parameter -Wno-missing-field-initializers
+LDFLAGS  := --coverage -L$(GTEST_LIB) -lgtest_main -lgtest -lpthread -lm
+
+# Compiler used for the UUT itself (C source -> $(CC), C++ / header -> $(CXX)).
+UUT_CC     := {{UUT_COMPILER}}
+UUT_CFLAGS = {{UUT_FLAGS}}
+
+.PHONY: all clean clean-doc test coverage html
+
+all: $(TARGET)
+
+$(OBJ_DIR):
+	mkdir -p $(OBJ_DIR)
+
+$(UUT_OBJ): $(UUT_SRC) $(wildcard $(MIRROR_DIR)/*.h) $(wildcard $(STUB_DIR)/*.h) | $(OBJ_DIR)
+	$(UUT_CC) -c $(UUT_CFLAGS) $(UUT_SRC) -o $@
+
+$(OBJ_DIR)/stub_%.o: $(STUB_DIR)/%.c $(wildcard $(STUB_DIR)/*.h) | $(OBJ_DIR)
+	$(CC) -c $(CFLAGS) $< -o $@
+
+$(OBJ_DIR)/%.o: %.cpp $(wildcard $(STUB_DIR)/*.h) $(wildcard $(MIRROR_DIR)/*.h) | $(OBJ_DIR)
+	$(CXX) -c $(CXXFLAGS) $< -o $@
+
+$(TARGET): $(UUT_OBJ) $(MOCK_OBJS) $(TEST_OBJS)
+	$(CXX) $^ -o $@ $(LDFLAGS)
+
+$(DOC_DIR):
+	mkdir -p $(DOC_DIR)
+
+test: $(TARGET) | $(DOC_DIR)
+	./$(TARGET) --gtest_output=xml:$(DOC_DIR)/test_results.xml \
+	    2>&1 | tee $(DOC_DIR)/test_execution.log
+
+coverage: test
+	$(LCOV) --capture --directory $(BUILD_DIR) \
+	    --output-file $(DOC_DIR)/coverage_raw.info \
+	    --rc lcov_branch_coverage=1 --ignore-errors gcov,source,graph
+	$(LCOV) --extract $(DOC_DIR)/coverage_raw.info '*/mirror/{{SOURCE_NAME}}' \
+	    --output-file $(DOC_DIR)/coverage_uut.info \
+	    --rc lcov_branch_coverage=1 --ignore-errors gcov,source,graph
+	$(LCOV) --summary $(DOC_DIR)/coverage_uut.info \
+	    --rc lcov_branch_coverage=1 > $(DOC_DIR)/coverage_summary.txt 2>&1
+	$(GENHTML) $(DOC_DIR)/coverage_uut.info --branch-coverage \
+	    --output-directory $(DOC_DIR)/coverage/html \
+	    --ignore-errors source > $(DOC_DIR)/genhtml.log 2>&1
+	@cat $(DOC_DIR)/coverage_summary.txt
+
+html: coverage
+
+clean:
+	rm -rf $(BUILD_DIR)
+	mkdir -p $(BUILD_DIR)/obj
+
+clean-doc:
+	rm -rf $(DOC_DIR)

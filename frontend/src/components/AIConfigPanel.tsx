@@ -13,7 +13,7 @@ import { useState, useEffect, useCallback, useRef } from 'react'
 import { isAxiosError } from 'axios'
 import {
   Card, Form, Input, Select, AutoComplete, Switch, Button, Space, Alert,
-  Typography, Divider, InputNumber, Tooltip, Spin, Radio, Modal, Popconfirm,
+  Typography, Divider, Tooltip, Spin, Radio, Modal, Popconfirm,
   message,
 } from 'antd'
 import {
@@ -501,6 +501,28 @@ export default function AIConfigPanel() {
           />
         </Form.Item>
 
+        {/* 关闭模型思考 */}
+        <Form.Item
+          name="ai_disable_thinking"
+          label={
+            <Tooltip title="开启后尽量关闭模型的 reasoning/thinking：Anthropic 协议传 thinking=disabled，OpenAI 兼容协议传 enable_thinking=false，Ollama 传 think=false。若模型本身不支持关闭，则至少不再展示思考过程。也可直接选用名称带 no-thinking 的模型。">
+              <Text strong style={{ fontSize: 14 }}>关闭模型思考（thinking）</Text>
+            </Tooltip>
+          }
+          valuePropName="checked"
+          extra={
+            <Text type="secondary" style={{ fontSize: 12 }}>
+              仅对支持关闭思考的模型/网关生效；不生效时请改用非思考模型
+            </Text>
+          }
+        >
+          <Switch
+            checkedChildren="已关闭"
+            unCheckedChildren="跟随模型"
+            style={{ minWidth: 80 }}
+          />
+        </Form.Item>
+
         {/* 自动分析所有 Fail */}
         <Form.Item
           name="ai_auto_analyze"
@@ -516,11 +538,6 @@ export default function AIConfigPanel() {
             unCheckedChildren="关"
             style={{ minWidth: 60 }}
           />
-        </Form.Item>
-
-        {/* 缓存 TTL */}
-        <Form.Item name="ai_cache_ttl_hours" label="缓存有效期（小时）" style={{ maxWidth: 180 }}>
-          <InputNumber min={1} max={168} style={{ width: 120 }} />
         </Form.Item>
       </Form>
 

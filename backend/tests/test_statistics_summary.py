@@ -2,7 +2,6 @@
 import asyncio
 import os
 import sys
-import tempfile
 from types import SimpleNamespace
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -11,7 +10,6 @@ sys.path.insert(0, _BACKEND_DIR)
 
 from openpyxl import Workbook, load_workbook  # noqa: E402
 
-from app.ai.cache import AICache  # noqa: E402
 from app.ai.providers.base import LLMResponse  # noqa: E402
 from app.ai.service import AIService  # noqa: E402
 from app.core.excel_handler import ExcelHandler  # noqa: E402
@@ -206,7 +204,6 @@ def test_generate_test_statistics_parses_json():
     payload = '{"basic_info": "测试人员：张三\\n测试版本：V1.0", "quality_goal": "1. 执行率 100%", "summary": "整体通过。"}'
     svc = AIService({"ai_enabled": True, "ai_protocol": "openai", "ai_api_key": "k"})
     svc._provider = _FakeProvider(payload)
-    svc._cache = AICache(cache_dir=tempfile.mkdtemp(prefix="ai_stats_cache_"))
 
     result = asyncio.run(svc.generate_test_statistics({
         "workbook": "case", "tester": "张三", "version": "V1.0",

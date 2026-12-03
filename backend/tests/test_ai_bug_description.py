@@ -2,13 +2,11 @@
 import asyncio
 import os
 import sys
-import tempfile
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _BACKEND_DIR = os.path.dirname(_HERE)
 sys.path.insert(0, _BACKEND_DIR)
 
-from app.ai.cache import AICache  # noqa: E402
 from app.ai.providers.base import LLMResponse  # noqa: E402
 from app.ai.service import AIService  # noqa: E402
 from app.core.bug_list import sync_failed_cases_to_bug_list  # noqa: E402
@@ -30,8 +28,6 @@ class _FakeProvider:
 def _service_with(provider, enabled=True):
     svc = AIService({"ai_enabled": enabled, "ai_protocol": "openai", "ai_api_key": "k"})
     svc._provider = provider if enabled else None
-    # 测试使用独立缓存目录，避免命中本地 runtime/ai_cache 中的真实结果
-    svc._cache = AICache(cache_dir=tempfile.mkdtemp(prefix="ai_cache_test_"))
     return svc
 
 
@@ -63,7 +59,8 @@ def test_generate_bug_description_disabled_returns_error():
     assert "_error" in result
 
 
-def test_generate_bug_description_cache_hits():
+def test_generate_bug_description_does_not_cache():
+    """所有 AI 调用不做缓存：同样输入第二次仍请求模型。"""
     provider = _FakeProvider()
     svc = _service_with(provider)
 
@@ -77,8 +74,7 @@ def test_generate_bug_description_cache_hits():
         return first, second
 
     first, second = asyncio.run(_twice())
-    assert len(provider.calls) == 1
-    assert second.get("_from_cache") is True
+    assert len(provider.calls) == 2
     assert second["description"] == first["description"]
     assert second["severity"] == first["severity"]
 
