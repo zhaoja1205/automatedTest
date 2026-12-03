@@ -4,14 +4,14 @@
  * 使用方式：
  *   1. 输入 PC 本地路径，扫描成文件树
  *   2. 选择要显示的文件后缀（默认 .so）
- *   3. 在树中勾选要推送的文件
- *   4. 为每个文件配置板端目标路径（支持批量填充目录）
+ *   3. 在树中勾选要推送的文件，或点「全选」一次选中所有匹配文件
+ *   4. 为每个文件配置板端目标路径（支持批量填充目录），推送列表里可逐行取消勾选暂不推送
  *   5. 批量推送；Linux 下无写权限的目标可勾选 sudo，经 tmp 目录中转
  *
  * 页面状态（路径、后缀、勾选文件、各文件远端路径、sudo 配置等）会自动
  * 保存到 localStorage，刷新或重启后自动恢复。
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { isAxiosError } from 'axios'
 import {
   Alert,
@@ -58,6 +58,8 @@ interface SelectedFile {
   size: number
   remotePath: string
   useSudo: boolean
+  /** 是否参与本次推送（取消勾选后仍保留在列表中，方便稍后恢复） */
+  push: boolean
 }
 
 /** 持久化到 localStorage 的页面状态，刷新 / 重启后自动恢复。 */
@@ -69,7 +71,28 @@ interface PersistedPushState {
   tmpDir: string
   checkedKeys: string[]
   selected: SelectedFile[]
+  /** 勾选过的全部文件（含暂时取消勾选的），重新勾选时恢复已填路径与 sudo 设置 */
+  cachedSelected: SelectedFile[]
   expandedKeys: string[]
+}
+
+/** 把 localStorage 里的选择项规整为 SelectedFile（兼容缺少字段的旧数据）。 */
+function normalizeSelected(items: unknown): SelectedFile[] {
+  if (!Array.isArray(items)) return []
+  return items
+    .filter((item): item is Partial<SelectedFile> => (
+      Boolean(item) && typeof (item as Partial<SelectedFile>).path === 'string'
+    ))
+    .map(item => ({
+      path: String(item.path),
+      rel: typeof item.rel === 'string' ? item.rel : String(item.path),
+      name: typeof item.name === 'string' ? item.name : String(item.path),
+      size: Number(item.size) || 0,
+      remotePath: typeof item.remotePath === 'string' ? item.remotePath : '',
+      useSudo: Boolean(item.useSudo),
+      // 旧状态没有 push 字段，默认参与推送
+      push: item.push !== false,
+    }))
 }
 
 function loadPersistedState(): PersistedPushState | null {
@@ -84,18 +107,8 @@ function loadPersistedState(): PersistedPushState | null {
         (ext): ext is string => typeof ext === 'string' && ext.trim() !== '')
       : []
 
-    const selected = Array.isArray(data.selected)
-      ? data.selected
-        .filter(item => item && typeof item.path === 'string')
-        .map(item => ({
-          path: item.path,
-          rel: typeof item.rel === 'string' ? item.rel : item.path,
-          name: typeof item.name === 'string' ? item.name : item.path,
-          size: Number(item.size) || 0,
-          remotePath: typeof item.remotePath === 'string' ? item.remotePath : '',
-          useSudo: Boolean(item.useSudo),
-        }))
-      : []
+    const selected = normalizeSelected(data.selected)
+    const cachedSelected = normalizeSelected(data.cachedSelected)
 
     const stringList = (value: unknown): string[] => (
       Array.isArray(value) ? value.filter((key): key is string => typeof key === 'string') : []
@@ -109,6 +122,8 @@ function loadPersistedState(): PersistedPushState | null {
       tmpDir: typeof data.tmpDir === 'string' ? data.tmpDir : '/tmp',
       checkedKeys: stringList(data.checkedKeys),
       selected,
+      // 旧状态没有单独缓存，直接用当前选择项初始化
+      cachedSelected: cachedSelected.length > 0 ? cachedSelected : selected,
       expandedKeys: stringList(data.expandedKeys),
     }
   } catch {
@@ -209,6 +224,15 @@ export default function FilePushPage() {
     () => savedState?.selected ?? [],
   )
 
+  // 勾选过的文件配置缓存：树上取消勾选后仍保留已填的目标路径 / sudo / 推送标记，
+  // 重新勾选时原样恢复，而不是按批量目录重新生成。
+  const selectionCacheRef = useRef<Map<string, SelectedFile> | null>(null)
+  if (selectionCacheRef.current === null) {
+    selectionCacheRef.current = new Map(
+      (savedState?.cachedSelected ?? []).map(item => [item.path, item]),
+    )
+  }
+
   const [remoteBase, setRemoteBase] = useState(() => savedState?.remoteBase ?? '')
   const [boardType, setBoardType] = useState<'linux' | 'qnx'>(
     () => savedState?.boardType ?? 'linux',
@@ -218,7 +242,8 @@ export default function FilePushPage() {
   const [pushing, setPushing] = useState(false)
   const [failures, setFailures] = useState<PushTreeItemResult[]>([])
 
-  const hasSudoItems = selected.some(item => item.useSudo)
+  const pushCount = selected.filter(item => item.push).length
+  const hasSudoItems = selected.some(item => item.push && item.useSudo)
 
   const runScan = async (
     rawPath: string,
@@ -290,6 +315,13 @@ export default function FilePushPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // 选择列表变化时同步到缓存（只增改不删：取消勾选仍保留填好的配置）
+  useEffect(() => {
+    const cache = selectionCacheRef.current
+    if (!cache) return
+    selected.forEach(item => cache.set(item.path, item))
+  }, [selected])
+
   // 状态变化即写入 localStorage，刷新 / 重启后自动恢复
   useEffect(() => {
     const payload: PersistedPushState = {
@@ -300,6 +332,7 @@ export default function FilePushPage() {
       tmpDir,
       checkedKeys: checkedKeys.map(String),
       selected,
+      cachedSelected: Array.from(selectionCacheRef.current?.values() ?? []),
       expandedKeys: expandedKeys.map(String),
     }
     try {
@@ -314,15 +347,22 @@ export default function FilePushPage() {
     if (scanned) runScan(rootPath, next)
   }
 
-  const handleCheck: TreeProps['onCheck'] = (checked) => {
-    const keys = (Array.isArray(checked) ? checked : checked.checked).map(String)
-    setCheckedKeys(keys)
-
-    const filePaths = keys.filter(key => fileMap.has(key))
+  /** 按勾选的文件更新推送列表：保留已配置的远端路径 / sudo，新增项用批量目录填充。 */
+  const applyCheckedFilePaths = (filePaths: string[]) => {
     setSelected(prev => filePaths.map(path => {
       const existing = prev.find(item => item.path === path)
       if (existing) return existing
       const node = fileMap.get(path)
+      // 之前在树上取消勾选过：恢复当时填好的路径与 sudo，只刷新文件元信息
+      const cached = selectionCacheRef.current?.get(path)
+      if (cached) {
+        return {
+          ...cached,
+          rel: node?.rel || cached.rel,
+          name: node?.name ?? cached.name,
+          size: node?.size ?? cached.size,
+        }
+      }
       const rel = node?.rel || node?.name || path
       return {
         path,
@@ -331,8 +371,29 @@ export default function FilePushPage() {
         size: node?.size ?? 0,
         remotePath: joinRemote(remoteBase, rel),
         useSudo: false,
+        push: true,
       }
     }))
+  }
+
+  const handleCheck: TreeProps['onCheck'] = (checked) => {
+    const keys = (Array.isArray(checked) ? checked : checked.checked).map(String)
+    setCheckedKeys(keys)
+    applyCheckedFilePaths(keys.filter(key => fileMap.has(key)))
+  }
+
+  /** 全选：勾选所有已扫描到的文件（目录状态由树自动推导）。 */
+  const selectAllFiles = () => {
+    const fileKeys = Array.from(fileMap.keys())
+    if (fileKeys.length === 0) { message.warning('没有可勾选的文件'); return }
+    setCheckedKeys(fileKeys)
+    applyCheckedFilePaths(fileKeys)
+  }
+
+  /** 取消全选：清空勾选与推送列表。 */
+  const clearSelection = () => {
+    setCheckedKeys([])
+    setSelected([])
   }
 
   const removeSelected = (path: string) => {
@@ -342,6 +403,8 @@ export default function FilePushPage() {
     })
     setCheckedKeys(nextKeys)
     setSelected(prev => prev.filter(item => item.path !== path))
+    // 明确从列表移除时清掉缓存，再次勾选按批量目录重新填充
+    selectionCacheRef.current?.delete(path)
   }
 
   const updateSelected = (path: string, patch: Partial<SelectedFile>) => {
@@ -363,7 +426,9 @@ export default function FilePushPage() {
 
   const handlePush = async () => {
     if (selected.length === 0) { message.warning('请先在树中勾选要推送的文件'); return }
-    const missing = selected.filter(item => !item.remotePath.trim())
+    const toPush = selected.filter(item => item.push)
+    if (toPush.length === 0) { message.warning('请至少勾选一个要推送的文件'); return }
+    const missing = toPush.filter(item => !item.remotePath.trim())
     if (missing.length > 0) {
       message.warning(`还有 ${missing.length} 个文件未配置板端目标路径`)
       return
@@ -377,7 +442,7 @@ export default function FilePushPage() {
     setFailures([])
     try {
       const res = await pushTreeToBoard(
-        selected.map(item => ({
+        toPush.map(item => ({
           local_path: item.path,
           remote_path: item.remotePath.trim(),
           use_sudo: item.useSudo,
@@ -400,6 +465,31 @@ export default function FilePushPage() {
   }
 
   const columns = useMemo<ColumnsType<SelectedFile>>(() => [
+    {
+      title: (
+        <Tooltip title="勾选后才会推送；表头可一键全选 / 全不选">
+          <Space size={4}>
+            <Checkbox
+              checked={selected.length > 0 && pushCount === selected.length}
+              indeterminate={pushCount > 0 && pushCount < selected.length}
+              onChange={(e) => setSelected(prev => prev.map(item => ({
+                ...item,
+                push: e.target.checked,
+              })))}
+            />
+            <span>推送</span>
+          </Space>
+        </Tooltip>
+      ),
+      key: 'push',
+      width: 82,
+      render: (_, item) => (
+        <Checkbox
+          checked={item.push}
+          onChange={(e) => updateSelected(item.path, { push: e.target.checked })}
+        />
+      ),
+    },
     {
       title: '文件',
       key: 'file',
@@ -457,18 +547,24 @@ export default function FilePushPage() {
         </Tooltip>
       ),
     },
-  ], [boardType, checkedKeys, fileMap, remoteBase])
+  ], [boardType, checkedKeys, fileMap, remoteBase, selected, pushCount])
 
   return (
     <Card
       title={<><CloudUploadOutlined style={{ marginRight: 8 }} />推送文件到板端</>}
       extra={(
         <Space>
-          {selected.length > 0 && <Text type="secondary">已选 {selected.length} 个</Text>}
+          {selected.length > 0 && (
+            <Text type="secondary">
+              {pushCount === selected.length
+                ? `已选 ${selected.length} 个`
+                : `已选 ${selected.length} 个，待推送 ${pushCount} 个`}
+            </Text>
+          )}
           <Button
             type="primary"
             loading={pushing}
-            disabled={selected.length === 0}
+            disabled={pushCount === 0}
             onClick={handlePush}
           >
             推送
@@ -517,7 +613,9 @@ export default function FilePushPage() {
         {scanned && (
           <Space size={8} wrap>
             <Tag color="blue">匹配 {matchedCount} 个文件</Tag>
-            <Tag color="green">已选 {selected.length} 个</Tag>
+            <Tag color="green">
+              已选 {selected.length} 个{pushCount < selected.length ? `（待推送 ${pushCount} 个）` : ''}
+            </Tag>
             {truncated && <Tag color="orange">文件过多，结果已截断</Tag>}
           </Space>
         )}
@@ -530,6 +628,25 @@ export default function FilePushPage() {
             maxHeight: 380,
             overflow: 'auto',
           }}>
+            <Space size={8} wrap style={{ marginBottom: 8 }}>
+              <Button
+                size="small"
+                disabled={matchedCount === 0}
+                onClick={selectAllFiles}
+              >
+                全选
+              </Button>
+              <Button
+                size="small"
+                disabled={selected.length === 0}
+                onClick={clearSelection}
+              >
+                取消全选
+              </Button>
+              <Text type="secondary" style={{ fontSize: 12 }}>
+                勾选或全选后，文件会出现在下方推送列表
+              </Text>
+            </Space>
             {matchedCount > 0 ? (
               <Tree
                 checkable
