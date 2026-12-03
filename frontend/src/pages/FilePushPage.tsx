@@ -137,11 +137,17 @@ function formatSize(size: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
-/** 把批量目录与相对路径拼成板端目标路径。 */
-function joinRemote(base: string, rel: string): string {
+/** 取路径的文件名部分（兼容 / 与 \ 分隔符）。 */
+function fileName(path: string): string {
+  const sep = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return sep >= 0 ? path.slice(sep + 1) : path
+}
+
+/** 把批量目录与文件名拼成板端目标路径（不拼接文件自身的目录层级）。 */
+function joinRemote(base: string, filename: string): string {
   const trimmed = base.trim()
   if (!trimmed) return ''
-  return `${trimmed.replace(/\/+$/, '')}/${rel}`
+  return `${trimmed.replace(/\/+$/, '')}/${filename}`
 }
 
 /** 后端树 → antd Tree；同时收集文件节点，供勾选时读取元数据。 */
@@ -369,7 +375,7 @@ export default function FilePushPage() {
         rel,
         name: node?.name ?? rel,
         size: node?.size ?? 0,
-        remotePath: joinRemote(remoteBase, rel),
+        remotePath: joinRemote(remoteBase, fileName(path)),
         useSudo: false,
         push: true,
       }
@@ -419,7 +425,7 @@ export default function FilePushPage() {
     if (!base) { message.warning('请先填写批量目标目录'); return }
     setSelected(prev => prev.map(item => ({
       ...item,
-      remotePath: joinRemote(base, item.rel),
+      remotePath: joinRemote(base, fileName(item.path)),
     })))
     message.success(`已为 ${selected.length} 个文件填充目标路径`)
   }
@@ -671,7 +677,7 @@ export default function FilePushPage() {
               <Text strong>批量目标目录：</Text>
               <Input
                 style={{ marginTop: 4 }}
-                placeholder="如 /tmp/so/，将按相对路径拼接到每个文件"
+                placeholder="如 /tmp/so/，所有文件直接推送到该目录（不拼接子目录）"
                 value={remoteBase}
                 onChange={(e) => setRemoteBase(e.target.value)}
                 addonAfter={(

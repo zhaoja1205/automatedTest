@@ -14,6 +14,7 @@
 - **`frontend/src/pages/FilePushPage.tsx`** — 扫描出的文件树上方新增「全选」「取消全选」按钮：全选勾选所有匹配文件并加入下方推送列表（保留已配置的板端路径与 sudo 设置），取消全选清空勾选与推送列表
 - **`frontend/src/pages/FilePushPage.tsx`** — 下方推送列表新增「推送」勾选列（表头可一键全选/全不选）：取消勾选的文件仍保留在列表中但不会参与本次推送；推送前的路径/sudo 校验只针对勾选的文件，标题与按钮按实际待推送数量显示
 - **`frontend/src/pages/FilePushPage.tsx`** — 在树上取消勾选再重新勾选时，恢复该文件之前填好的板端目标路径、sudo 与推送标记（配置缓存同步持久化到 localStorage）；只有点击列表行的删除按钮才清掉缓存
+- **`frontend/src/pages/FilePushPage.tsx`** — 按批量目录生成目标路径时只拼接文件名、不保留扫描目录里的子目录层级：`sub/libfoo.so` → `<批量目录>/libfoo.so`
 
 ---
 
