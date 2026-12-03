@@ -17,6 +17,7 @@ import copy
 import io
 import logging
 import re
+import zipfile
 from pathlib import Path
 from typing import Any, Optional
 
@@ -24,7 +25,11 @@ from docx.oxml.ns import qn
 from lxml import etree
 
 from app.core import arch_sections
-from app.core.arch_skeleton_scanner import SkeletonScanner, _text_of_paragraph
+from app.core.arch_skeleton_scanner import (
+    SkeletonScanner,
+    _heading_level,
+    _text_of_paragraph,
+)
 from app.core.template_engine import (
     _shrink_png_if_huge,
     fetch_plantuml_png,
@@ -325,6 +330,141 @@ def _insert_text_into_table_cell(scanner: SkeletonScanner, tbl_elem, text: str,
 
 
 # ============================================================================
+# 前置：历史记录 / 正式审批（表 38 / 45，对齐 SWE.2 的版本管理口径）
+# ============================================================================
+# 骨架里两张表位置固定（body 子节点 #38 历史记录、#45 正式审批），没有标题
+# 段落可定位，所以按"表头文字"找，比按下标稳（模板修订时下标会漂）。
+_HISTORY_HEADERS = ("日期", "版本号", "作者", "修改内容")
+_REVIEW_HEADERS = ("版本号", "评审日期", "评审人", "审批人", "评审意见")
+
+
+def _table_headers(tbl) -> list[str]:
+    rows = tbl.findall(qn("w:tr"))
+    if not rows:
+        return []
+    return [
+        "".join(t.text or "" for t in tc.iter(qn("w:t"))).strip()
+        for tc in rows[0].findall(qn("w:tc"))
+    ]
+
+
+def _find_front_table(scanner: SkeletonScanner, headers: tuple[str, ...]):
+    """按表头匹配文档里的表（只在前 80 个 body 子节点里找，避开正文大表）。"""
+    body = scanner.doc.element.body
+    for i, el in enumerate(body):
+        if i > 80:
+            break
+        if el.tag != qn("w:tbl"):
+            continue
+        got = _table_headers(el)
+        if got[: len(headers)] == list(headers):
+            return el
+    return None
+
+
+def _doc_meta_values(project: dict) -> dict:
+    """SWE.3 文档元信息：swe3.doc_meta 优先，留空回落 project.meta / project.history。
+
+    与 SWE.2 的 _build_swe2_context 同一口径，避免两本书封面版本不一致。
+    """
+    from datetime import datetime
+
+    aspice = project.get("aspice", {}) or {}
+    swe3 = aspice.get("swe3", {}) or {}
+    meta = project.get("meta", {}) or {}
+    src = swe3.get("doc_meta") or {}
+    return {
+        "version": (src.get("version") or "").strip() or meta.get("doc_version") or "V1.0",
+        "company": (src.get("company") or "").strip() or meta.get("company") or "中科创达软件股份有限公司",
+        "modifier": (src.get("modifier") or "").strip() or meta.get("modifier", ""),
+        "today": datetime.now().strftime("%Y/%m/%d").lstrip("0"),
+    }
+
+
+_COVER_COMPANY_FALLBACKS = ("中科创达软件股份有限公司", "__COMPANY__")
+
+
+def _fill_cover(scanner: SkeletonScanner, project: dict, vals: dict) -> None:
+    """封面：项目名 + 版本号 + 公司落款。
+
+    模板封面是写死的文字（`PreDev 项目软件详细设计书` / `版本号：V1.0` /
+    `中科创达软件股份有限公司`），没有占位符，所以按内容定位段落、替换 run 文字。
+    """
+    body = scanner.doc.element.body
+    project_code = ((project.get("aspice", {}) or {}).get("project_code")
+                    or project.get("name") or "")
+    for i, el in enumerate(body[:80]):
+        if el.tag != qn("w:p"):
+            continue
+        text = "".join(t.text or "" for t in el.iter(qn("w:t")))
+        if "版本号：" in text:
+            for t in el.iter(qn("w:t")):
+                if (t.text or "").startswith("V") and re.match(r"^V\d", t.text or ""):
+                    t.text = vals["version"]
+                    break
+        elif project_code and text.strip() == "PreDev项目软件详细设计书":
+            t_first = el.find(f".//{qn('w:t')}")
+            if t_first is not None and t_first.text == "PreDev":
+                t_first.text = project_code
+        elif text.strip() in _COVER_COMPANY_FALLBACKS:
+            # 模板封面落款文字不固定（中科创达 / 模板作者自己的公司名），
+            # 含占位符时只认 __COMPANY__，整体替换成配置值即可
+            for t in el.iter(qn("w:t")):
+                if (t.text or "").strip() in _COVER_COMPANY_FALLBACKS:
+                    t.text = vals["company"]
+                    break
+
+
+def _fill_history_and_reviews(scanner: SkeletonScanner, project: dict) -> None:
+    """填「历史记录」与「正式审批」两张表。
+
+    数据来源与 SWE.2 一致：
+      - 历史记录：swe3.history > 项目级 project.history > 单行「初版」
+      - 正式审批：swe3.reviews > 项目级 project.reviews > 空表（只留表头）
+    版本号/作者缺省用 doc_meta（封面同一个值），保证封面与修订记录一致。
+    """
+    aspice = project.get("aspice", {}) or {}
+    swe3 = aspice.get("swe3", {}) or {}
+    vals = _doc_meta_values(project)
+    _fill_cover(scanner, project, vals)
+
+    hist_src = (swe3.get("history") or project.get("history")
+                or [{"date": vals["today"], "version": vals["version"],
+                     "author": vals["modifier"], "change": "初版"}])
+    hist_rows = []
+    for h in hist_src:
+        hist_rows.append([
+            h.get("date", "") or vals["today"],
+            h.get("version", "") or vals["version"],
+            h.get("author", "") or vals["modifier"],
+            h.get("content") or h.get("change") or h.get("description", ""),
+        ])
+    tbl = _find_front_table(scanner, _HISTORY_HEADERS)
+    if tbl is not None:
+        _rebuild_table_rows(tbl, hist_rows, keep_header=1)
+        logger.info("历史记录表已填 %d 行", len(hist_rows))
+    else:
+        logger.warning("历史记录表未找到，跳过")
+
+    rev_src = swe3.get("reviews") or project.get("reviews") or []
+    rev_rows = []
+    for r in rev_src:
+        rev_rows.append([
+            r.get("version", "") or vals["version"],
+            r.get("review_date") or r.get("date", ""),
+            r.get("reviewer", ""),
+            r.get("approver", ""),
+            r.get("opinion") or r.get("comment", ""),
+        ])
+    tbl = _find_front_table(scanner, _REVIEW_HEADERS)
+    if tbl is not None:
+        _rebuild_table_rows(tbl, rev_rows, keep_header=1)
+        logger.info("正式审批表已填 %d 行", len(rev_rows))
+    else:
+        logger.warning("正式审批表未找到，跳过")
+
+
+# ============================================================================
 # 章节 1：概述 — 1.3 参考文档表
 # ============================================================================
 def _fill_chapter_1_overview(scanner: SkeletonScanner, project: dict) -> None:
@@ -376,7 +516,7 @@ def _append_terms(scanner: SkeletonScanner, project: dict) -> None:
     if h is None:
         logger.warning("2 术语定义 heading 未找到")
         return
-    tbl = scanner.find_table_after(h, stop_at_next_heading_level=2)
+    tbl = scanner.find_table_after(h, stop_at_next_heading_level=3)
     if tbl is None:
         logger.warning("2 术语定义表未找到")
         return
@@ -438,7 +578,7 @@ def _fill_chapter_3_mapping_table(scanner: SkeletonScanner, project: dict) -> No
     if h is None:
         return
     # 找锚点之后、下一个 L2 heading 之前的表
-    tbl = scanner.find_table_after(h, stop_at_next_heading_level=2)
+    tbl = scanner.find_table_after(h, stop_at_next_heading_level=3)
     if tbl is None:
         logger.warning("3.2 映射表未找到")
         return
@@ -1534,6 +1674,363 @@ def _render_module_block(
             scanner.insert_paragraph_after(l3_seq, "（本模块暂无时序图）")
 
 
+# --------------------------------------------------------------------------
+# 第 15 章 共通定义
+# --------------------------------------------------------------------------
+#
+# 骨架模板里的 15 章是死数据（样例来自 imx623 模组），这里用第 13 章识别出的
+# `swe3.common_defs` 原地替换。实测布局（swe3_detail.docx body 268~324）：
+#   共通定义 L2
+#     常量   L3 + 普通段 + TBL[序号|常量名|值|说明] + 末行「路径」(gridSpan 3)
+#     变量   L3 + 普通段 + TBL[序号|常量名|类型|值|说明] + 末行「路径」(gridSpan 4)
+#     枚举   L3 + N × (L4「Enum X」 + TBL[序号|枚举值|说明] + 末行「路径」(gridSpan 2))
+#     结构体 L3 + N × (L4「Structure X」 + TBL[结构体声明|…(gridSpan 2) / 结构体介绍|…
+#                                   / 数据|类型|说明 … / 末行「路径」(gridSpan 2)])
+#     配置文件 L3 + 普通段 + TBL[序号|位置|功能]（无路径行）
+#   系统集成 L2
+#
+# 替换策略：某分类在 common_defs 里为空 → 保留模板样例；有数据 → 整节重建。
+# 重建一律「保住表头 / 结构体声明、介绍、列标题 这几个模板行 + 末行路径行」，
+# 数据行从模板第一个数据行克隆，最后把路径行的内容换成实际来源文件。
+
+_SHADE_LABEL = "E6E6E6"   # 「路径」标签格灰底，和模板一致
+_XML_SPACE = "{http://www.w3.org/XML/1998/namespace}space"
+
+
+def _cell_multiline_text(tc, text) -> None:
+    """写单元格文本，`\\n` 转成 Word 换行（<w:br/>）。
+
+    `_set_cell_text` 是 `t.text = text`，换行符原样进 <w:t>，Word 不会断行 ——
+    15.2 变量的类型 / 值是多行 C 片段，必须走这个。
+    """
+    for child in list(tc):
+        if child.tag in (qn("w:p"), qn("w:tbl")):
+            tc.remove(child)
+    p = etree.SubElement(tc, qn("w:p"))
+    lines = str(text).split("\n")
+    for li, line in enumerate(lines):
+        r = etree.SubElement(p, qn("w:r"))
+        if li:
+            etree.SubElement(r, qn("w:br"))
+        if line:
+            t = etree.SubElement(r, qn("w:t"))
+            t.set(_XML_SPACE, "preserve")
+            t.text = line
+
+
+def _row_cells(tr) -> list:
+    return tr.findall(qn("w:tc"))
+
+
+def _cell_text(tc) -> str:
+    return "".join((t.text or "") for t in tc.iter(qn("w:t"))).strip()
+
+
+def _is_path_row(tr) -> bool:
+    tcs = _row_cells(tr)
+    return bool(tcs) and _cell_text(tcs[0]) == "路径"
+
+
+def _fill_path_row(tr, sources) -> None:
+    """把模板的「路径」行内容换成实际来源文件（去重、排序、按行列出）。"""
+    tcs = _row_cells(tr)
+    if len(tcs) < 2:
+        return
+    _cell_multiline_text(tcs[0], "路径")
+    tcPr = tcs[0].find(qn("w:tcPr"))
+    if tcPr is not None:
+        for old in tcPr.findall(qn("w:shd")):
+            tcPr.remove(old)
+        shd = etree.SubElement(tcPr, qn("w:shd"))
+        shd.set(qn("w:val"), "clear")
+        shd.set(qn("w:color"), "auto")
+        shd.set(qn("w:fill"), _SHADE_LABEL)
+    _cell_multiline_text(tcs[1], _fmt_paths(sources))
+
+
+def _fmt_paths(sources) -> str:
+    uniq = sorted({s for s in (sources or []) if s})
+    return "\n".join(uniq)
+
+
+def _sources_of(rows: list[dict]) -> list[str]:
+    return [r["source"] for r in rows if r.get("source")]
+
+
+def _build_tr(template_tr, cells: list[str]):
+    tr = copy.deepcopy(template_tr)
+    tcs = _row_cells(tr)
+    for i, tc in enumerate(tcs):
+        _cell_multiline_text(tc, cells[i] if i < len(cells) else "")
+    return tr
+
+
+def _fill_body_table(tbl, rows: list[list[str]], sources) -> None:
+    """普通表（常量/变量/配置文件）：表头行 1 行 + 数据行 N 行 [+ 末行路径]。
+
+    数据行模板取「模板里第一个非表头、非路径的行」；只有数据行和路径行一样是
+    gridSpan 合并的才会退化，实际模板不会。
+    """
+    trs = tbl.findall(qn("w:tr"))
+    if not trs:
+        return
+    header = trs[0]
+    path_tr = trs[-1] if len(trs) > 1 and _is_path_row(trs[-1]) else None
+    data_tpl = None
+    for tr in trs[1:]:
+        if path_tr is not None and tr is path_tr:
+            continue
+        data_tpl = tr
+        break
+    if data_tpl is None:               # 没有数据行 → 退化用表头样式
+        data_tpl = header
+    data_tpl = copy.deepcopy(data_tpl)
+    path_tpl = copy.deepcopy(path_tr) if path_tr is not None else None
+
+    for tr in trs[1:]:
+        tbl.remove(tr)
+    for cells in rows:
+        tbl.append(_build_tr(data_tpl, cells))
+    if path_tpl is not None:
+        _fill_path_row(path_tpl, sources)
+        tbl.append(path_tpl)
+
+
+def _struct_source_path(struct: dict) -> str:
+    """结构体的来源路径：优先 `source`，退化到声明串里抠出的头文件名。"""
+    src = struct.get("source")
+    if src:
+        return str(src)
+    decl = struct.get("declaration") or ""
+    m = re.search(r'#\s*include\s*[<"]([^>"]+)[>"]', decl)
+    return m.group(1) if m else ""
+
+
+def _fill_struct_table(tbl, struct: dict) -> None:
+    """结构体表：结构体声明 / 结构体介绍 / 数据|类型|说明 / 路径 四段，原样保留前三段骨架。
+
+    模板结构：tr0 = [结构体声明][内容(gridSpan2)]
+              tr1 = [结构体介绍][内容(gridSpan2)]
+              tr2 = [数据][类型][说明]
+              tr3.. = 字段行
+              末行 = [路径][内容(gridSpan2)]
+
+    现在每个结构体各占一张表，因此路径行只写它自己的来源文件。
+    """
+    trs = tbl.findall(qn("w:tr"))
+    if len(trs) < 4:
+        return
+    decl_row, intro_row, field_hdr = trs[0], trs[1], trs[2]
+    # 末行如果不是路径行（老逻辑），也不要做成路径行
+    path_row = trs[-1] if _is_path_row(trs[-1]) else None
+    field_tpl = None
+    for tr in trs[3:]:
+        if path_row is not None and tr is path_row:
+            continue
+        field_tpl = copy.deepcopy(tr)
+        break
+    if field_tpl is None:
+        field_tpl = copy.deepcopy(field_hdr)
+
+    # 声明 / 介绍（内容在第二格）
+    for tr, val in ((decl_row, struct.get("declaration") or ""),
+                    (intro_row, struct.get("intro") or "")):
+        tcs = _row_cells(tr)
+        if len(tcs) > 1:
+            _cell_multiline_text(tcs[1], val)
+
+    for tr in trs[3:]:
+        tbl.remove(tr)
+    for f in struct.get("fields") or []:
+        tbl.append(_build_tr(field_tpl, [f.get("name", ""), f.get("type", ""), f.get("desc", "")]))
+    if path_row is not None:
+        path_row = copy.deepcopy(path_row)
+        _fill_path_row(path_row, [_struct_source_path(struct)])
+        tbl.append(path_row)
+
+
+def _enum_source_path(enum: dict) -> str:
+    """枚举的来源路径：优先 `source`。"""
+    src = enum.get("source")
+    return str(src) if src else ""
+
+
+def _ct_idx(elem) -> int:
+    return list(elem.getparent()).index(elem)
+
+
+def _set_paragraph_text(p_el, text: str) -> None:
+    """保留段落样式（pPr 与首个 run 的 rPr），替换文字。"""
+    runs = p_el.findall(qn("w:r"))
+    if not runs:
+        r = etree.SubElement(p_el, qn("w:r"))
+        t = etree.SubElement(r, qn("w:t"))
+        t.text = text
+        return
+    first = runs[0]
+    for r in runs[1:]:
+        p_el.remove(r)
+    for child in list(first):
+        if child.tag != qn("w:rPr"):
+            first.remove(child)
+    t = etree.SubElement(first, qn("w:t"))
+    t.set(_XML_SPACE, "preserve")
+    t.text = text
+
+
+def _rebuild_h4_section(section_h, items: list, label_prefix: str, build) -> None:
+    """重建一个 L3 节下「L4 标题 + 表」块序列（枚举 / 结构体）。
+
+    items: [(title, payload)]；模板里第一个 L4 段（L4 + 紧随的表 + 可选的空段）
+    当样板，按数量克隆、删除多余。build(tbl, payload) 负责往表里填数据。
+    """
+    body = list(section_h.getparent())
+    start = _ct_idx(section_h) + 1
+    # 该节到下一个 L≤3 标题为止（不吞掉紧邻的「配置文件」一节）
+    end = len(body)
+    for i in range(start, len(body)):
+        el = body[i]
+        if el.tag == qn("w:p"):
+            lv = _heading_level(el)
+            if lv is not None and lv <= 3:
+                end = i
+                break
+    seg = body[start:end]
+
+    # 找到第一个 L4 及其表，构成一个样板块
+    proto_block = []
+    i = 0
+    while i < len(seg):
+        el = seg[i]
+        if el.tag == qn("w:p") and _heading_level(el) == 4:
+            j = i
+            while j < len(seg) and not (seg[j].tag == qn("w:tbl")):
+                j += 1
+            # 表后的空段也算块的一部分
+            k = j + 1
+            while k < len(seg) and seg[k].tag == qn("w:p") and _heading_level(seg[k]) is None:
+                if _text_of_paragraph(seg[k]).strip():
+                    break
+                k += 1
+            proto_block = seg[i:k] if j < len(seg) else seg[i:i + 1]
+            break
+        i += 1
+    if not proto_block or not any(e.tag == qn("w:tbl") for e in proto_block):
+        logger.warning("15 章：%s 节模板块未找到，保留模板样例", label_prefix.strip())
+        return
+
+    proto = [copy.deepcopy(e) for e in proto_block]
+    # 先摘下来（不能在遍历 body 副本时 remove 原元素后再 addnext，会乱序）
+    for el in seg:
+        el.getparent().remove(el)
+
+    anchor = section_h
+    for title, payload in items:
+        for el in proto:
+            anchor.addnext(el)
+            anchor = el
+        # 块里的 H4 和表
+        h4 = next((e for e in proto_of(anchor, len(proto)) if e.tag == qn("w:p")), None)
+        tbl = next((e for e in proto_of(anchor, len(proto)) if e.tag == qn("w:tbl")), None)
+        if h4 is not None:
+            _set_paragraph_text(h4, f"{label_prefix}{title}")
+        if tbl is not None:
+            build(tbl, payload)
+        # 下一块要克隆原始样板，把 proto 重新拷贝一次
+        proto = [copy.deepcopy(e) for e in proto]
+
+
+def proto_of(last, n):
+    """返回以 last 结尾的最后 n 个兄弟元素（用于定位刚插入的块）。"""
+    sibs = list(last.getparent())
+    idx = sibs.index(last)
+    return sibs[idx - n + 1: idx + 1]
+
+
+def _fill_chapter_15_common_defs(scanner: SkeletonScanner, project: dict) -> None:
+    """用 swe3.common_defs 替换骨架 15 章的样例内容。"""
+    swe3 = (project.get("aspice", {}) or {}).get("swe3", {}) or {}
+    cd = swe3.get("common_defs") or {}
+    if not any(cd.get(k) for k in ("constants", "variables", "enums", "structures", "config_files")):
+        logger.info("15 章：common_defs 为空，保留模板样例")
+        return
+
+    # 模板里「共通定义」是 L2（L1=文档标题，L2=章标题），其下各节是 L3
+    h_ch = scanner.find_heading(level=2, title_contains="共通定义")
+    if h_ch is None:
+        logger.warning("15 章：未找到「共通定义」heading，跳过")
+        return
+    ch_start = _ct_idx(h_ch)
+
+    def find_l3(title: str):
+        return scanner.find_heading(level=3, title_contains=title, after_index=ch_start)
+
+    def table_under(h):
+        return scanner.find_table_after(h, headers=None, stop_at_next_heading_level=3)
+
+    # ---- 15.1 常量 ----
+    try:
+        consts = cd.get("constants") or []
+        if consts:
+            tbl = table_under(find_l3("常量"))
+            if tbl is not None:
+                rows = [[c.get("seq", ""), c.get("name", ""), c.get("value", ""), c.get("desc", "")]
+                        for c in consts]
+                _fill_body_table(tbl, rows, _sources_of(consts))
+    except Exception as e:
+        logger.error("15.1 常量渲染失败: %s", e, exc_info=True)
+
+    # ---- 15.2 变量 ----
+    try:
+        vars_ = cd.get("variables") or []
+        if vars_:
+            tbl = table_under(find_l3("变量"))
+            if tbl is not None:
+                rows = [[v.get("seq", ""), v.get("name", ""), v.get("type", ""),
+                         v.get("value", ""), v.get("desc", "")] for v in vars_]
+                _fill_body_table(tbl, rows, _sources_of(vars_))
+    except Exception as e:
+        logger.error("15.2 变量渲染失败: %s", e, exc_info=True)
+
+    # ---- 15.3 枚举：每个枚举一个 L4 + 表 ----
+    try:
+        enums = cd.get("enums") or []
+        h = find_l3("枚举")
+        if enums and h is not None:
+            def build_enum(tbl, enum):
+                values = enum.get("values") or []
+                rows = [[v.get("seq", ""), v.get("value", ""), v.get("desc", "")] for v in values]
+                # 每个枚举一张表，路径行只写该枚举自己的来源文件
+                _fill_body_table(tbl, rows, [_enum_source_path(enum)])
+            _rebuild_h4_section(h, [(e.get("name", ""), e) for e in enums],
+                                "Enum ", build_enum)
+    except Exception as e:
+        logger.error("15.3 枚举渲染失败: %s", e, exc_info=True)
+
+    # ---- 15.4 结构体 ----
+    try:
+        structs = cd.get("structures") or []
+        h = find_l3("结构体")
+        if structs and h is not None:
+            _rebuild_h4_section(h, [(s.get("name", ""), s) for s in structs],
+                                "Structure ",
+                                lambda tbl, s: _fill_struct_table(tbl, s))
+    except Exception as e:
+        logger.error("15.4 结构体渲染失败: %s", e, exc_info=True)
+
+    # ---- 15.5 配置文件 ----
+    try:
+        cfgs = cd.get("config_files") or []
+        if cfgs:
+            tbl = table_under(find_l3("配置文件"))
+            if tbl is not None:
+                rows = [[c.get("seq", ""), c.get("location", ""), c.get("function", "")]
+                        for c in cfgs]
+                _fill_body_table(tbl, rows, [c.get("location", "") for c in cfgs])
+    except Exception as e:
+        logger.error("15.5 配置文件渲染失败: %s", e, exc_info=True)
+
+
 def _render_module_chapter(
     scanner: SkeletonScanner,
     mid: str,
@@ -1701,10 +2198,17 @@ def export_swe3(project: dict, out_dir, template_name: str = "swe3_detail", proj
 
     scanner = SkeletonScanner(template_name)
 
+    # 前置：版本管理（历史记录 / 正式审批），必须在任何章节填充之前
+    try:
+        _fill_history_and_reviews(scanner, project)
+    except Exception as e:
+        logger.warning("历史记录/正式审批填充失败（保留模板默认）: %s", e)
+
     # 1/2/3 章
     _fill_chapter_1_overview(scanner, project)
     _append_terms(scanner, project)
     _fill_chapter_3_functional_overview(scanner, project)
+    _fill_chapter_15_common_defs(scanner, project)
 
     # 4~11 模块循环：新模板 L2 已覆盖全部 8 个模块；按模板顺序遍历，用 name 关键字匹配项目里的实际模块
     modules = _normalize_modules((project.get("aspice", {}).get("swe3", {}) or {}).get("modules"))
@@ -1765,7 +2269,50 @@ def export_swe3(project: dict, out_dir, template_name: str = "swe3_detail", proj
     # TODO: xlsx
 
     docx_path = out_dir / docx_name
+    # 目录（TOC 内容控件）里缓存着模板时代的旧条目（320 条超链接 + 页码）。
+    # 这些缓存段落不是域，Word 刷新时按 fldChar 重建、但它们不会被替换掉，
+    # 于是新旧两套目录并存、章节号对不上。导出前清空缓存，只留域骨架。
+    try:
+        from app.core.template_engine import _collapse_toc_cache
+        if _collapse_toc_cache(scanner.doc.element.body):
+            logger.info("已清理模板 TOC 缓存条目（保留 TOC 域，打开时重建）")
+    except Exception as e:
+        logger.warning("清理 TOC 缓存失败（目录可能与正文错位）: %s", e)
+
     scanner.save_to(str(docx_path))
+
+    # 下载即成品：把 TOC 域里的占位段换成真正的目录条目（编号 + 标题 + 可点击
+    # 锚点），用户在 Word/WPS 里打开就是最终目录，不用再右键"更新域"。
+    # 基于已落盘的 docx 做（要读它的 styles/numbering），改完再存一次。
+    try:
+        from app.core.template_engine import (
+            _build_toc_entries, _load_numbering_from_zip, _load_styles_from_zip,
+        )
+        with zipfile.ZipFile(docx_path) as z:
+            styles_root = _load_styles_from_zip(z)
+            numbering_root = _load_numbering_from_zip(z)
+        toc_n = _build_toc_entries(
+            scanner.doc.element.body,
+            styles_root=styles_root,
+            numbering_root=numbering_root,
+        )
+        if toc_n:
+            scanner.save_to(str(docx_path))
+            logger.info("已生成目录条目 %d 条（下载即为最终版）", toc_n)
+        else:
+            logger.warning("未能生成目录条目（打开后需手动更新域）")
+    except Exception as e:
+        logger.warning("生成目录条目失败（打开后需手动更新域）: %s", e)
+
+    # 打开 w:updateFields：让 Word/WPS 打开时刷新页码（条目文字是我们写死的，
+    # 页码只有 Word 排版后才知道）。必须写进最终落盘的 docx。
+    try:
+        from app.core.template_engine import enable_field_update
+        patched = enable_field_update(docx_path.read_bytes())
+        docx_path.write_bytes(patched)
+    except Exception as e:
+        logger.warning("写入 updateFields 失败（目录不会自动刷新页码）: %s", e)
+
     logger.info("SWE.3 docx 已输出: %s (%.1f KB)", docx_path, docx_path.stat().st_size / 1024)
     return {"docx": docx_name, "xlsx": None}
 
