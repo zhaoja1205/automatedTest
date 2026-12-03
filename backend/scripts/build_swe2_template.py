@@ -859,8 +859,93 @@ def rebuild_loop_table(tbl, loop_var, iter_expr, data_exprs, *, keep_header_rows
     r_close.cells[0].text = '{%tr endfor %}'
 
 
+def _replace_frozen_toc_with_field(d):
+    """把样本里冻结的超链接目录区替换成一条真正的 TOC 域。
+
+    定位规则（不依赖硬编码索引）：
+      - 起点：文本恰为「目录」的段落之后
+      - 终点：该段之后**最后一段**「有 w:hyperlink 且文本以数字开头」的段落
+      - 中间如果是空段（样本里目录标题后常有一个空段），保留一个作为域段落
+
+    安全兜底：找不到「目录」或找不到任何超链接条目时直接跳过并打印警告，
+    绝不误删正文（正文标题用的是 style 1/2，不带 hyperlink）。
+
+    域结构按 Word 标准：
+        <w:fldChar begin/>
+        <w:instrText> TOC \\o "1-4" \\h \\u </w:instrText>
+        <w:fldChar separate/>
+        <w:t>右键更新目录</w:t>      ← 缓存占位，Word 刷新后整段被真实目录取代
+        <w:fldChar end/>
+    """
+    W = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main'
+    ps = d.paragraphs
+
+    title_idx = None
+    for i, p in enumerate(ps[:BODY_START]):
+        if p.text.strip() == '目录':
+            title_idx = i
+            break
+    if title_idx is None:
+        print('   ⚠ 未找到「目录」标题段，跳过（目录区保持原样）')
+        return
+
+    link_idx = []
+    for i in range(title_idx + 1, min(BODY_START, len(ps))):
+        el = ps[i]._element
+        has_link = el.find(f'{{{W}}}hyperlink') is not None or el.find(
+            f'.//{{{W}}}hyperlink') is not None
+        txt = ps[i].text.strip()
+        if has_link and txt[:1].isdigit():
+            link_idx.append(i)
+
+    if not link_idx:
+        print('   ⚠ 目录标题后没有超链接条目，跳过（可能已替换过）')
+        return
+
+    first, last = link_idx[0], link_idx[-1]
+    entries = [ps[i] for i in range(first, last + 1)]
+
+    # 用第一条目录项当模板：清空内容，保留 pPr，然后塞入 TOC 域 runs
+    host = entries[0]
+
+    # 清掉目录项的所有子节点（hyperlink / run / bookmark 等），保留 pPr
+    for child in list(host._element):
+        if child.tag != f'{{{W}}}pPr':
+            host._element.remove(child)
+
+    def _add_run(text=None, fld=None, instr=None):
+        r = OxmlElement('w:r')
+        if fld:
+            fc = OxmlElement('w:fldChar')
+            fc.set(qn('w:fldCharType'), fld)
+            r.append(fc)
+        if instr is not None:
+            it = OxmlElement('w:instrText')
+            it.set(qn('xml:space'), 'preserve')
+            it.text = instr
+            r.append(it)
+        if text is not None:
+            t = OxmlElement('w:t')
+            t.text = text
+            r.append(t)
+        host._element.append(r)
+
+    _add_run(fld='begin')
+    _add_run(instr=' TOC \\o "1-4" \\h \\u ')
+    _add_run(fld='separate')
+    _add_run(text='（目录待更新：在 Word 中打开将自动刷新，或右键 → 更新域）')
+    _add_run(fld='end')
+
+    # 删除除 host 之外的其它目录段落
+    for p in entries[1:]:
+        p._element.getparent().remove(p._element)
+
+    removed = len(entries)
+    print(f'   P{first+1}~P{last+1}（{removed} 条静态目录）→ TOC 域 '
+          f'(\\o "1-4" \\h \\u)')
+
+
 def find_paragraph_index(d, needle, start=BODY_START):
-    """按文本内容找段落索引（contains 匹配）。默认从 BODY_START 开始跳过目录区。"""
     for i, p in enumerate(d.paragraphs[start:], start):
         if needle in p.text:
             return i
@@ -1264,6 +1349,18 @@ def main():
             set_paragraph_text(desc_p, placeholder)
             print(f'   {title} → 描述段占位 (P{tidx+ofs})')
             break
+
+    # ---- 6.9 冻结目录区 → 真正的 TOC 域 ----
+    # 样本 P51~P140 是上一版 TOC 的"文本镜像"（90 条 <w:hyperlink> 段落，条目写死、
+    # 没有页码，也不会随 {%p if %} 隐藏/新增的章节变化）。导出时目录和正文对不上，
+    # 正是用户反馈的"目录没有更新"。
+    #
+    # 这里把这 90 段整体替换为一条 `TOC \o "1-4" \h \u` 域。域本身不带缓存条目 ——
+    # Word 打开时依 settings.xml 里的 w:updateFields（导出阶段由
+    # template_engine.enable_field_update 注入）重建目录，条目和页码都以实际正文为准。
+    # 层级取 1-4：正文最深到 4.8.4.2 这类四级标题。
+    print('→ [6.9] 冻结目录区 → TOC 域')
+    _replace_frozen_toc_with_field(d)
 
     # ---- 保存 ----
     DST.parent.mkdir(parents=True, exist_ok=True)

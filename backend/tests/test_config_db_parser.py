@@ -26,14 +26,18 @@ _SAMPLE_ROOT = (
 )
 
 
-def _patch_root(monkeypatch=None) -> None:
-    """让 engineering_root('fake') → 真实样本 database 目录。"""
-    engineering_store.engineering_root = lambda pid: str(_SAMPLE_ROOT)  # type: ignore[assignment]
+def _patch_root(monkeypatch) -> None:
+    """让 engineering_root('fake') → 真实样本 database 目录。
+
+    走 monkeypatch.setattr，测试结束自动还原；否则全量跑时后面的用例
+    （如 §13 自动识别）会拿到这个样本目录，互相污染。
+    """
+    monkeypatch.setattr(engineering_store, "engineering_root", lambda pid: str(_SAMPLE_ROOT))
 
 
-def test_parse_naming_style_a_imx728() -> None:
+def test_parse_naming_style_a_imx728(monkeypatch) -> None:
     """IM_imx728x96717：`<name>.json` 既是 modules 又无 platform 的那份 + 单独的 `_platform.json`。"""
-    _patch_root()
+    _patch_root(monkeypatch)
     out: dict[str, Any] = config_db_parser.parse_config_db("fake", "IM_imx728x96717")
     cd = ConfigDatabase(**out)
     assert cd.platform is not None
@@ -45,9 +49,9 @@ def test_parse_naming_style_a_imx728() -> None:
     assert any(e.name == "M24128" for e in cd.eeproms)
 
 
-def test_parse_naming_style_b_sc233at() -> None:
+def test_parse_naming_style_b_sc233at(monkeypatch) -> None:
     """sc233at：按 `_platform.json` / `_cameramodules.json` / `_sensor.json` 分开。"""
-    _patch_root()
+    _patch_root(monkeypatch)
     out: dict[str, Any] = config_db_parser.parse_config_db("fake", "sc233at")
     cd = ConfigDatabase(**out)
     assert cd.platform is not None
@@ -58,8 +62,8 @@ def test_parse_naming_style_b_sc233at() -> None:
     assert any(e.name == "N24C64" for e in cd.eeproms)
 
 
-def test_parse_empty_path_returns_empty_shell() -> None:
-    _patch_root()
+def test_parse_empty_path_returns_empty_shell(monkeypatch) -> None:
+    _patch_root(monkeypatch)
     out = config_db_parser.parse_config_db("fake", "")
     cd = ConfigDatabase(**out)
     assert cd.platform is None
@@ -67,16 +71,16 @@ def test_parse_empty_path_returns_empty_shell() -> None:
     assert cd.database_path == ""
 
 
-def test_parse_missing_dir_returns_empty_shell() -> None:
-    _patch_root()
+def test_parse_missing_dir_returns_empty_shell(monkeypatch) -> None:
+    _patch_root(monkeypatch)
     out = config_db_parser.parse_config_db("fake", "does/not/exist")
     cd = ConfigDatabase(**out)
     assert cd.platform is None
     assert cd.modules == []
 
 
-def test_parse_dotdot_escape_is_rejected() -> None:
-    _patch_root()
+def test_parse_dotdot_escape_is_rejected(monkeypatch) -> None:
+    _patch_root(monkeypatch)
     out = config_db_parser.parse_config_db("fake", "../../../../../../etc")
     cd = ConfigDatabase(**out)
     # 逃逸到 root 外 → 返回空壳
@@ -84,9 +88,9 @@ def test_parse_dotdot_escape_is_rejected() -> None:
     assert cd.modules == []
 
 
-def test_sensor_fields_are_flattened_from_virtual_channels() -> None:
+def test_sensor_fields_are_flattened_from_virtual_channels(monkeypatch) -> None:
     """sensor JSON 里 virtualChannels[0] 的键应被扁平成 `vc.*` 字段，方便前端表格展示。"""
-    _patch_root()
+    _patch_root(monkeypatch)
     out = config_db_parser.parse_config_db("fake", "IM_imx728x96717")
     cd = ConfigDatabase(**out)
     imx = next((s for s in cd.sensors if s.name == "IMX728"), None)

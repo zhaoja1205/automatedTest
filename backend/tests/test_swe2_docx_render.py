@@ -348,10 +348,9 @@ def _all_text(docx_path: str) -> str:
 def test_disabled_component_hides_section_4x_block(tmp_path):
     """enabled=false 的 §4.X 整章正文不应出现（标题/子节/接口表在正文都不出）。
 
-    注意：TOC（目录区 P50-141）里仍会出现 "4.2 组件名称Deserializer" 字样，
-    因为 TOC 是静态文本不参与 jinja 条件渲染。所以用"出现次数 == 1"来证明
-    只剩 TOC 一处，正文那处被 `{%p if enabled %}` 跳过了。启用的章应该
-    出现 2 次（TOC + 正文）。
+    2026-12-01 起模板目录区是真正的 TOC 域（`TOC \\o "1-4"`），不再保存标题文字，
+    所以正文里的计数就是全部 —— 关掉的章应为 0 次，启用的章应为 1 次。
+    （旧断言依赖"静态目录还剩一处"，该前提已消失。）
     """
     project = _sample_project()
     swe2 = project["aspice"]["swe2"]
@@ -362,18 +361,16 @@ def test_disabled_component_hides_section_4x_block(tmp_path):
     out = tmp_path / "swe2_disabled.docx"
     arch_generator.export_swe2_docx_v2(project, str(out))
     text = _all_text(str(out))
-    # 关掉的章正文不出 → 只出现在 TOC 一处
-    assert text.count("4.2 组件名称Deserializer") == 1, \
-        "A002 enabled=false 正文仍渲染（预期只剩 TOC 一处）"
-    assert text.count("4.7 组件名称PMIC") == 1, \
+    # 关掉的章正文完全不出
+    assert text.count("4.2 组件名称Deserializer") == 0, \
+        "A002 enabled=false 正文仍渲染"
+    assert text.count("4.7 组件名称PMIC") == 0, \
         "A007 enabled=false 正文仍渲染"
-    # 关章的子节：TOC 也含 "4.X.1 功能描述" 字样，用计数判断正文是否被跳过。
-    # 启用的章 "4.X.1 功能描述" 在 TOC + 正文 各出一次，关掉的只剩 TOC。
-    assert text.count("4.2.1 功能描述") == 1, "A002 §4.2.1 子节正文仍残留"
-    assert text.count("4.7.1 功能描述") == 1, "A007 §4.7.1 子节正文仍残留"
-    # 没关的章 TOC + 正文各一次
-    assert text.count("4.1 组件名称Serializer") >= 2
-    assert text.count("4.8 组件名称Camera Security") >= 2
+    assert text.count("4.2.1 功能描述") == 0, "A002 §4.2.1 子节正文仍残留"
+    assert text.count("4.7.1 功能描述") == 0, "A007 §4.7.1 子节正文仍残留"
+    # 没关的章各出现一次（目录是域，不含文字）
+    assert text.count("4.1 组件名称Serializer") == 1
+    assert text.count("4.8 组件名称Camera Security") == 1
 
 
 def test_a008_security_mode_manual_brief_hides_subsections(tmp_path):
@@ -394,11 +391,11 @@ def test_a008_security_mode_manual_brief_hides_subsections(tmp_path):
     assert "4.8.1 功能描述" in text
     assert "4.8.2 功能目标" in text
     assert "防篡改" in text  # security_goals 要出
-    # manual_brief 下这些正文应该被隐掉——TOC 有一处但正文 0 处，所以合计 == 1。
-    # 其中 '4.8.4' 在 TOC 会出现 3 次（'4.8.4 Camera Security'/'4.8.4.1'/'4.8.4.2'），
-    # 用 '4.8.5 时序图'（TOC 只 1 次）作为判定更稳。
-    assert text.count("4.8.3 功能模块构成") == 1
-    assert text.count("4.8.5 时序图") == 1
+    # manual_brief 下这些正文应该被隐掉。目录是 TOC 域（不含文字），
+    # 所以正文 0 处 → 全文计数为 0。
+    assert text.count("4.8.3 功能模块构成") == 0
+    assert text.count("4.8.4.1 外部接口") == 0
+    assert text.count("4.8.5 时序图") == 0
     # AuthManager 是 §4.8.3 自由文本内容，TOC 不含它，所以应彻底消失
     assert "AuthManager" not in text
 
