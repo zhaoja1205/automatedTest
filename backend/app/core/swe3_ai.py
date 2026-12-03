@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 from typing import Optional
@@ -59,6 +60,25 @@ def strip_plantuml_fences(text: str) -> str:
     if start >= 0 and end > start:
         return text[start:end + len("@enduml")].strip()
     return text.strip()
+
+
+def _parse_desc_array(text: str, expected: int) -> list[str]:
+    """把 AI 返回的 JSON 数组解析成说明列表，元素数对齐 expected，失败返回 []。"""
+    raw = strip_plantuml_fences(text)
+    m = re.search(r"\[[\s\S]*\]", raw)
+    if not m:
+        return []
+    try:
+        data = json.loads(m.group(0))
+    except (json.JSONDecodeError, ValueError):
+        return []
+    if not isinstance(data, list) or len(data) != expected:
+        logger.warning("const/var desc 条数不符：期望 %d 实际 %d", expected, len(data) if isinstance(data, list) else -1)
+        return []
+    return [
+        re.sub(r"\s+", " ", str(d or "")).strip()[:120]
+        for d in data
+    ]
 
 
 class Swe3AI:
@@ -158,6 +178,33 @@ class Swe3AI:
         text = strip_plantuml_fences(text)
         self._cache.set(*key, value={"text": text})
         return text
+
+    async def generate_const_var_descs(self, items: list[dict]) -> list[str]:
+        """为一批常量/变量写说明（§13）。items 字段：name/type/value/kind/owner/doc。
+
+        返回与 items 等长的说明列表；AI 不可用或解析失败时返回空列表，
+        调用方保持原行、交给用户手填。
+        """
+        if not items:
+            return []
+        key = ("swe3_constvar",
+               ",".join(f"{it.get('name')}:{it.get('value')}" for it in items))
+        cached = self._cache.get(*key)
+        if isinstance(cached, dict) and isinstance(cached.get("text"), list):
+            return list(cached["text"])
+
+        prompt = prompts.build_const_var_desc_prompt(items)
+        # 输出是 JSON 数组，按条数给足 token；上限 4000
+        max_tokens = min(4000, 120 + 80 * len(items))
+        text = await self._complete(prompts.SYSTEM_CONST_VAR_DESC, prompt,
+                                    max_tokens=max_tokens, temperature=0.2)
+        if not text:
+            return []
+        descs = _parse_desc_array(text, len(items))
+        if not descs:
+            return []
+        self._cache.set(*key, value={"text": descs})
+        return descs
 
     # ---- 推送 G：带 retry 的流程图生成 ----
 

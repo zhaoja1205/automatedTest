@@ -324,6 +324,25 @@ export const putPathConfig = (
   { path_patterns: patterns },
 )
 
+// ---- §13 共通定义：文件选择 + 自动识别五类 ----
+
+export const listCommonDefFiles = (id: string, keyword = '', limit = 300) =>
+  api.get<{ total: number; files: Array<{ path: string; kind: 'source' | 'config' }> }>(
+    `/aspice/projects/${id}/swe3/common-defs/files`,
+    { params: { keyword, limit } })
+
+export const scanCommonDefs = (id: string, paths: string[], useAi = true) =>
+  api.post<{
+    common_defs: Swe3CommonDefs
+    scanned: string[]
+    skipped: Array<{ path: string; reason: string }>
+    ai_ok: boolean
+  }>(`/aspice/projects/${id}/swe3/common-defs/scan`, { paths, use_ai: useAi },
+    { timeout: 300000 })
+
+
+
+
 export const scanModule = (id: string, componentId: string) =>
   api.post<any>(`/aspice/projects/${id}/swe3/modules/${componentId}/scan`,
     {}, { timeout: 180000 })

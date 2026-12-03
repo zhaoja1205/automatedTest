@@ -27,6 +27,9 @@ import type {
   Swe3FunctionEvaluation,
   Swe3CommonDefs,
   Swe3Integration,
+  Swe3DocMeta,
+  Swe3HistoryRow,
+  Swe3ReviewRow,
   TermItem,
   Swe3PushDData,
   Swe3EngineeringUpload,
@@ -98,6 +101,7 @@ interface AspiceState {
   // SWE.3 setters（推送 C 新增）
   setSwe3: (swe3: Swe3Data) => void
   setSwe3Overview: (overview: Swe3Overview) => void
+  setSwe3DocMeta: (p: { doc_meta?: Swe3DocMeta; history?: Swe3HistoryRow[]; reviews?: Swe3ReviewRow[] }) => void
   setSwe3Terms: (terms: TermItem[]) => void
   setSwe3Composition: (composition: Swe3Composition) => void
   setSwe3Modules: (modules: Swe3Module[]) => void
@@ -244,6 +248,14 @@ export const useAspiceStore = create<AspiceState>((set) => ({
   setSwe3: (swe3) =>
     set((s) => ({
       aspice: s.aspice ? { ...s.aspice, swe3 } : null,
+      isDirty: true,
+    })),
+
+  setSwe3DocMeta: (p) =>
+    set((s) => ({
+      aspice: s.aspice
+        ? { ...s.aspice, swe3: { ...(s.aspice.swe3 || defaultSwe3()), ...p } }
+        : null,
       isDirty: true,
     })),
 

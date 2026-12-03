@@ -4,7 +4,8 @@ ASPICE 文档模块 API 路由。
 提供 SWE.1 需求分析 / SWE.2 架构设计 / SWE.3 详细设计的生成、保存、导出接口。
 与 creator 模块共享同一项目实体（runtime/creator_projects/<id>/project.json）。
 """
-from fastapi import APIRouter, HTTPException, Request, Query, UploadFile, File, Form
+from fastapi import (APIRouter, HTTPException, Request, Query, UploadFile, File, Form,
+                     BackgroundTasks)
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 from typing import Optional, List
@@ -82,6 +83,9 @@ class SaveAspiceRequest(BaseModel):
     project_code: Optional[str] = None
     swe1: Optional[dict] = None
     swe2: Optional[dict] = None
+    # SWE.3 版本管理（doc_meta / history / reviews）也走这个整包保存，
+    # 否则前端导出前的 saveAspiceProject 会把 swe3 丢掉，封面版本号永远是默认。
+    swe3: Optional[dict] = None
 
 
 class GenerateReqRequest(BaseModel):
@@ -167,6 +171,8 @@ async def save_aspice_project(project_id: str, req: SaveAspiceRequest):
         aspice["swe1"] = {**aspice.get("swe1", {}), **update["swe1"]}
     if "swe2" in update:
         aspice["swe2"] = {**aspice.get("swe2", {}), **update["swe2"]}
+    if "swe3" in update:
+        aspice["swe3"] = {**aspice.get("swe3", {}), **update["swe3"]}
     project["aspice"] = aspice
     creator_store.save_project(project)
     return {"message": "已保存"}
@@ -1442,7 +1448,7 @@ async def export_swe3(project_id: str, auto_augment: bool = True):
     # 失败不中断导出（在 docx 里显示占位）。只对函数体 ≤ 80 行的跑流程图，避免复杂图糊
     if auto_augment:
         try:
-            summary = await _auto_augment_focus_functions(project_id, project)
+            summary = await _auto_augment_focus_functions(project_id, project, include_flow=True)
             if summary["augmented_intro"] or summary["augmented_flow"] or summary["skipped_complex"]:
                 logger.info("导出前预热 AI 完成 project=%s: %s", project_id, summary)
         except Exception as e:  # noqa: BLE001
@@ -1615,16 +1621,42 @@ _AUTO_AUGMENT_FLOW_BODY_LIMIT = 80
 
 
 async def _auto_augment_focus_functions(project_id: str, project: dict) -> dict:
-    """遍历所有关注函数，对 ai_intro 为空的调 AI 生成；对 ai_flowchart 为空且 body_lines ≤ 阈值
-    的调 AI 生成；复杂（>80 行）函数跳过。所有结果写回 scan_cache。
+    """为所有**非 NV 原始函数**补齐 ai_intro（§流程图的生成仍只盯关注函数）。
 
-    返回统计 dict：{augmented_intro, augmented_flow, skipped_complex, failed, scanned_modules}
+    口径（用户确认）：覆盖「关注函数 + 全部非 NV 函数」；NV 原始接口（is_sdk=True）不做。
+    也就是说：scan 里任意一个 is_sdk=False 的函数，只要 ai_intro 为空就补；
+    流程图仍只对「关注函数且函数体 ≤ 阈值」的生成，避免导出前无谓耗时。
+
+    - include_flow=False（扫描完成后的后台预热用）：只补介绍，不画流程；快
+    - include_flow=True（导出前兜底）：补介绍 + 关注函数流程图（复用旧行为）
+
+    返回统计 dict。
     """
     from app.core.swe3_ai import Swe3AI
 
     push_d = _get_push_d(project)
     focus_list = push_d.get("focus_functions") or []
-    if not focus_list:
+
+    # 关注函数集合（用于"流程图只跑关注函数"的判断）
+    focus_keys_by_cid: dict[str, set[str]] = {}
+    for ff in focus_list:
+        cid = (ff.get("component_id") or "").strip()
+        if not cid:
+            continue
+        keys = {str(k).strip() for k in (ff.get("focused_keys") or []) if k}
+        keys |= {str(k).strip() for k in (ff.get("manual_additions") or []) if k}
+        focus_keys_by_cid.setdefault(cid, set()).update(keys)
+
+    # 需要处理的模块：有代码路径的都算（不再只处理已登记关注函数的模块）
+    target_cids: list[str] = []
+    for src in push_d.get("module_code_sources") or []:
+        cid = (src.get("component_id") or "").strip()
+        if cid and src.get("path_patterns") and cid not in target_cids:
+            target_cids.append(cid)
+    for cid in focus_keys_by_cid:
+        if cid not in target_cids:
+            target_cids.append(cid)
+    if not target_cids:
         return {"augmented_intro": 0, "augmented_flow": 0, "skipped_complex": 0,
                 "failed": 0, "scanned_modules": 0}
 
@@ -1639,33 +1671,27 @@ async def _auto_augment_focus_functions(project_id: str, project: dict) -> dict:
              "failed": 0, "scanned_modules": 0}
     scan_by_cid: dict[str, dict] = {}
 
-    for ff in focus_list:
-        cid = (ff.get("component_id") or "").strip()
-        if not cid:
-            continue
+    for cid in target_cids:
         scan = engineering_store.read_scan_cache(project_id, cid)
         if not scan:
             logger.info("自动预热 AI：%s 未扫描，跳过", cid)
             continue
         scan_by_cid[cid] = scan
         stats["scanned_modules"] += 1
+        focus_keys = focus_keys_by_cid.get(cid, set())
 
-        focused_keys = {str(k).strip() for k in (ff.get("focused_keys") or []) if k}
-        focused_keys |= {str(k).strip() for k in (ff.get("manual_additions") or []) if k}
-
-        # 遍历 scan 内所有关注函数
         for file_info in scan.get("files") or []:
             fpath = file_info.get("path", "")
             for cls in file_info.get("classes") or []:
                 cname = cls.get("name", "__free__")
                 for fn in cls.get("functions") or []:
-                    if fn.get("key") not in focused_keys:
+                    # NV 原始函数不做
+                    if fn.get("is_sdk"):
                         continue
                     fn_for_ai = dict(fn)
                     fn_for_ai["_scope"] = cname
                     fn_for_ai["_file"] = fpath
 
-                    # intro
                     if not fn.get("ai_intro"):
                         try:
                             intro = await svc.generate_function_intro(fn_for_ai)
@@ -1677,7 +1703,11 @@ async def _auto_augment_focus_functions(project_id: str, project: dict) -> dict:
                                            cid, fn.get("key"), e)
                             stats["failed"] += 1
 
-                    # flowchart（复杂函数跳过）
+                    if not include_flow:
+                        continue
+                    # 流程图：只对关注函数 + 复杂跳过
+                    if fn.get("key") not in focus_keys:
+                        continue
                     body_lines = int(fn.get("body_lines") or 0)
                     if not fn.get("ai_flowchart"):
                         if body_lines > _AUTO_AUGMENT_FLOW_BODY_LIMIT:
@@ -1703,6 +1733,71 @@ async def _auto_augment_focus_functions(project_id: str, project: dict) -> dict:
     for cid, scan in scan_by_cid.items():
         engineering_store.write_scan_cache(project_id, cid, scan)
 
+    return stats
+
+
+async def _run_bg_auto_augment_after_scan(project_id: str, component_id: str) -> dict:
+    """扫描完成后台任务：补该模块全部非 NV 函数的介绍（不画流程图）。
+
+    单独 re-read project 后再跑，避免持有扫描请求期的旧 project 引用。
+    失败只记日志，不影响扫描本身。
+    """
+    try:
+        project = creator_store.get_project(project_id)
+        if not project:
+            return {"augmented_intro": 0, "augmented_flow": 0, "skipped_complex": 0,
+                    "failed": 0, "scanned_modules": 0}
+        # 只跑这个模块：临时构造只含该 cid 的 push_d 视图
+        summary = await _auto_augment_one_module(project_id, component_id)
+        logger.info("扫描后后台 AI 预热完成 project=%s module=%s: %s",
+                    project_id, component_id, summary)
+        return summary
+    except Exception as e:  # noqa: BLE001
+        logger.warning("扫描后后台 AI 预热异常 project=%s module=%s: %s",
+                       project_id, component_id, e)
+        return {"augmented_intro": 0, "augmented_flow": 0, "skipped_complex": 0,
+                "failed": 0, "scanned_modules": 0}
+
+
+async def _auto_augment_one_module(project_id: str, component_id: str) -> dict:
+    """只给某模块的非 NV 函数补介绍。等价于 _auto_augment_focus_functions(include_flow=False)
+    的模块级剪裁版本，扫描后台用。"""
+    from app.core.swe3_ai import Swe3AI
+
+    scan = engineering_store.read_scan_cache(project_id, component_id)
+    if not scan:
+        return {"augmented_intro": 0, "augmented_flow": 0, "skipped_complex": 0,
+                "failed": 0, "scanned_modules": 0}
+    stats = {"augmented_intro": 0, "augmented_flow": 0, "skipped_complex": 0,
+             "failed": 0, "scanned_modules": 1}
+    try:
+        svc = Swe3AI(_get_ai_service())
+    except Exception as e:  # noqa: BLE001
+        logger.warning("模块级 AI 预热初始化失败：%s", e)
+        return stats
+
+    for file_info in scan.get("files") or []:
+        fpath = file_info.get("path", "")
+        for cls in file_info.get("classes") or []:
+            cname = cls.get("name", "__free__")
+            for fn in cls.get("functions") or []:
+                if fn.get("is_sdk"):
+                    continue
+                if fn.get("ai_intro"):
+                    continue
+                fn_for_ai = dict(fn)
+                fn_for_ai["_scope"] = cname
+                fn_for_ai["_file"] = fpath
+                try:
+                    intro = await svc.generate_function_intro(fn_for_ai)
+                    if intro:
+                        fn["ai_intro"] = intro
+                        stats["augmented_intro"] += 1
+                except Exception as e:  # noqa: BLE001
+                    logger.warning("模块级 intro 失败 %s key=%s: %s",
+                                   component_id, fn.get("key"), e)
+                    stats["failed"] += 1
+    engineering_store.write_scan_cache(project_id, component_id, scan)
     return stats
 
 
@@ -1875,6 +1970,66 @@ async def swe3_preview_match(project_id: str, patterns: List[str] = Query(defaul
     }
 
 
+# ---- §13 共通定义：第 13 章内选文件 → 自动识别五类 → AI 说明 → 并入 common_defs ----
+
+
+class CommonScanRequest(BaseModel):
+    # 用户在 §13 选择器里勾的工程内相对路径
+    paths: list
+    use_ai: bool = True
+
+
+@router.get("/projects/{project_id}/swe3/common-defs/files")
+async def swe3_common_defs_files(project_id: str, keyword: str = "",
+                                 limit: int = 300):
+    """列出工程里可选文件，供第 13 章文件选择器使用。"""
+    from app.core import swe3_common_scan as cs
+
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    push_d = _get_push_d(project)
+    if not push_d.get("engineering"):
+        _heal_engineering(project_id, push_d)
+    files = cs.list_candidate_files(project_id, keyword=keyword, limit=limit)
+    return {"total": len(files), "files": files}
+
+
+@router.post("/projects/{project_id}/swe3/common-defs/scan")
+async def swe3_common_defs_scan(project_id: str, req: CommonScanRequest):
+    """从用户选的文件自动识别 §13 五类内容，AI 补写说明，并合并进 common_defs。
+
+    返回扫描后的完整 common_defs + 命中/跳过文件，前端直接回填编辑器。
+    """
+    from app.core import swe3_common_scan as cs
+
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    if not req.paths:
+        raise HTTPException(status_code=400, detail="请先在第 13 章选择文件")
+
+    res = cs.scan_files(project_id, [str(p) for p in req.paths])
+    cd = res["common_defs"]
+    if req.use_ai:
+        res["ai_ok"] = await cs.describe(cd)
+    else:
+        res["ai_ok"] = False
+
+    swe3 = project.setdefault("aspice", {}).setdefault("swe3", {})
+    existing = swe3.get("common_defs") or {}
+    merged = cs.merge_defs(existing, cs.strip_private(cd)) if existing else cs.strip_private(cd)
+    swe3["common_defs"] = merged
+    # 记住这次选的文件，重新打开第 13 章可以回显
+    push_d = _get_push_d(project)
+    push_d["common_defs_files"] = [str(p) for p in req.paths]
+    creator_store.save_project(project)
+
+    res["common_defs"] = merged
+    res.pop("_doc", None)
+    return res
+
+
 # ---- 7D-4 PUT 模块路径配置 ----
 
 class PathConfigRequest(BaseModel):
@@ -1893,7 +2048,7 @@ async def swe3_put_path_config(project_id: str, component_id: str, req: PathConf
         "last_scanned_at": None,
         "scan_hit_count": 0,
     }
-    # 保留已有的 scan 时间
+    # 保留已有的 scan 时间（未传时不清空）
     for old in push_d.get("module_code_sources") or []:
         if old.get("component_id") == component_id:
             src["last_scanned_at"] = old.get("last_scanned_at")
@@ -1908,7 +2063,13 @@ async def swe3_put_path_config(project_id: str, component_id: str, req: PathConf
 # ---- 7D-5 POST 扫描单模块 ----
 
 @router.post("/projects/{project_id}/swe3/modules/{component_id}/scan")
-async def swe3_scan_module(project_id: str, component_id: str):
+async def swe3_scan_module(project_id: str, component_id: str,
+                           background: BackgroundTasks, ai_intro: bool = True):
+    """扫描单个模块。
+
+    `ai_intro=True`（默认）：扫描返回后后台补全所有非 NV 函数的 AI 介绍，
+    前端不需要再逐函数点「生成」。NV 原始函数（is_sdk）不做。
+    """
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
@@ -1947,6 +2108,12 @@ async def swe3_scan_module(project_id: str, component_id: str):
             src["scan_hit_count"] = scan["stats"]["total_files"]
             break
     creator_store.save_project(project)
+
+    # 扫描完成即后台自动补全非 NV 函数的 AI 介绍（用户确认：不用一个个点按钮）。
+    # NV 原始函数（is_sdk）跳过；流程图不在这里画，留给导出前兜底或人工触发。
+    if ai_intro:
+        background.add_task(_run_bg_auto_augment_after_scan, project_id, component_id)
+
     return scan
 
 
