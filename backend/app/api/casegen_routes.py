@@ -1,8 +1,10 @@
 """
 生成测试用例模块 API 路由。
 
-当前提供平台配置文件（predev_mixgroup_platform.json）的读取与解析，
-用于第二步选择平台配置并推导硬件拓扑。
+提供平台配置文件的读取与解析，用于第二步选择平台配置并推导硬件拓扑。
+支持两种格式：
+- platformConfigs 格式（如 predev_mixgroup_platform.json）
+- UDDF 格式（cameraConfigs / platformTransportSettings，如 ZJ_mixgroup_platform.json）
 """
 import asyncio
 import json
@@ -130,6 +132,246 @@ def _parse_platform_config(config: dict, index: int) -> dict:
     }
 
 
+# ============================================================================
+# UDDF 格式平台配置（如 ZJ_mixgroup_platform.json）
+#
+# UDDF 用一组平铺的顶层数组描述硬件：
+#   deserializers / serializers / imageSensors
+#   platformTransportSettings（平台 + transportSettings，相当于 Group）
+#   cameraConfigs（两种条目：
+#       - 含 cameraModules：整机拓扑，引用下面的模组定义；
+#       - 含 serInfo / sensorInfo：模组定义）
+#
+# 这里把它们归一化成与 platformConfigs 相同的结构（groups / topology），
+# 供前端沿用现有的选择与用例生成流程。
+# ============================================================================
+
+def _is_uddf_config(raw: dict) -> bool:
+    """判断是否为 UDDF 顶层结构（存在 cameraConfigs / platformTransportSettings）。"""
+    if not isinstance(raw, dict):
+        return False
+    if raw.get("cameraConfigs") or raw.get("camera_configs"):
+        return True
+    return bool(raw.get("platformTransportSettings") or raw.get("platform_transport_settings"))
+
+
+def _uddf_module_definition_lookup(camera_configs: list) -> dict:
+    """收集 cameraConfigs 中的模组定义（含 serInfo / sensorInfo 的条目）。
+
+    含非空 cameraModules 的条目是整机拓扑，不作为模组定义。
+    """
+    lookup: dict[str, dict] = {}
+    for entry in camera_configs:
+        if not isinstance(entry, dict):
+            continue
+        if _as_list(entry.get("cameraModules") or entry.get("camera_modules")):
+            continue
+        name = str(entry.get("name") or "").strip()
+        if name and (entry.get("serInfo") or entry.get("sensorInfo")
+                     or entry.get("ser_info") or entry.get("sensor_info")):
+            lookup[name] = entry
+    return lookup
+
+
+def _uddf_camera_rows(
+    camera_modules: list,
+    module_lookup: dict,
+) -> dict[int, list[dict]]:
+    """按 transportIndex 分组，把 cameraModules 展开成相机拓扑行。
+
+    一个模组可能挂多个 sensor（如 OFILM_SC533HGS_DUAL），这里为每个 sensor
+    生成一行；sensor_index 用于前端区分同一 link 上的多台相机。
+    """
+    grouped: dict[int, list[dict]] = {}
+    for position, camera in enumerate(camera_modules):
+        if not isinstance(camera, dict):
+            continue
+        transport_index = _to_int(camera.get("transportIndex"), 0)
+        if transport_index is None or transport_index < 0:
+            transport_index = 0
+        grouped.setdefault(transport_index, []).append((position, camera))
+
+    result: dict[int, list[dict]] = {}
+    for transport_index, items in grouped.items():
+        rows: list[dict] = []
+        for local_index, (_position, camera) in enumerate(items):
+            link_index = _to_int(camera.get("linkIndex"), local_index)
+            if link_index is None or link_index < 0:
+                link_index = local_index
+
+            module_name = str(camera.get("name") or "").strip()
+            definition = module_lookup.get(module_name) or {}
+            serializer = (
+                definition.get("serInfo")
+                or definition.get("ser_info")
+                or camera.get("serInfo")
+                or {}
+            )
+            if not isinstance(serializer, dict):
+                serializer = {}
+            sensors = _as_list(
+                definition.get("sensorInfo")
+                or definition.get("sensor_info")
+                or camera.get("sensors")
+            )
+            if not sensors:
+                sensors = [{}]
+
+            mask_bit = f"0x{1 << (link_index * 4):x}" if 0 <= link_index < 4 else ""
+
+            for sensor_index, sensor in enumerate(sensors):
+                if not isinstance(sensor, dict):
+                    sensor = {}
+                rows.append({
+                    "link_index": link_index,
+                    "module": module_name,
+                    "serializer": str(serializer.get("name") or "") or "",
+                    "serializer_i2c": str(
+                        serializer.get("i2cAddress")
+                        or serializer.get("i2c_address") or ""
+                    ) or "",
+                    "serializer_virtual_i2c": str(
+                        serializer.get("virtualI2CAddress")
+                        or serializer.get("virtual_i2c_address") or ""
+                    ) or "",
+                    "sensor": str(sensor.get("name") or "") or "",
+                    "sensor_i2c": str(
+                        sensor.get("virtualI2CAddress")
+                        or sensor.get("i2cAddress")
+                        or sensor.get("i2c_address") or ""
+                    ) or "",
+                    "sensor_id": sensor.get("id"),
+                    "sensor_index": sensor_index,
+                    "mask_bit": mask_bit,
+                })
+        result[transport_index] = rows
+    return result
+
+
+def _build_uddf_platform_config(
+    topology_config: dict,
+    module_lookup: dict,
+    transport_settings: list,
+    enable_masks: list,
+    platform_name: str,
+    name_prefix: str,
+) -> dict:
+    """把 UDDF 中一个整机拓扑条目归一化成平台配置。"""
+    camera_modules = _as_list(
+        topology_config.get("cameraModules")
+        or topology_config.get("camera_modules")
+    )
+    rows_by_transport = _uddf_camera_rows(camera_modules, module_lookup)
+
+    groups = []
+    topology = []
+    for transport_index in sorted(rows_by_transport):
+        transport = (
+            transport_settings[transport_index]
+            if 0 <= transport_index < len(transport_settings)
+            and isinstance(transport_settings[transport_index], dict)
+            else {}
+        )
+        deser_info = transport.get("deserInfo") or transport.get("deser_info") or {}
+        deserializer = (
+            str(deser_info.get("name") or "") if isinstance(deser_info, dict)
+            else str(deser_info or "")
+        )
+        mask = (
+            str(enable_masks[transport_index] or "")
+            if transport_index < len(enable_masks) else ""
+        )
+        group = _index_letter(transport_index)
+        cameras = rows_by_transport[transport_index]
+
+        group_info = {
+            "group_index": transport_index,
+            "group": group,
+            "enable_mask": mask,
+            "csi_port": str(transport.get("csiPort") or "") or "",
+            "phy_mode": str(transport.get("phyMode") or "") or "",
+            "deserializer": deserializer,
+            "simulator_mode": bool(transport.get("simulatorMode", False)),
+            "passive_mode": bool(transport.get("passiveMode", False)),
+            "homogenous_modules": bool(transport.get("homogenousModules", False)),
+            "group_init_prog": bool(transport.get("groupInitProg", False)),
+            "cameras": cameras,
+        }
+        groups.append(group_info)
+        for camera in cameras:
+            topology.append({
+                "group": group,
+                "group_index": transport_index,
+                "group_mask": mask,
+                "csi_port": group_info["csi_port"],
+                "phy_mode": group_info["phy_mode"],
+                "deserializer": deserializer,
+                **camera,
+            })
+
+    base_name = str(topology_config.get("name") or "").strip() or "platform"
+    name = f"{name_prefix}:{base_name}" if name_prefix else base_name
+    description = str(topology_config.get("description") or "") or ""
+    if platform_name and name_prefix:
+        description = f"[{platform_name}] {description}".strip()
+
+    return {
+        "name": name,
+        "description": description,
+        "enable_masks": [str(mask or "") for mask in enable_masks],
+        "group_count": len(groups),
+        "module_count": len(topology),
+        "groups": groups,
+        "topology": topology,
+    }
+
+
+def _parse_uddf_platform_configs(raw: dict) -> list[dict]:
+    """解析 UDDF 文件，返回归一化后的 platform_configs 列表。
+
+    若存在多个 platformTransportSettings，则为每个平台 × 每个整机拓扑
+    各生成一个平台配置，并在名称前加平台名区分。
+    """
+    camera_configs = _as_list(raw.get("cameraConfigs") or raw.get("camera_configs"))
+    module_lookup = _uddf_module_definition_lookup(camera_configs)
+    topology_configs = [
+        entry for entry in camera_configs
+        if isinstance(entry, dict)
+        and _as_list(entry.get("cameraModules") or entry.get("camera_modules"))
+    ]
+
+    platform_settings = _as_list(
+        raw.get("platformTransportSettings")
+        or raw.get("platform_transport_settings")
+    )
+    if not platform_settings:
+        platform_settings = [{}]
+
+    multiple_platforms = len(platform_settings) > 1
+    parsed: list[dict] = []
+    for platform in platform_settings:
+        if not isinstance(platform, dict):
+            platform = {}
+        transport_settings = _as_list(
+            platform.get("transportSettings")
+            or platform.get("transport_settings")
+        )
+        enable_masks = _as_list(
+            platform.get("enableMasks") or platform.get("enable_masks")
+        )
+        platform_name = str(platform.get("name") or "").strip()
+        for topology_config in topology_configs:
+            parsed.append(_build_uddf_platform_config(
+                topology_config,
+                module_lookup,
+                transport_settings,
+                enable_masks,
+                platform_name,
+                platform_name if multiple_platforms else "",
+            ))
+    return parsed
+
+
 def _resolve_path(path: str) -> str:
     path = (path or "").strip()
     if not path:
@@ -150,7 +392,7 @@ def _resolve_path(path: str) -> str:
 
 @router.post("/platform-config/parse")
 async def parse_platform_config(req: ParsePlatformConfigRequest):
-    """读取并解析平台配置文件，返回全部 platformConfigs 及其硬件拓扑。"""
+    """读取并解析平台配置文件（platformConfigs 或 UDDF），返回硬件拓扑。"""
     path = _resolve_path(req.path)
     try:
         with open(path, "r", encoding="utf-8") as f:
@@ -161,23 +403,36 @@ async def parse_platform_config(req: ParsePlatformConfigRequest):
         raise HTTPException(status_code=400, detail=f"读取配置文件失败: {exc}")
 
     configs = raw.get("platformConfigs") or raw.get("platform_configs")
-    if not isinstance(configs, list) or not configs:
+    if isinstance(configs, list) and configs:
+        config_format = "platform_configs"
+        parsed = [
+            _parse_platform_config(config, index)
+            for index, config in enumerate(configs)
+            if isinstance(config, dict)
+        ]
+        if not parsed:
+            raise HTTPException(
+                status_code=400, detail="platformConfigs 中没有有效配置项"
+            )
+    elif isinstance(raw, dict) and _is_uddf_config(raw):
+        # UDDF 格式：cameraConfigs + platformTransportSettings
+        config_format = "uddf"
+        parsed = _parse_uddf_platform_configs(raw)
+        if not parsed:
+            raise HTTPException(
+                status_code=400,
+                detail="UDDF 配置文件中的 cameraConfigs 没有可用的整机拓扑（缺少 cameraModules）",
+            )
+    else:
         raise HTTPException(
             status_code=400,
-            detail="配置文件中未找到 platformConfigs 数组",
+            detail="配置文件中未找到 platformConfigs 数组或 UDDF 的 cameraConfigs 数组",
         )
-
-    parsed = [
-        _parse_platform_config(config, index)
-        for index, config in enumerate(configs)
-        if isinstance(config, dict)
-    ]
-    if not parsed:
-        raise HTTPException(status_code=400, detail="platformConfigs 中没有有效配置项")
 
     return {
         "path": path,
         "file_name": os.path.basename(path),
+        "config_format": config_format,
         "platform_configs": parsed,
     }
 

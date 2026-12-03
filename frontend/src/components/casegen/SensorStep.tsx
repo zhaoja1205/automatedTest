@@ -176,7 +176,7 @@ export default function SensorStep({ visible, data, onData, onPathsChange, defau
         showIcon
         style={{ marginBottom: 16 }}
         message="Sensor 配置（可选，可添加 0 个或多个）"
-        description="读取 sensor 数据库文件（如 imx623.json）中的 imageSensors。配置会按 Sensor 名称与平台拓扑中的相机匹配，匹配到的帧率等参数会写入后续生成的用例（预期结果）。"
+        description="读取 sensor 数据库文件（如 imx623.json，或包含 imageSensors 的 UDDF 平台配置文件）中的 imageSensors。配置会按 Sensor 名称与平台拓扑中的相机匹配，匹配到的帧率等参数会写入后续生成的用例（预期结果）。"
       />
 
       <Space.Compact style={{ width: '100%', marginBottom: 12 }}>

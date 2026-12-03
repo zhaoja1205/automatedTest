@@ -47,6 +47,13 @@ export interface PlatformCamera {
   sensor_i2c: string
   sensor_id: number | null
   mask_bit: string
+  /**
+   * 同一 link（同一模组）下多个 sensor 时的序号。
+   *
+   * 普通 platformConfigs 每个 link 只有一台相机，该字段缺省；
+   * UDDF 的双 sensor 模组（如 OFILM_SC533HGS_DUAL）会展开成多行。
+   */
+  sensor_index?: number
 }
 
 /** 一个 DeviceBlock（对应一个 Group） */
@@ -95,6 +102,8 @@ export interface PlatformConfig {
 export interface PlatformConfigParseResult {
   path: string
   file_name: string
+  /** 配置文件格式：platform_configs（原始平台配置）或 uddf */
+  config_format?: 'platform_configs' | 'uddf'
   platform_configs: PlatformConfig[]
 }
 

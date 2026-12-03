@@ -46,6 +46,22 @@ const getErrorMessage = (error: unknown, fallback: string) => {
   return fallback
 }
 
+/**
+ * 拓扑行唯一标识。
+ *
+ * 普通平台配置每个 link 只有一台相机（group-index + link-index 即可唯一）；
+ * UDDF 的双 sensor 模组会在同一 link 下展开多行，需要再把 sensor 序号 / 型号
+ * 纳入标识，避免 Table 行 key 冲突和启用状态互相影响。
+ */
+const cameraRowKey = (row: PlatformTopologyRow) =>
+  [
+    row.group_index,
+    row.link_index,
+    row.sensor_index ?? '',
+    row.sensor_id ?? '',
+    row.sensor,
+  ].join('-')
+
 const TOPOLOGY_COLUMNS = (
   onToggle: (row: PlatformTopologyRow, enabled: boolean) => void,
   onToggleAll: (enabled: boolean) => void,
@@ -119,7 +135,7 @@ export default function PlatformStep({ visible, data, selectedName, onData, onSe
         : {
             ...config,
             topology: config.topology.map((item) =>
-              item.group_index === row.group_index && item.link_index === row.link_index
+              cameraRowKey(item) === cameraRowKey(row)
                 ? { ...item, enabled }
                 : item,
             ),
@@ -169,7 +185,7 @@ export default function PlatformStep({ visible, data, selectedName, onData, onSe
         showIcon
         style={{ marginBottom: 16 }}
         message="读取平台配置文件"
-        description="读取 predev_mixgroup_platform.json 后，选择其中一个平台配置作为本项目的硬件拓扑；每台相机可通过「启用」列勾选是否参与后续用例生成，表头复选框可一键全选 / 全不选。"
+        description="支持 platformConfigs 格式（如 predev_mixgroup_platform.json）与 UDDF 格式（含 cameraConfigs / platformTransportSettings，如 ZJ_mixgroup_platform.json）。读取后选择一个平台配置作为本项目的硬件拓扑；每台相机可通过「启用」列勾选是否参与后续用例生成，表头复选框可一键全选 / 全不选。"
       />
 
       <Space.Compact style={{ width: '100%', marginBottom: 16 }}>
@@ -231,7 +247,7 @@ export default function PlatformStep({ visible, data, selectedName, onData, onSe
 
               <Table
                 size="small"
-                rowKey={(row) => `${row.group_index}-${row.link_index}`}
+                rowKey={(row) => cameraRowKey(row)}
                 columns={TOPOLOGY_COLUMNS(toggleCamera, toggleAllCameras, allEnabled, someEnabled)}
                 dataSource={selected.topology}
                 pagination={false}
