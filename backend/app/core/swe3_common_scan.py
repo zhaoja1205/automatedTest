@@ -179,6 +179,21 @@ def _project_code(text: str) -> str:
     return text
 
 
+def _split_source(src) -> str:
+    """`a/b.h:42` → `a/b.h`（Windows 盘符 `C:/x.h` 不当行号）。"""
+    m = re.match(r"^(.*?):(\d+)$", str(src or ""))
+    if m and len(m.group(1)) > 1:
+        return m.group(1)
+    return str(src or "")
+
+
+def _at(path: str, text: str, pos: int) -> str:
+    """来源位置写成 `path:line`，第 15 章「路径」行据此跳到定义处。"""
+    if not path or pos <= 0:
+        return path
+    return f"{path}:{text.count(chr(10), 0, pos) + 1}"
+
+
 def parse_enums(path: str, text: str) -> list[dict]:
     text = _project_code(text)
     out: list[dict] = []
@@ -198,7 +213,7 @@ def parse_enums(path: str, text: str) -> list[dict]:
             "name": name,
             "values": [{"seq": str(i + 1), "value": v, "desc": ""}
                        for i, v in enumerate(values)],
-            "source": path,
+            "source": _at(path, text, m.start()),
         })
         if len(out) >= _MAX_PER_CATEGORY:
             break
@@ -227,7 +242,7 @@ def parse_structures(path: str, text: str) -> list[dict]:
             "declaration": _declaration_of(text, m.start(), "struct", name),
             "intro": "",
             "fields": fields,
-            "source": path,
+            "source": _at(path, text, m.start()),
         })
         if len(out) >= _MAX_PER_CATEGORY:
             break
@@ -268,12 +283,15 @@ def _ai_jobs(cd: dict) -> list[dict]:
         if not c.get("desc"):
             jobs.append({"kind": "常量", "name": c["name"], "type": c.get("type", ""),
                          "value": c.get("value", ""), "owner": "", "doc": "",
-                         "target": ("desc", c)})
+                         "target": ("desc", c),
+                         # 重试/重扫时用：让 AI 拿到源文件里的原始注释
+                         "_src": (c.get("source"), c["name"])})
     for v in cd["variables"]:
         if not v.get("desc"):
             jobs.append({"kind": "变量", "name": v["name"], "type": v.get("type", ""),
                          "value": v.get("value", ""), "owner": "", "doc": "",
-                         "target": ("desc", v)})
+                         "target": ("desc", v),
+                         "_src": (v.get("source"), v["name"])})
     for e in cd["enums"]:
         for val in e["values"]:
             if not val.get("desc"):
@@ -283,13 +301,15 @@ def _ai_jobs(cd: dict) -> list[dict]:
     for s in cd["structures"]:
         if not s.get("intro"):
             jobs.append({"kind": "结构体", "name": s["name"], "type": "",
-                         "value": "", "owner": "", "doc": "",
-                         "target": ("intro", s)})
+                         "value": s.get("declaration", ""), "owner": "", "doc": "",
+                         "target": ("intro", s),
+                         "_src": (s.get("source"), s["name"])})
         for f in s["fields"]:
             if not f.get("desc"):
                 jobs.append({"kind": "结构体字段", "name": f["name"], "type": f.get("type", ""),
                              "value": "", "owner": s["name"], "doc": "",
-                             "target": ("desc", f)})
+                             "target": ("desc", f),
+                             "_src": (s.get("source"), f["name"])})
     for cf in cd["config_files"]:
         if not cf.get("function"):
             jobs.append({"kind": "配置文件", "name": cf["location"], "type": "",
@@ -298,13 +318,42 @@ def _ai_jobs(cd: dict) -> list[dict]:
     return jobs
 
 
-async def describe(cd: dict) -> bool:
+def _attach_docs(project_id: str, jobs: list[dict]) -> None:
+    """给 AI job 补上源文件里的原始注释（job["doc"]）。
+
+    job["_src"] = (source 相对路径, 标识符)。按文件缓存文本，同一文件只读一次。
+    """
+    if not project_id:
+        for job in jobs:
+            job.pop("_src", None)
+        return
+    texts: dict[str, str] = {}
+    for job in jobs:
+        src = job.pop("_src", None)
+        if job.get("doc") or not src or not src[0]:
+            continue
+        # source 可能是 `path:line`，读文件时要去掉行号
+        rel, ident = _split_source(src[0]), src[1]
+        if rel not in texts:
+            texts[rel] = _read_text(project_id, rel) or ""
+        text = texts[rel]
+        if not text or not ident:
+            continue
+        m = re.search(rf"\b{re.escape(ident)}\b", text)
+        if m:
+            job["doc"] = cv._doc_for(text, m.start())
+
+
+async def describe(cd: dict, project_id: str = "") -> bool:
     """用 AI 补全 cd 里所有空说明。返回是否至少一次 AI 成功。"""
     from app.core.swe3_ai import Swe3AI
 
     jobs = _ai_jobs(cd)
     if not jobs:
         return False
+    # 落盘数据只剩 source（文件路径），这里回读源文件把声明上方的注释补进 doc，
+    # AI 写说明时能参考原始注释
+    _attach_docs(project_id, jobs)
     try:
         from app.api.aspice_routes import _get_ai_service  # 延迟 import，避免环
     except Exception:  # noqa: BLE001
@@ -370,8 +419,8 @@ def scan_files(project_id: str, paths: list[str]) -> dict:
             row = {
                 "seq": "", "name": r["name"], "value": r.get("value", ""),
                 "desc": "", "type": r.get("type", ""),
-                # 来源文件：第 15 章常量/变量表底的「路径」行要用
-                "source": r.get("source") or rel,
+                # 来源文件:行号：第 15 章常量/变量表底的「路径」行要用
+                "source": _at(rel, text, r["_pos"]) if r.get("_pos") else (r.get("source") or rel),
             }
             (constants if r.get("kind") == "const" else variables).append(row)
         scanned.append(rel)
@@ -409,7 +458,7 @@ def scan_files(project_id: str, paths: list[str]) -> dict:
 
 
 # 只给 AI / 规则内部用的字段，落盘和前端不需要
-_PRIVATE_KEYS = {"_doc", "_sample", "_source", "_confidence"}
+_PRIVATE_KEYS = {"_doc", "_sample", "_source", "_confidence", "_pos"}
 
 
 def strip_private(cd: dict) -> dict:
@@ -433,6 +482,10 @@ def merge_defs(existing: dict, incoming: dict) -> dict:
     """把扫描结果并入已有 common_defs：同名覆盖（保留非空说明），新条目追加。
 
     这样重新扫描不会把用户在复核表里改过的说明冲掉，也不会重复堆条目。
+
+    用户可能只勾了一部分源文件重扫：没扫到的旧条目保留，说明也保留，
+    但 source 一律以本次结果为准 —— 新扫描里有就刷新（带行号），
+    没有就清空，避免留下旧格式或过期位置的路径。
     """
     def _merge(rows_a: list[dict], rows_b: list[dict], key: str = "name") -> list[dict]:
         by_key: dict[str, dict] = {}
@@ -447,6 +500,12 @@ def merge_defs(existing: dict, incoming: dict) -> dict:
             if k in by_key:
                 old = by_key[k]
                 merged = {**old, **{kk: vv for kk, vv in r.items() if vv not in ("", [], None)}}
+                # source 是定位信息而非用户内容：只认本次扫描结果，
+                # 否则早期没写 source 的记录、或别的文件里的同名条目会一直挂着错误的路径
+                if key == "location":
+                    merged["location"] = r.get("location") or old.get("location", "")
+                else:
+                    merged["source"] = r.get("source") or ""
                 # 说明以已有非空为准
                 if (old.get("desc") or old.get("intro") or "").strip():
                     if "desc" in old:

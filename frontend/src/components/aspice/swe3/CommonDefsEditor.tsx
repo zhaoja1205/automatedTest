@@ -20,6 +20,14 @@ interface Props {
   onChange: (cd: Swe3CommonDefs) => void
 }
 
+/** `a/b/c.h:42` → `c.h:42`，来源列窄，只显示文件名+行号，完整路径在 Tooltip 里。 */
+function shortSource(src: string): string {
+  const m = /^(.*?):(\d+)$/.exec(src)
+  const path = m ? m[1] : src
+  const line = m ? `:${m[2]}` : ''
+  return path.split('/').pop() + line
+}
+
 export default function CommonDefsEditor({ commonDefs, onChange }: Props) {
   // 批量删除选中行（按 Tab 分开记，键 = 列表名；枚举值/字段之外都是扁平列表）
   const [sel, setSel] = useState<Record<string, string[]>>({})
@@ -205,7 +213,7 @@ export default function CommonDefsEditor({ commonDefs, onChange }: Props) {
                   // 来源文件（识别时写入），只读；导出到第 15 章表底「路径」行
                   { title: '来源', dataIndex: 'source', width: 200,
                     render: (v: string) => v
-                      ? <Tooltip title={v}><span style={{ fontFamily: 'monospace', fontSize: 12 }}>{v.split('/').pop()}</span></Tooltip>
+                      ? <Tooltip title={v}><span style={{ fontFamily: 'monospace', fontSize: 12 }}>{shortSource(v)}</span></Tooltip>
                       : <Tag style={{ opacity: 0.6 }}>手工</Tag> },
                   { title: '操作', key: 'actions', width: 60,
                     render: (_: any, _r: any, idx: number) =>
@@ -248,7 +256,7 @@ export default function CommonDefsEditor({ commonDefs, onChange }: Props) {
                       <Input size="small" value={v} onChange={(e) => updVar(idx, 'desc', e.target.value)} /> },
                   { title: '来源', dataIndex: 'source', width: 200,
                     render: (v: string) => v
-                      ? <Tooltip title={v}><span style={{ fontFamily: 'monospace', fontSize: 12 }}>{v.split('/').pop()}</span></Tooltip>
+                      ? <Tooltip title={v}><span style={{ fontFamily: 'monospace', fontSize: 12 }}>{shortSource(v)}</span></Tooltip>
                       : <Tag style={{ opacity: 0.6 }}>手工</Tag> },
                   { title: '操作', key: 'actions', width: 60,
                     render: (_: any, _r: any, idx: number) =>

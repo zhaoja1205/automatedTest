@@ -125,6 +125,8 @@ def extract_from_text(path: str, text: str) -> list[dict]:
             "desc": "",
             "owner": owner,
             "source": path,
+            # 原文偏移，扫描层据此换算出 `path:line`（落盘前会剥掉）
+            "_pos": pos,
             "_doc": _doc_for(text, pos),
         })
 

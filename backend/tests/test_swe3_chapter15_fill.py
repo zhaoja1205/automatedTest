@@ -266,3 +266,44 @@ def test_struct_path_falls_back_to_include_in_declaration() -> None:
     ]))
     tbl = _tables(_subsection(sc, "结构体"))[0]
     assert tbl[-1] == ["路径", "devblk/common/ddi/Foo.hpp"]
+
+
+def test_path_row_keeps_line_number() -> None:
+    """扫描写出的 `path:line` 原样进路径行，排序按路径+行号。"""
+    sc = _fill_and_reload(_project(
+        constants=[
+            {"seq": "1", "name": "B", "value": "2", "desc": "b", "source": "cam/a.h:40"},
+            {"seq": "2", "name": "A", "value": "1", "desc": "a", "source": "cam/a.h:9"},
+        ],
+        enums=[{"name": "E", "source": "cam/e.h:3",
+                "values": [{"seq": "1", "value": "0", "desc": "x"}]}],
+    ))
+    rows = _tables(_subsection(sc, "常量"))[0]
+    assert rows[-1] == ["路径", "cam/a.h:9\ncam/a.h:40"]
+    tbl = _tables(_subsection(sc, "枚举"))[0]
+    assert tbl[-1] == ["路径", "cam/e.h:3"]
+
+
+def test_split_src_does_not_mistake_drive_letter_for_line() -> None:
+    from app.core.arch_generator_swe3_v3 import _split_src
+    assert _split_src("a/b.h:42") == ("a/b.h", 42)
+    assert _split_src("a/b.h") == ("a/b.h", 0)
+    assert _split_src("C:/x.h") == ("C:/x.h", 0)
+
+
+def test_config_files_drops_duplicate_template_table() -> None:
+    """模板「配置文件」下有两张表，填充后只留一张，样例 imx623 不得残留。"""
+    sc = _fill_and_reload(_project(config_files=[
+        {"seq": "1", "location": "cfg/a.json", "function": "设备配置"},
+        {"seq": "2", "location": "cfg/b.json", "function": "平台配置"},
+    ]))
+    seq = _subsection(sc, "配置文件")
+    tbls = _tables(seq)
+    assert len(tbls) == 1
+    assert tbls[0] == [["序号", "位置", "功能"],
+                       ["1", "cfg/a.json", "设备配置"],
+                       ["2", "cfg/b.json", "平台配置"]]
+    # 表上方样例文案换成通用说明
+    paras = [p[2] for p in seq if p[0] == "P" and p[1] is None]
+    assert not any("imx623" in p.lower() for p in paras)
+    assert any("配置文件" in p for p in paras)
