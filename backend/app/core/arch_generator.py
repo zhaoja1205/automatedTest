@@ -557,6 +557,21 @@ def _group_interfaces_by_file(items: list[dict]) -> list[dict]:
     return out
 
 
+def _component_enabled(c: dict) -> bool:
+    """SWE.2 组件是否体现在文档中。
+
+    默认体现：字段缺失 / None / True → True；显式 False（含字符串 "false"，
+    兼容表单序列化）才表示用户主动选择「不体现在文档中」。
+    与 SWE.3 的 `arch_generator_swe3_v3._module_enabled` 口径一致。
+    """
+    v = (c or {}).get("enabled")
+    if v is None:
+        return True
+    if isinstance(v, str):
+        return v.strip().lower() not in ("false", "0", "no", "off")
+    return bool(v)
+
+
 def _build_swe2_context(project: dict) -> dict:
     """
     把 project dict 规整成 Swe2Context（Pydantic 校验）再 dump 回 dict 给模板用。
@@ -703,9 +718,8 @@ def _build_swe2_context(project: dict) -> dict:
         ).strip()
 
         # enabled：模板 `{%p if components_by_id.AXXX.enabled %}` 判用，
-        # 未填 / 非 bool → 默认 True 保持向后兼容。显式 False 才跳过 §4.X。
-        enabled_raw = c.get("enabled")
-        enabled_flag = False if enabled_raw is False else True
+        # 未填 → 默认 True；显式 False（含字符串 "false"，兼容表单序列化）才跳过 §4.X。
+        enabled_flag = _component_enabled(c)
         # security_mode：A008 专用，默认 'full'
         security_mode_val = c.get("security_mode") or "full"
         if security_mode_val not in ("full", "manual_brief"):

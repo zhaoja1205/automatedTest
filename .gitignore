@@ -4,6 +4,7 @@ venv/
 __pycache__/
 *.pyc
 .pytest_cache/
+backend/.deps_installed
 
 # Runtime data (configs with passwords, uploaded files, logs)
 backend/runtime/
