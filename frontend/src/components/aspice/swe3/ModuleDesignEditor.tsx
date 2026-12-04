@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   Tabs, Table, Input, Button, Space, Popconfirm, Card, Tag, message,
-  Modal, Checkbox, Alert, Radio,
+  Modal, Checkbox, Alert, Radio, Switch, Tooltip,
 } from 'antd'
 import {
   PlusOutlined, DeleteOutlined, ThunderboltOutlined, ApartmentOutlined,
@@ -465,6 +465,8 @@ interface ModulePanelProps {
 function ModulePanel({ module: mod, onChange }: ModulePanelProps) {
   const classes = mod.classes || []
   const functions = mod.functions || []
+  // 是否体现在导出文档中：旧项目 enabled 可能是 undefined，当成 true（默认体现）
+  const docEnabled = mod.enabled !== false
 
   // ---- 推送 D：从扫描结果 + 关注函数生成类/函数列表 ----
   const { projectId, aspice, setSwe3ScanIndex } = useAspiceStore()
@@ -762,6 +764,25 @@ function ModulePanel({ module: mod, onChange }: ModulePanelProps) {
 
   return (
     <div>
+      {/* 是否体现在文档中 —— 关掉以后整章（标题+类图+表+时序图）不写入 docx */}
+      <Card size="small" style={{ marginBottom: 12, background: docEnabled ? undefined : '#fff1f0' }}
+        title={<Space>
+          <Tag color={docEnabled ? 'green' : 'red'}>{docEnabled ? '体现在文档中' : '不体现在文档中'}</Tag>
+          <Tooltip title={'关闭后本模块整章（标题 + 类图 + 类/函数表 + 时序图）不会出现在导出的详细设计文档里；'
+            + '前端数据仍保留，随时可以重新打开。'}>
+            <Switch size="small" checked={docEnabled}
+              checkedChildren="体现" unCheckedChildren="不体现"
+              onChange={(v) => onChange({ enabled: v })} />
+          </Tooltip>
+        </Space>}
+      >
+        <span style={{ color: '#888', fontSize: 12 }}>
+          {docEnabled
+            ? '默认体现：导出时正常生成本章。'
+            : '本模块将从导出的软件详细设计文档中跳过，前端数据仍保留以备启用。'}
+        </span>
+      </Card>
+
       {/* 元信息 */}
       <Card size="small" title="模块元信息" style={{ marginBottom: 12 }}>
         <Space wrap size="middle">

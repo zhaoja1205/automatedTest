@@ -90,6 +90,22 @@ def _match_module_by_keywords(modules: dict[str, dict], keywords: tuple[str, ...
 _NAME_TO_ID = {v: k for k, v in arch_sections.MODULE_SHORT.items()}
 
 
+def _module_enabled(m: dict) -> bool:
+    """模块是否体现在导出文档中。
+
+    默认体现：字段缺失 / None / True → True；只有显式 False（含字符串 "false"，
+    兼容前端表单序列化）才表示用户主动选择「不体现在文档中」。
+    """
+    if not isinstance(m, dict):
+        return True
+    v = m.get("enabled")
+    if v is None:
+        return True
+    if isinstance(v, str):
+        return v.strip().lower() not in ("false", "0", "no", "off")
+    return bool(v)
+
+
 def _module_richness(m: dict) -> int:
     """估算模块的数据丰度（classes + functions + nv_original_functions 的总数）。"""
     if not isinstance(m, dict):
@@ -2076,6 +2092,36 @@ def _fill_chapter_15_common_defs(scanner: SkeletonScanner, project: dict) -> Non
         logger.error("15.5 配置文件渲染失败: %s", e, exc_info=True)
 
 
+def _remove_module_chapter(
+    scanner: SkeletonScanner,
+    mid: str,
+    anchor_l2_title_contains: str,
+    short_name: str = "",
+) -> bool:
+    """把模板里的模块章节整块删掉（L2 标题到下一个 L2 之前的所有节点）。
+
+    对应 UI「不体现在文档中」。标题本身也删，Word 的自动编号会顺延，
+    不会留下空章号。找不到章节时返回 False。
+    """
+    body = scanner.doc.element.body
+    l2 = scanner.find_heading(level=2, title_contains=anchor_l2_title_contains)
+    if l2 is None:
+        logger.warning("要删除的模块章未定位到: %s", anchor_l2_title_contains)
+        return False
+    children = list(body)
+    si = children.index(l2)
+    ei = len(children)
+    for i in range(si + 1, len(children)):
+        c = children[i]
+        if c.tag == qn("w:p") and _heading_level(c) == 2:
+            ei = i
+            break
+    for el in children[si:ei]:
+        body.remove(el)
+    logger.info("模块 %s (%s) 已从文档中移除", mid or short_name, anchor_l2_title_contains)
+    return True
+
+
 def _render_module_chapter(
     scanner: SkeletonScanner,
     mid: str,
@@ -2257,11 +2303,24 @@ def export_swe3(project: dict, out_dir, template_name: str = "swe3_detail", proj
 
     # 4~11 模块循环：新模板 L2 已覆盖全部 8 个模块；按模板顺序遍历，用 name 关键字匹配项目里的实际模块
     modules = _normalize_modules((project.get("aspice", {}).get("swe3", {}) or {}).get("modules"))
+    # 用户主动选择「不体现在文档中」的模块：整块从模板里删掉（含标题），
+    # 不留下空章；被删的模块若还出现在 MODULE_CHAPTERS 里也记为已处理，
+    # 避免兜底逻辑把它当作「模板未定义模块」再克隆出来。
+    excluded_mids: set[str] = {
+        mid for mid, m in modules.items() if not _module_enabled(m)
+    }
     matched_mids: set[str] = set()
     for ch_no, anchor_title, short_name, keywords, manual_only in MODULE_CHAPTERS:
         m = _match_module_by_keywords(modules, keywords)
         # 用匹配到的模块 ID；没匹配上就按章节短名兜底（空数据）
         mid = (m.get("id") or m.get("component_id")) if m else short_name
+        if m and (mid in excluded_mids or not _module_enabled(m)):
+            matched_mids.add(mid)
+            try:
+                _remove_module_chapter(scanner, mid, anchor_title, short_name)
+            except Exception as e:
+                logger.error("模块章 %s (%s) 删除失败: %s", short_name, anchor_title, e, exc_info=True)
+            continue
         if not m:
             m = {"id": short_name, "name": short_name}
         if m.get("id") or m.get("component_id"):
@@ -2281,6 +2340,10 @@ def export_swe3(project: dict, out_dir, template_name: str = "swe3_detail", proj
             continue
         name = (m.get("name") or mid or "").strip()
         if not name:
+            continue
+        # 用户主动选择不体现在文档中的模块：不克隆章节
+        if mid in excluded_mids or not _module_enabled(m):
+            logger.info("模块 %s 选择不出现在文档中，跳过兜底克隆", name)
             continue
         # 跳过明显是模板关键字本身的重名（防呆）
         name_norm = _norm(name)

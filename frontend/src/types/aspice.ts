@@ -520,6 +520,8 @@ export interface Swe3SecurityFlow {
 /** 模块（4~10 章） */
 export interface Swe3Module {
   component_id: string                   // A001~A009
+  /** 是否体现在导出文档中：缺省 true；false → 整章（标题+表+图）不写入 docx */
+  enabled?: boolean
   slug: string                            // 用于 design ID 派生，如 Serializer / IMX728 / Campwr
   name: string                            // 展示名
   title: string                           // 章节标题

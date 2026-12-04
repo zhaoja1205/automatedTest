@@ -140,6 +140,9 @@ def _default_aspice() -> dict:
         {"id": "A006", "name": "nvsipl_multicast", "model": "", "i2c_addr": ""},
         {"id": "A007", "name": "PMIC", "model": "MAX20087", "i2c_addr": ""},
         {"id": "A008", "name": "Camera Security", "model": "", "i2c_addr": ""},
+        # 第 9 个组件：Campwr（电源扩展）—— 与 SWE.3 的 9 模块骨架对齐，
+        # 默认 enabled=false 语义由用户按项目覆盖面在 UI 上切换。
+        {"id": "A009", "name": "Campwr", "model": "", "i2c_addr": ""},
     ]
     # 为每个组件补上新增字段的默认空容器
     for comp in components:
@@ -197,9 +200,25 @@ def _migrate_swe2(swe2: dict) -> dict:
             if k not in ig:
                 ig[k] = v
 
+    # 组件骨架补齐：缺失的 A00X 按骨架追加（老项目 components 只有 A001~A008，
+    # 而 SWE.3 已有 A009 Campwr，导出时 _build_swe2_context 也会自动补 A009，
+    # 只在 UI 缺章）。已有组件数据、用户自定义组件（A010+）一律不动。
+    from app.core.arch_generator import _COMPONENTS as SWE2_SKELETON
+
+    comps = swe2.get("components")
+    if not isinstance(comps, list):
+        comps = []
+    existing_ids = {c.get("id") for c in comps if isinstance(c, dict) and c.get("id")}
+    appended = []
+    for cid, cname in SWE2_SKELETON.items():
+        if cid in existing_ids:
+            continue
+        appended.append({"id": cid, "name": cname,
+                         **arch_sections.default_component_fields(cid, cname)})
+    swe2["components"] = comps + appended
+
     # 组件新增字段补齐
-    comps = swe2.get("components") or []
-    for comp in comps:
+    for comp in swe2["components"]:
         if not isinstance(comp, dict):
             continue
         comp_id = comp.get("id", "")
