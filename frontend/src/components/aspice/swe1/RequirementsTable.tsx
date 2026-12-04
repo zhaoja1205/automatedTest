@@ -16,7 +16,7 @@ import {
 } from 'antd'
 import type { MenuProps } from 'antd'
 import {
-  DeleteOutlined, EditOutlined, CheckOutlined, PlusOutlined, FilterOutlined,
+  DeleteOutlined, CheckOutlined, PlusOutlined, FilterOutlined,
 } from '@ant-design/icons'
 import type {
   Requirement, Swe1ReviewStatus, Swe1SourceType,
@@ -142,7 +142,20 @@ export default function RequirementsTable({ requirements, onChange, archMap }: P
     onChange(next)
   }
 
-  const dataSource = filtered.map((r, i) => ({ ...r, __idx: requirements.indexOf(r) }))
+  const dataSource = filtered.map((r) => ({ ...r, __idx: requirements.indexOf(r) }))
+
+  /** 内容相同（合并单元格展开后的客户原文）的行数，按 content 归一化后计数。
+   *  源表里 D 列常被纵向合并，一段原文覆盖多条需求；差异写在「功能描述」列里，
+   *  需要提示用户这两列要一起看，否则看起来像重复行。 */
+  const contentDupCount = useMemo(() => {
+    const counter = new Map<string, number>()
+    for (const r of requirements) {
+      const key = (r.content || '').trim()
+      if (!key) continue
+      counter.set(key, (counter.get(key) || 0) + 1)
+    }
+    return counter
+  }, [requirements])
 
   return (
     <div>
@@ -312,13 +325,40 @@ export default function RequirementsTable({ requirements, onChange, archMap }: P
           },
           {
             title: '内容', dataIndex: 'content',
+            render: (v, _r, i) => {
+              const shared = contentDupCount.get((v || '').trim()) || 0
+              return (
+                <Space direction="vertical" size={2} style={{ width: '100%' }}>
+                  <Input.TextArea
+                    value={v}
+                    autoSize={{ minRows: 1, maxRows: 4 }}
+                    size="small"
+                    variant="borderless"
+                    onChange={(e) => handleFieldChange(dataSource[i].__idx, 'content', e.target.value)}
+                  />
+                  {shared > 1 && (
+                    <Tooltip title="源表中客户原文列是纵向合并的，这段内容由多条需求共享；各条需求的差异见右侧「功能描述」列">
+                      <Tag color="default" style={{ fontSize: 11 }}>
+                        客户原文 · 与本段相同的共 {shared} 条
+                      </Tag>
+                    </Tooltip>
+                  )}
+                </Space>
+              )
+            },
+          },
+          {
+            // 型号（imx728 / OX08D …）等区分点都在这一列，源表合并列展开后
+            // 只显示「内容」会误以为多行重复，所以单列出来
+            title: '功能描述', dataIndex: 'sw_req_desc', width: 260,
             render: (v, _r, i) => (
               <Input.TextArea
-                value={v}
+                value={v || ''}
                 autoSize={{ minRows: 1, maxRows: 4 }}
                 size="small"
                 variant="borderless"
-                onChange={(e) => handleFieldChange(dataSource[i].__idx, 'content', e.target.value)}
+                placeholder="(可留空)"
+                onChange={(e) => handleFieldChange(dataSource[i].__idx, 'sw_req_desc', e.target.value)}
               />
             ),
           },
@@ -396,7 +436,7 @@ export default function RequirementsTable({ requirements, onChange, archMap }: P
           },
           {
             title: '操作', width: 70, fixed: 'right',
-            render: (_, r, i) => (
+            render: (_, _r, i) => (
               <Popconfirm
                 title="删除此需求？"
                 onConfirm={() => {
