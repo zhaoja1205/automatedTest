@@ -283,6 +283,8 @@ class Swe3Context(BaseModel):
     overview: Overview = Field(default_factory=Overview)
     terms: list[TermItem] = Field(default_factory=list)        # 2 术语
     function_overview: FunctionOverview = Field(default_factory=FunctionOverview)
+    # 3.2 模块构成追溯表（SWE.1→SWE.2→类→SWE.3），由 SWE.2 映射派生
+    composition_rows: list[dict] = Field(default_factory=list)
     mappings: list[ReqMapping] = Field(default_factory=list)
     modules: list[Module] = Field(default_factory=list)
     performance: Performance = Field(default_factory=Performance)

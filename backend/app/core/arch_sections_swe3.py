@@ -371,21 +371,109 @@ def default_push_d() -> dict:
     }
 
 
-def build_composition_from_swe2(swe2: dict) -> list[dict]:
+def _module_class_summary(module: dict) -> tuple[str, str]:
+    """模块的类 / 设计 ID 摘要（用于回填第 3 章追溯表）。
+
+    返回 (classes, swe3_ids)：
+      - classes：类名用 " / " 拼接，如 "CNvMDevice / CNvMSerializer"
+      - swe3_ids：所有类 ID + 类内函数 ID + 独立函数 ID，用 " ; " 拼接
+    跳过伪类（文件路径占位 / 表头占位行）。
+    """
+    classes = module.get("classes") or []
+    class_names: list[str] = []
+    ids: list[str] = []
+    for c in classes:
+        if not isinstance(c, dict):
+            continue
+        cname = (c.get("class_name") or c.get("name") or "").strip()
+        if not cname or _is_pseudo_class(c):
+            continue
+        if cname not in class_names:
+            class_names.append(cname)
+        cid = (c.get("design_id") or "").strip()
+        if cid:
+            ids.append(cid)
+        for f in c.get("functions") or []:
+            fid = (f.get("design_id") or "").strip() if isinstance(f, dict) else ""
+            if fid and fid not in ids:
+                ids.append(fid)
+    for f in module.get("functions") or []:
+        fid = (f.get("design_id") or "").strip() if isinstance(f, dict) else ""
+        if fid and fid not in ids:
+            ids.append(fid)
+    return " / ".join(class_names), " ; ".join(ids)
+
+
+def _is_pseudo_class(c: dict) -> bool:
+    """与导出器口径一致：class_name 是文件路径或表头占位行时不算真正的类。"""
+    nm = (c.get("class_name") or c.get("name") or "").strip()
+    low = nm.lower()
+    if low in {"类名", "class name", "class", "classes"}:
+        return True
+    return any(ext in low for ext in (".hpp", ".cpp", ".h", ".hxx", ".c")) and "/" in nm
+
+
+def _merge_class_names(*groups: str) -> str:
+    """多组 " / " 分隔的类名按优先级合并去重（前面的优先）。"""
+    out: list[str] = []
+    for g in groups:
+        for part in (g or "").split(" / "):
+            nm = part.strip()
+            if nm and nm not in out:
+                out.append(nm)
+    return " / ".join(out)
+
+
+def build_composition_from_swe2(swe2: dict,
+                                modules: Optional[list[dict]] = None,
+                                existing_rows: Optional[list[dict]] = None,
+                                scan_class_names=None) -> list[dict]:
     """从 SWE.2 的映射表派生"模块构成"追溯表（第 3 章表）。
 
     每条 SWE.2 映射 → 一行追溯：SWE.1 ID、需求描述、SWE.2 ID、对应组件、类名、SWE.3 设计 ID。
-    类名和 SWE.3 ID 为空占位（用户在 ModuleDesignEditor 中维护类后，这里会自动跟进）。
+
+    modules：SWE.3 模块列表，按 component_id 匹配后把类名 / 设计 ID 自动回填。
+    existing_rows：当前已保存的行。用户手工填过 classes / swe3_ids 的行以用户值为准，
+    空着的才用模块派生值填充（按 swe2_id 匹配）；行顺序始终跟随 SWE.2 映射表。
+    scan_class_names：可选回调 (component_id) -> list[str]，返回模块源码扫描到的类名。
+    类名合并优先级：用户手工 > 模块已维护的类 > 扫描发现的类。
+
+    注意：映射行的 swe2_id 是映射行 ID（如 PREDEV_001-R001-A001），组件另用
+    mapping["component_id"]（如 A001）标注——模块匹配和扫描回调都按 component_id 走。
     """
+    by_swe2_id: dict[str, dict] = {}
+    for r in existing_rows or []:
+        if isinstance(r, dict) and r.get("swe2_id"):
+            by_swe2_id.setdefault(r["swe2_id"], r)
+
+    mod_by_cid: dict[str, dict] = {}
+    for m in modules or []:
+        if isinstance(m, dict) and m.get("component_id"):
+            mod_by_cid.setdefault(m["component_id"], m)
+
     rows = []
     mappings = (swe2 or {}).get("mappings") or []
     for m in mappings:
+        swe2_id = m.get("swe2_id", "")
+        component_id = (m.get("component_id") or "").strip()
+        user = by_swe2_id.get(swe2_id) or {}
+        derived_classes, derived_ids = "", ""
+        mod = mod_by_cid.get(component_id) if component_id else None
+        if mod is not None:
+            derived_classes, derived_ids = _module_class_summary(mod)
+        scanned_classes = ""
+        if scan_class_names is not None and component_id:
+            try:
+                scanned_classes = " / ".join(scan_class_names(component_id) or [])
+            except Exception:  # 扫描缓存异常不影响派生
+                scanned_classes = ""
         rows.append({
-            "swe1_id": m.get("swe1_id", ""),
-            "req_desc": (m.get("description") or "")[:80],
-            "swe2_id": m.get("swe2_id", ""),
-            "component": m.get("component", ""),
-            "classes": "",       # 用户填写：如 "CNvMDevice / CNvMSerializer / CNvMMax96717F"
-            "swe3_ids": "",      # 用户填写或 AI 填充
+            "swe1_id": m.get("swe1_id", "") or user.get("swe1_id", ""),
+            "req_desc": (m.get("description") or "")[:80] or user.get("req_desc", ""),
+            "swe2_id": swe2_id,
+            "component": m.get("component", "") or user.get("component", ""),
+            "classes": _merge_class_names(user.get("classes") or "",
+                                          derived_classes, scanned_classes),
+            "swe3_ids": (user.get("swe3_ids") or "").strip() or derived_ids,
         })
     return rows

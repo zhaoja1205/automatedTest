@@ -656,6 +656,33 @@ def _dedup_header_decls(files_out: list[dict]) -> None:
                 c["functions"] = kept
 
 
+def scan_class_names(project_id: str, component_id: str) -> list[str]:
+    """读最近一次模块扫描缓存，返回该模块源码里出现的类名（去重、保序）。
+
+    供 SWE.3 第 3 章「类」列派生使用。缓存不存在 / 损坏时返回空列表，不抛异常。
+    过滤 "__free__"（自由函数伪类）和表头占位行。
+    """
+    data = engineering_store.read_scan_cache(project_id, component_id)
+    if not isinstance(data, dict):
+        return []
+    names: list[str] = []
+    for f in data.get("files") or []:
+        if not isinstance(f, dict):
+            continue
+        for c in f.get("classes") or []:
+            if not isinstance(c, dict):
+                continue
+            nm = (c.get("name") or "").strip()
+            if not nm or nm == "__free__" or nm.lower() in _PSEUDO_CLASS_NAMES:
+                continue
+            if nm not in names:
+                names.append(nm)
+    return names
+
+
+_PSEUDO_CLASS_NAMES = {"类名", "class name", "class", "classes"}
+
+
 def scan_module(project_id: str, component_id: str,
                 hit_paths: list[str]) -> dict:
     """扫描一组文件，产出 Swe3ScanIndex 并落盘到 scan_cache。"""

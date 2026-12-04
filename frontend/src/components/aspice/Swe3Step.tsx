@@ -83,6 +83,25 @@ export default function Swe3Step() {
     }
   }
 
+  // 第 3 章「从 SWE.2 派生」：只刷新构成表，不整页 reload（避免丢掉未保存编辑）。
+  // 后端会把 SWE.2 映射 + 各模块类回填进 composition_rows，并保留手工编辑过的列。
+  const [derivingComposition, setDerivingComposition] = useState(false)
+  const handleDeriveComposition = async () => {
+    if (!projectId) { message.warning('项目未创建'); return }
+    setDerivingComposition(true)
+    try {
+      const { getAspiceProject } = await import('../../api/aspiceApi')
+      const res = await generateSwe3(projectId)
+      const full = await getAspiceProject(projectId)
+      if (full.data?.swe3?.composition) {
+        setSwe3Composition(full.data.swe3.composition)
+      }
+      message.success(`已从 SWE.2 派生 ${res.data.composition_rows} 行（类 / SWE.3 已回填）`)
+    } finally {
+      setDerivingComposition(false)
+    }
+  }
+
   const handleExport = async () => {
     if (!projectId) return
     setExporting(true)
@@ -366,7 +385,9 @@ export default function Swe3Step() {
             ),
             children: <ModuleCompositionEditor
               composition={swe3.composition}
-              onChange={setSwe3Composition} />,
+              onChange={setSwe3Composition}
+              onDerive={handleDeriveComposition}
+              deriving={derivingComposition} />,
           },
           {
             key: 'modules',
