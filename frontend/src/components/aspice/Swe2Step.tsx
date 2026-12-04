@@ -51,6 +51,12 @@ const COMPONENT_OPTIONS = [
   { id: 'A009', name: 'Campwr' },
 ]
 
+/** 没有正式 SWE.1 ID 的需求（NA 等占位）SWE.2 不参与映射，由 SWE.1 补 ID。 */
+const NO_ID_PLACEHOLDERS = new Set(['', 'NA', 'N/A', 'NONE', '-'])
+function hasReqId(id?: string | null): boolean {
+  return !NO_ID_PLACEHOLDERS.has((id || '').trim().toUpperCase())
+}
+
 export default function Swe2Step() {
   const store = useAspiceStore()
   const {
@@ -64,9 +70,11 @@ export default function Swe2Step() {
   const [importing, setImporting] = useState(false)
   const [exportFiles, setExportFiles] = useState<{ docx: string; xlsx: string } | null>(null)
 
-  const mappings = aspice.swe2.mappings || []
+  const mappings = (aspice.swe2.mappings || []).filter((m) => hasReqId(m.swe1_id))
   const components = aspice.swe2.components || []
-  const swe1Reqs = aspice.swe1.requirements || []
+  const allSwe1Reqs = aspice.swe1.requirements || []
+  // NA 行不进映射表，也不进 SWE.1 ID 下拉
+  const swe1Reqs = allSwe1Reqs.filter((r) => hasReqId(r.req_id))
   // 推送 A：概述元数据（1.3 术语 / 1.4 参考文档 / 1.5 假设及依赖）
   const overview: Swe2Overview = aspice.swe2.overview || {
     purpose: '', scope: '', terms: [], ref_docs: [], assumptions: [], project_assumptions: [],
@@ -103,7 +111,9 @@ export default function Swe2Step() {
   const handleGenerate = async (useAi: boolean) => {
     if (!projectId) { message.warning('项目未创建'); return }
     if (swe1Reqs.length === 0) {
-      message.warning('请先在 SWE.1 中添加需求项')
+      message.warning(allSwe1Reqs.length
+        ? 'SWE.1 需求都还没有正式 ID（NA），请先在 SWE.1 补 ID 再做 SWE.2 映射'
+        : '请先在 SWE.1 中添加需求项')
       return
     }
     setGenerating(true)
@@ -199,7 +209,11 @@ export default function Swe2Step() {
   }
   const addMapping = () => {
     const firstReq = swe1Reqs[0]
-    const swe1Id = firstReq?.req_id || ''
+    if (!firstReq) {
+      message.warning('SWE.1 中暂无可映射的需求（无正式 ID）')
+      return
+    }
+    const swe1Id = firstReq.req_id
     const compId = 'A004'
     const comp = COMPONENT_OPTIONS.find(c => c.id === compId)!
     setMappings([...mappings, {

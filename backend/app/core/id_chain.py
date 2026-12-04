@@ -60,6 +60,19 @@ def parse_req_id(req_id: str) -> tuple[str, int]:
     return or_id, r_seq
 
 
+_NO_ID_PLACEHOLDERS = {"", "NA", "N/A", "NONE", "-"}
+
+
+def has_req_id(req_id) -> bool:
+    """需求是否带正式 SWE.1 ID。
+
+    回灌的客户原始需求大量行 or_id/req_id 都是 NA，这类行要等 SWE.1 阶段
+    人工补 ID；SWE.2 只对有 ID 的需求生成映射，避免 `NA-A001` 顺着
+    ID 链污染后续章节。
+    """
+    return str(req_id or "").strip().upper() not in _NO_ID_PLACEHOLDERS
+
+
 def parse_arch_id(arch_id: str) -> tuple[str, int]:
     """解析 SWE.2 架构 ID 为 (SWE.1 ID, A 序号)。如 Pangu_001-R001-A001 → ('Pangu_001-R001', 1)。"""
     idx = arch_id.rfind("-A")

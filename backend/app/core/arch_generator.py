@@ -94,12 +94,16 @@ def generate_mappings(
     """基于 SWE.1 需求项自动生成 SWE.1→SWE.2 映射表。
 
     每条需求按规则拆到多个组件，每行一个组件，swe2_id 自动派生。
+    没有正式 SWE.1 ID 的需求（回灌的客户原始需求 NA 行）跳过，
+    留给 SWE.1 阶段补 ID，避免 `NA-A001` 污染 ID 链。
     """
     existing = existing or []
     mappings = list(existing)
 
     for req in requirements:
         req_id = req.get("req_id", "")
+        if not id_chain.has_req_id(req_id):
+            continue
         content = req.get("content", "")
         comp_ids = _guess_components(content)
         for comp_id in comp_ids:

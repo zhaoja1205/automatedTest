@@ -902,7 +902,7 @@ async def generate_swe2(project_id: str, use_ai: bool = Query(True)):
     if not requirements:
         raise HTTPException(status_code=400, detail="SWE.1 需求为空，请先完成需求分析")
 
-    existing = aspice.get("swe2", {}).get("mappings", [])
+    existing = _filter_na_mappings(aspice.get("swe2", {}).get("mappings", []))
 
     # 规则生成
     mappings = arch_generator.generate_mappings(requirements, existing=[])
@@ -1258,6 +1258,22 @@ async def import_swe2(project_id: str, file: UploadFile = File(...)):
     }
 
 
+def _filter_na_mappings(mappings: list[dict]) -> list[dict]:
+    """清掉没有正式 SWE.1 ID 的映射行，并按需求重编 swe2_id。
+
+    NA 行由 SWE.1 阶段补 ID 后再来映射；存量数据里的 `NA-A00x` 一并清掉，
+    重编序号时只按本次保留的行计算，不会和残留 NA 行撞号。
+    """
+    kept = [m for m in mappings if id_chain.has_req_id(m.get("swe1_id"))]
+    renumbered: list[dict] = []
+    for m in kept:
+        req_id = str(m.get("swe1_id") or "").strip()
+        a_seq = id_chain.next_arch_seq(renumbered, req_id)
+        renumbered.append({**m, "swe1_id": req_id,
+                           "swe2_id": id_chain.derive_arch(req_id, a_seq)})
+    return renumbered
+
+
 def _merge_ai_mappings(ai_maps: list, requirements: list, existing: list) -> list:
     """把 AI 返回的映射建议转换为完整 mappings（带 swe2_id）。"""
     from app.core.arch_generator import _COMPONENTS
@@ -1266,6 +1282,9 @@ def _merge_ai_mappings(ai_maps: list, requirements: list, existing: list) -> lis
         if not isinstance(am, dict):
             continue
         req_id = am.get("req_id", "")
+        # AI 有时会把 NA 行也编进来，SWE.2 不处理这类需求
+        if not id_chain.has_req_id(req_id):
+            continue
         comp_ids = am.get("component_ids", [])
         iface = am.get("interface_desc", "")
         for comp_id in comp_ids:
@@ -2012,7 +2031,7 @@ async def swe3_common_defs_scan(project_id: str, req: CommonScanRequest):
     res = cs.scan_files(project_id, [str(p) for p in req.paths])
     cd = res["common_defs"]
     if req.use_ai:
-        res["ai_ok"] = await cs.describe(cd)
+        res["ai_ok"] = await cs.describe(cd, project_id)
     else:
         res["ai_ok"] = False
 
