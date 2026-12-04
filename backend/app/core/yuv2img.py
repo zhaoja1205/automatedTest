@@ -95,8 +95,10 @@ def _packed422_to_rgb(data, w, h, limited, stretch, layout):
     yraw[0::2] = data[y0::4]
     yraw[1::2] = data[y1::4]
     y = _plane(bytes(yraw), (w, h), ylut)
-    cb = _plane(data[u::4], (w // 2, h // 2), clut)
-    cr = _plane(data[v::4], (w // 2, h // 2), clut)
+    # 4:2:2 只在水平方向降采样：每行都有独立的 U/V，色度平面高度仍是 h
+    # （若按 420 取 h//2，只会用到上半部分的色度并拉伸到全幅，颜色串行）
+    cb = _plane(data[u::4], (w // 2, h), clut)
+    cr = _plane(data[v::4], (w // 2, h), clut)
     return _compose(y, cb, cr, w, h, stretch)
 
 
@@ -179,7 +181,8 @@ def main():
     w, h = args.width, args.height
     total = os.path.getsize(args.input)
     with open(args.input, "rb") as f:
-        head = f.read(w * h * 3 // 2)          # 先读一帧做格式判断
+        # 先读一帧做格式判断；422 打包格式每像素 2 字节，多读一些才能取全 Y 平面
+        head = f.read(w * h * 2)
 
     if args.pixfmt == "auto":
         fmt, why = detect_pixfmt(head, w, h)
@@ -227,7 +230,13 @@ def main():
 
     # 顺带给出亮度统计，方便判断是否需要 --autocontrast
     ylut, _ = _luts(limited)
-    hist = Image.frombytes("L", (w, h), head[: w * h]).histogram()
+    if fmt in PACKED_422_LAYOUTS:
+        # 422 打包帧里 Y 是隔字节分布：YUYV 在偶数位、UYVY 在奇数位
+        ystats = head[PACKED_422_LAYOUTS[fmt][0]::2][: w * h]
+    else:
+        ystats = head[: w * h]
+    hist = Image.frombytes("L", (w, h),
+                           ystats.ljust(w * h, b"\x10")).histogram()
     vals = [v for v, c in enumerate(hist) if c]
     print(f"亮度范围: {vals[0]}..{vals[-1]}  (映射后 {ylut[vals[0]]}..{ylut[vals[-1]]})")
 
@@ -330,11 +339,13 @@ def _fallback_yuv_to_rgb(data: bytes, w: int, h: int, fmt: str,
             g_off[base + cr] = int(-0.344136 * cu - 0.714136 * (cr - 128) + 0.5)
 
     cw = (w + 1) // 2
+    # 422 色度只水平降采样，每行都有独立 U/V；420 才按 2x2 共用
+    chroma_rows_full = fmt in PACKED_422_LAYOUTS
     out = bytearray(w * h * 3)
     k = 0
     for i in range(h):
         yrow = y[i * w:(i + 1) * w]
-        crow = i >> 1
+        crow = i if chroma_rows_full else i >> 1
         urow = u[crow * cw:(crow + 1) * cw]
         vrow = v[crow * cw:(crow + 1) * cw]
         for j in range(w):
