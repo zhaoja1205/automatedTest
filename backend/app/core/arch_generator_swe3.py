@@ -1971,11 +1971,26 @@ def _build_swe3_context(project: dict) -> dict:
         "principles": integration_src.get("principles") or [],
     }
 
+    # 3.2 模块构成追溯表：用户保存的行优先，否则从 SWE.2 映射现场派生
+    comp_src = swe3.get("composition") or {}
+    swe2_src = aspice.get("swe2") or {}
+    composition_rows = comp_src.get("composition_rows") or \
+        sections3.build_composition_from_swe2(swe2_src, modules=swe3.get("modules") or [])
+    composition_rows = [{
+        "swe1_id": r.get("swe1_id", ""),
+        "req_desc": r.get("req_desc", ""),
+        "swe2_id": r.get("swe2_id", ""),
+        "component": r.get("component", ""),
+        "classes": r.get("classes", ""),
+        "swe3_ids": r.get("swe3_ids", ""),
+    } for r in composition_rows if isinstance(r, dict)]
+
     raw = {
         "project": project_block,
         "overview": overview_block,
         "terms": terms_rows,
         "function_overview": fo_block,
+        "composition_rows": composition_rows,
         "mappings": mapping_rows,
         "modules": module_rows,
         "integration": integration_block,

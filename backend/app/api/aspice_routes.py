@@ -1421,8 +1421,15 @@ async def generate_swe3(project_id: str):
     swe3 = aspice.get("swe3") or {}
 
     # 派生第 3 章模块构成（SWE.1→SWE.2→类→SWE.3）
-    comp_rows = arch_sections_swe3.build_composition_from_swe2(swe2)
+    # 模块已维护的类 / 设计 ID 自动回填；用户手工编辑过的行不覆盖。
+    # 另外从模块代码扫描缓存（push_d 路径配置 + 扫描结果）里补出源码中的类名。
     composition = swe3.get("composition") or {}
+    comp_rows = arch_sections_swe3.build_composition_from_swe2(
+        swe2,
+        modules=swe3.get("modules") or [],
+        existing_rows=composition.get("composition_rows") or [],
+        scan_class_names=lambda cid: code_scanner.scan_class_names(project_id, cid),
+    )
     composition["composition_rows"] = comp_rows
     swe3["composition"] = composition
 
