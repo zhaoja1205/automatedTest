@@ -160,12 +160,16 @@ SYSTEM_CONST_VAR_DESC = (
 
 
 def build_const_var_desc_prompt(items: list[dict]) -> str:
-    """items: [{'name','type','value','kind','owner','doc'}]"""
+    """items: [{'name','type','value','kind','owner','doc'}]
+
+    kind 直接给中文字面量（常量/变量/枚举值/结构体/结构体字段/配置文件），
+    第 15 章五类内容共用这一条提示词。
+    """
     payload = []
     for it in items:
         payload.append({
             "name": it.get("name", ""),
-            "kind": "常量" if it.get("kind") == "const" else "变量",
+            "kind": it.get("kind") or "常量",
             "type": it.get("type", ""),
             "value": (it.get("value") or "")[:60],
             "owner": it.get("owner") or "文件级",

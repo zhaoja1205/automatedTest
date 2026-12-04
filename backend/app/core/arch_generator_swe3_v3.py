@@ -1749,8 +1749,31 @@ def _fill_path_row(tr, sources) -> None:
 
 
 def _fmt_paths(sources) -> str:
-    uniq = sorted({s for s in (sources or []) if s})
-    return "\n".join(uniq)
+    """来源位置去重排序，每行一个。
+
+    元素可以是 `(path, line)` 二元组（按路径+行号排序，行号非 0 时输出 `path:line`），
+    也可以是纯字符串（兼容手工录入的项目）。15 章要求「路径行」给出定义所在位置，
+    有行号时一并带上，评审时可以直接跳转到源码。
+    """
+    rows: set[tuple[str, int]] = set()
+    for s in sources or []:
+        if not s:
+            continue
+        if isinstance(s, (tuple, list)) and len(s) == 2:
+            path, line = str(s[0]), int(s[1] or 0)
+        else:
+            path, line = _split_src(str(s))
+        if path:
+            rows.add((path, line))
+    return "\n".join(p if not ln else f"{p}:{ln}" for p, ln in sorted(rows))
+
+
+def _split_src(src: str) -> tuple[str, int]:
+    """`a/b.h:42` → ("a/b.h", 42)；Windows 盘符路径 `C:/x.h` 不当行号处理。"""
+    m = re.match(r"^(.*?):(\d+)$", src or "")
+    if m and not re.fullmatch(r"[A-Za-z]", m.group(1)):
+        return m.group(1), int(m.group(2))
+    return src, 0
 
 
 def _sources_of(rows: list[dict]) -> list[str]:
@@ -2021,12 +2044,34 @@ def _fill_chapter_15_common_defs(scanner: SkeletonScanner, project: dict) -> Non
     # ---- 15.5 配置文件 ----
     try:
         cfgs = cd.get("config_files") or []
-        if cfgs:
-            tbl = table_under(find_l3("配置文件"))
+        h_cfg = find_l3("配置文件")
+        if cfgs and h_cfg is not None:
+            tbl = table_under(h_cfg)
             if tbl is not None:
                 rows = [[c.get("seq", ""), c.get("location", ""), c.get("function", "")]
                         for c in cfgs]
                 _fill_body_table(tbl, rows, [c.get("location", "") for c in cfgs])
+            # 模板里「配置文件」下多留了一张空表（只有表头或 1 行空数据），
+            # 填充只落在第一张上，第二张会把模板 imx623 样例原样带进交付文档 —— 删掉。
+            h_cfg_idx = _ct_idx(h_cfg)
+            body = list(h_cfg.getparent())
+            seen_tbl = False
+            for el in body[h_cfg_idx + 1:]:
+                if el.tag == qn("w:p") and _heading_level(el) is not None and _heading_level(el) <= 3:
+                    break
+                if el.tag != qn("w:tbl"):
+                    continue
+                if seen_tbl:
+                    el.getparent().remove(el)
+                    continue
+                seen_tbl = True
+            # 表上方那句「以 imx623 模组为例…」是模板样例文案，换成通用写法
+            for el in list(h_cfg.getparent()):
+                if el.tag != qn("w:p") or _heading_level(el) is not None:
+                    continue
+                if "imx623" in _text_of_paragraph(el).lower():
+                    _set_paragraph_text(el, "内部设计所需要的配置文件及其功能说明如下。")
+                    break
     except Exception as e:
         logger.error("15.5 配置文件渲染失败: %s", e, exc_info=True)
 

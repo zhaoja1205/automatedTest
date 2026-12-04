@@ -1,5 +1,6 @@
 """§13 共通定义自动识别（swe3_common_scan）单元测试。"""
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -112,9 +113,13 @@ def test_scan_files_end_to_end(tmp_path, monkeypatch):
     assert cd["config_files"][0]["seq"] == "1"
     assert any(s["path"] == "cam/missing.h" for s in res["skipped"])
     # source：第 15 章表底「路径」行要用，必须从扫描一路带到落盘
-    assert {c["source"] for c in cd["constants"]} == {"cam/a.h"}
-    assert {e["source"] for e in cd["enums"]} == {"cam/a.h"}
-    assert {s["source"] for s in cd["structures"]} == {"cam/a.h"}
+    # source 统一带行号（第 15 章路径行要能跳到定义处）
+    assert {c["source"].split(":")[0] for c in cd["constants"]} == {"cam/a.h"}
+    assert {e["source"].split(":")[0] for e in cd["enums"]} == {"cam/a.h"}
+    assert {s["source"].split(":")[0] for s in cd["structures"]} == {"cam/a.h"}
+    assert all(re.fullmatch(r"cam/a\.h:\d+", c["source"]) for c in cd["constants"])
+    # 落盘数据里不能残留 _pos
+    assert all("_pos" not in c for c in cd["constants"])
 
 
 def test_list_candidate_files_filters_keyword(tmp_path, monkeypatch):
@@ -141,6 +146,24 @@ def test_merge_defs_keeps_user_desc_and_is_idempotent():
     assert merged["constants"][1]["desc"] == "AI"
     again = cs.merge_defs(merged, new)
     assert len(again["constants"]) == 2
+
+
+def test_merge_defs_source_follows_latest_scan():
+    """重扫时 source 以本次结果为准：新扫描有就刷新，没有就清空。"""
+    old = {"constants": [
+               {"name": "A", "value": "1", "desc": "用户写的", "source": "cam/a.h"},
+               {"name": "B", "value": "2", "desc": "旧", "source": "cam/old.h"},
+           ],
+           "variables": [], "enums": [], "structures": [], "config_files": []}
+    new = {"constants": [
+               {"name": "A", "value": "1", "source": "cam/a.h:12"},
+               {"name": "B", "value": "2"},          # 本次没定位到（如未勾选该文件）
+           ],
+           "variables": [], "enums": [], "structures": [], "config_files": []}
+    merged = cs.merge_defs(old, new)
+    assert merged["constants"][0]["source"] == "cam/a.h:12"
+    assert merged["constants"][0]["desc"] == "用户写的"
+    assert merged["constants"][1]["source"] == ""
 
 
 def test_strip_private_removes_internal_fields():
