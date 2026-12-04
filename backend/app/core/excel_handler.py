@@ -1571,9 +1571,10 @@ class ExcelHandler:
             test_cases: 待写回的用例；为空时使用已加载的用例
             output_path: 输出路径；为空时覆盖源文件
             include_log: 是否把实际执行日志写入备注列
-            executed_case_keys: 本次实际执行过的用例 key。传入时只清理这些
-                用例上一次的系统 AI 判定；未执行的用例（例如只勾选一条执行）
-                BUG 列保持原内容，不会被误清空。
+            executed_case_keys: 本次实际执行过的用例 key。传入时只写回这些
+                用例的执行结果（实际结果 / BUG 列 / 备注日志 / 测试人员 /
+                测试版本 / 测试日期）；未执行的用例（例如只勾选部分执行）
+                保持工作簿原内容，不会被上一轮遗留的日志或状态误写。
         """
         if test_cases is None:
             test_cases = self.test_cases
@@ -1612,49 +1613,54 @@ class ExcelHandler:
             case_key = tc.case_key or (
                 f"{tc.source_sheet}:{tc.row_number}:{tc.case_id}"
             )
+            # 本次实际执行过的用例才写回执行结果；未执行用例（例如只勾选
+            # 部分用例执行）保持工作簿原内容，避免把会话里上一轮遗留的
+            # 日志 / 状态 / 人员写到未选用例行。
+            executed = (
+                executed_case_keys is None or case_key in executed_case_keys
+            )
 
-            # --- Actual Result column: status only (PASS / FAIL / NT / BLOCK / NA / Review) ---
-            cell = ws.cell(row=row, column=rcm['actual_result'])
-            if tc.status:
-                cell.value = tc.status
-            else:
-                cell.value = "NT"
+            if executed:
+                # --- Actual Result column: status only (PASS / FAIL / NT / BLOCK / NA / Review) ---
+                cell = ws.cell(row=row, column=rcm['actual_result'])
+                if tc.status:
+                    cell.value = tc.status
+                else:
+                    cell.value = "NT"
 
-            if tc.status in self.STATUS_COLORS:
-                cell.fill = PatternFill(
-                    start_color=self.STATUS_COLORS[tc.status],
-                    end_color=self.STATUS_COLORS[tc.status],
-                    fill_type='solid'
-                )
+                if tc.status in self.STATUS_COLORS:
+                    cell.fill = PatternFill(
+                        start_color=self.STATUS_COLORS[tc.status],
+                        end_color=self.STATUS_COLORS[tc.status],
+                        fill_type='solid'
+                    )
 
-            # --- BUG column: AI 判定状态 / 判定依据 / 证据 ---
-            bug_cell = ws.cell(row=row, column=rcm['judgment'])
-            if bool(getattr(tc, "ai_judged", False)):
-                judgment = build_judgment_from_case(tc)
-                bug_cell.value = _sanitize_cell_value(judgment) or None
-            elif (
-                (executed_case_keys is None or case_key in executed_case_keys)
-                and tc.status.upper() != "NT"
-                and "[AI判定]" in str(bug_cell.value or "")
-            ):
-                # 本次执行没有 AI 判定：清掉该用例上一次的系统判定，但不覆盖
-                # 用户手填的 BUG 内容。只清理本次真正执行过的用例，避免只执行
-                # 部分用例时把未勾选用例的 BUG 列一并清空。
-                bug_cell.value = None
+                # --- BUG column: AI 判定状态 / 判定依据 / 证据 ---
+                bug_cell = ws.cell(row=row, column=rcm['judgment'])
+                if bool(getattr(tc, "ai_judged", False)):
+                    judgment = build_judgment_from_case(tc)
+                    bug_cell.value = _sanitize_cell_value(judgment) or None
+                elif (
+                    tc.status.upper() != "NT"
+                    and "[AI判定]" in str(bug_cell.value or "")
+                ):
+                    # 本次执行没有 AI 判定：清掉该用例上一次的系统判定，但不覆盖
+                    # 用户手填的 BUG 内容。
+                    bug_cell.value = None
 
-            # --- Remarks column: execution log only ---
-            remark = build_log_remark_from_case(tc, include_log=include_log)
-            if remark or tc.status.upper() != "NT":
-                ws.cell(row=row, column=rcm['remarks']).value = _sanitize_cell_value(remark) or None
+                # --- Remarks column: execution log only ---
+                remark = build_log_remark_from_case(tc, include_log=include_log)
+                if remark or tc.status.upper() != "NT":
+                    ws.cell(row=row, column=rcm['remarks']).value = _sanitize_cell_value(remark) or None
 
-            if tc.test_version:
-                ws.cell(row=row, column=rcm['test_version']).value = tc.test_version
+                if tc.test_version:
+                    ws.cell(row=row, column=rcm['test_version']).value = tc.test_version
 
-            if tc.tester:
-                ws.cell(row=row, column=rcm['tester']).value = tc.tester
+                if tc.tester:
+                    ws.cell(row=row, column=rcm['tester']).value = tc.tester
 
-            if tc.test_date:
-                ws.cell(row=row, column=rcm['test_date']).value = tc.test_date
+                if tc.test_date:
+                    ws.cell(row=row, column=rcm['test_date']).value = tc.test_date
 
             # --- Test steps: 同步在线编辑后的步骤（执行结束时随结果一起保存） ---
             steps_col = (

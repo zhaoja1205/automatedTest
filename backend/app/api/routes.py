@@ -1465,11 +1465,13 @@ async def start_execution(request: Request, payload: Optional[ExecuteRequest] = 
     }
 
 
-def _sync_cases_to_state(session, cases):
+def _sync_cases_to_state(session, cases, executed_case_keys: Optional[set] = None):
     """将执行后的 TestCase 对象同步回 session.test_cases。
 
     按 case_key 匹配更新 status 和 actual_result，确保下次启动或 GET /cases 时
-    能看到最新执行结果。
+    能看到最新执行结果。``executed_case_keys`` 非空时只同步本次实际执行过的
+    用例：未执行用例保持会话原内容，避免把上一轮遗留的日志 / 状态写入
+    未选中的行。
     """
     from app.core.remarks import build_judgment_from_case, build_remark_from_case
 
@@ -1482,6 +1484,8 @@ def _sync_cases_to_state(session, cases):
 
     for sc in state_cases:
         key = sc.get("case_key", "")
+        if executed_case_keys is not None and key not in executed_case_keys:
+            continue
         if key in executed_map:
             ec = executed_map[key]
             sc["status"] = ec.status or sc.get("status", "NT")
@@ -1700,8 +1704,14 @@ async def _run_execution(session):
                     f"AI 生成 Bug 描述失败（不影响执行结果）: {bug_desc_err}", "warning"
                 )
 
+        # 本次实际执行过的用例 key：结果同步与工作簿回写都只作用于这些用例，
+        # 未勾选用例的行（尤其备注日志）保持原内容。
+        executed_keys = {
+            c.case_key or f"{c.source_sheet}:{c.row_number}:{c.case_id}"
+            for c, _ in zip(selected_cases, results)
+        }
         # 将执行结果同步回 session，确保下次执行/查询能看到最新结果
-        _sync_cases_to_state(session, cases)
+        _sync_cases_to_state(session, cases, executed_keys)
 
         # 保存结果
         if session.excel_path:
@@ -1711,10 +1721,6 @@ async def _run_execution(session):
             handler.load(session.excel_path)
             # 执行阶段只回写本次真正执行过的用例结果；未勾选用例的 BUG 列
             # 必须保持原内容，不能因为本次没有 AI 判定而被清空
-            executed_keys = {
-                c.case_key or f"{c.source_sheet}:{c.row_number}:{c.case_id}"
-                for c, _ in zip(selected_cases, results)
-            }
             # 执行阶段只回写用例结果；BugList 改为下载报告时生成
             # （见 /download/results），避免执行结束就改写工作簿
             handler.save_results(
@@ -1783,7 +1789,14 @@ async def _run_execution(session):
         # 无论正常结束、用户停止、还是异常退出，都将已执行的结果同步回 state
         if cases:
             try:
-                _sync_cases_to_state(session, cases)
+                executed_keys = None
+                if results is not None:
+                    executed_keys = {
+                        c.case_key
+                        or f"{c.source_sheet}:{c.row_number}:{c.case_id}"
+                        for c, _ in zip(selected_cases, results)
+                    }
+                _sync_cases_to_state(session, cases, executed_keys)
             except Exception as sync_err:
                 print(f"[WARN] 同步执行结果到会话失败: {sync_err}")
         if ssh:

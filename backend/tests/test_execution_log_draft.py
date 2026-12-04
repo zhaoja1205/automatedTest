@@ -18,6 +18,7 @@ from app.core.excel_handler import ExcelHandler  # noqa: E402
 from app.core.test_case import SSHConfig  # noqa: E402
 from app.api.routes import (  # noqa: E402
     _apply_session_case_edits,
+    _sync_cases_to_state,
     start_execution,
     RestoreCaseLogItem,
     RestoreCaseLogsRequest,
@@ -511,3 +512,81 @@ def test_save_results_keeps_unselected_bug_judgment(tmp_path):
 
     ws = load_workbook(path)["功能测试"]
     assert ws["L16"].value == "[AI判定] Fail (置信度=0.88)\n- 画面偏绿"
+
+
+def _build_two_case_workbook(path: Path) -> Path:
+    """两条用例的工作簿，备注列留空（模拟图片模式下载后文字已清空）。"""
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "功能测试"
+    headers = {
+        "B": "测试用例ID", "C": "测试类型", "E": "测试用例描述",
+        "K": "实际结果", "L": "BUG", "M": "备注",
+        "N": "测试版本", "O": "实施者", "P": "测试日期",
+    }
+    for col, title in headers.items():
+        ws[f"{col}13"] = title
+    ws["B15"], ws["C15"], ws["E15"], ws["K15"] = "FT_001", "功能", "用例1", "Pass"
+    ws["B16"], ws["C16"], ws["E16"], ws["K16"] = "FT_002", "功能", "用例2", "Pass"
+    wb.save(path)
+    return path
+
+
+def test_save_results_keeps_unselected_remarks(tmp_path):
+    """只执行部分用例时，未选用例的备注列不能被上一轮日志文字覆盖。
+
+    会话里未选用例可能还留着上一轮执行的 log_file（图片模式下工作簿的备注
+    文字已被清空），执行结束保存结果时若不按 executed_case_keys 过滤，就会
+    把这份旧日志重新写回未选用例的「备注」。
+    """
+    path = _build_two_case_workbook(tmp_path / "two_cases.xlsx")
+    old_log = tmp_path / "old.log"
+    old_log.write_text("===== 终端A =====\nOLD_B_LOG\n", encoding="utf-8")
+
+    handler = ExcelHandler()
+    cases = handler.load(str(path))
+    # 用例 1 本次执行过，用例 2 未选中但会话里残留上一轮的日志文件
+    cases[0].selected = True
+    cases[0].status = "Pass"
+    cases[0].remarks = f"{MARKER}\nNEW_A_LOG"
+    cases[1].selected = False
+    cases[1].status = "Pass"
+    cases[1].remarks = ""
+    cases[1].log_file = str(old_log)
+
+    handler.save_results(
+        cases, str(path), executed_case_keys={cases[0].case_key},
+    )
+
+    ws = load_workbook(path)["功能测试"]
+    assert ws["M15"].value == f"{MARKER}\nNEW_A_LOG"
+    # 未选用例保持原内容（备注为空），不能被 OLD_B_LOG 写入
+    assert ws["M16"].value is None
+
+
+def test_sync_cases_to_state_only_updates_executed(tmp_path):
+    """执行结果同步会话时，未选用例的备注 / 状态保持原内容。"""
+    path = _build_two_case_workbook(tmp_path / "two_cases.xlsx")
+    old_log = tmp_path / "old.log"
+    old_log.write_text("===== 终端A =====\nOLD_B_LOG\n", encoding="utf-8")
+
+    handler = ExcelHandler()
+    cases = handler.load(str(path))
+    cases[0].status = "Pass"
+    cases[0].remarks = f"{MARKER}\nNEW_A_LOG"
+    cases[1].status = "Pass"
+    cases[1].remarks = ""
+    cases[1].log_file = str(old_log)
+
+    session = types.SimpleNamespace(test_cases=[
+        {"case_key": cases[0].case_key, "remarks": "", "status": "NT"},
+        {"case_key": cases[1].case_key, "remarks": "", "status": "NT"},
+    ])
+
+    _sync_cases_to_state(session, cases, {cases[0].case_key})
+
+    assert session.test_cases[0]["remarks"] == f"{MARKER}\nNEW_A_LOG"
+    assert session.test_cases[0]["status"] == "Pass"
+    # 未选用例保持原内容，不能被上一轮日志 / 状态覆盖
+    assert session.test_cases[1]["remarks"] == ""
+    assert session.test_cases[1]["status"] == "NT"
