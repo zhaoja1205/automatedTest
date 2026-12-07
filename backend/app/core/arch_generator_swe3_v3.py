@@ -1621,9 +1621,9 @@ def _render_module_block(
                     cur.addnext(n)
                     cur = n
                 # 流程图 PNG（如有）：插到详情表的"函数流程图"占位单元格内
-                # 复杂函数（is_complex=True）直接插"请手绘"提示，不生成 PNG
+                # 复杂函数抑制已取消：即使历史缓存里残留 is_complex，也照常渲染已生成的流程图
                 tbl_elem = cur if cur.tag == qn("w:tbl") else None
-                if fn.get("is_complex"):
+                if fn.get("is_complex") and not (fn.get("flowchart_plantuml") or fn.get("ai_flowchart")):
                     if tbl_elem is not None:
                         body_lines = int(fn.get("body_lines") or 0)
                         _insert_text_into_table_cell(

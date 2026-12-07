@@ -29,10 +29,10 @@ logger = logging.getLogger(__name__)
 # AI 产物不再是分流依据（但依然在 _normalize_fn 透传到 L5 渲染）。
 FUNCTION_SPLIT_STRATEGY = "focus_plus_trusted_diff"
 
-# 复杂函数的 ai_flowchart 抑制阈值：body_lines 超过该值的函数在 docx 里不嵌入流程图
-# （图太大、模糊）。由 bridge 在标准化时抹掉 ai_flowchart 字段，让生成器走"复杂函数"
-# 占位路径。与 aspice_routes._AUTO_AUGMENT_FLOW_BODY_LIMIT 保持一致。
-_FLOWCHART_BODY_LIMIT = 80
+# 复杂函数的 ai_flowchart 抑制阈值：0 = 不限制，任何行数的函数都保留流程图，
+# 不会再被 bridge 抹掉 ai_flowchart 走"请手绘"占位。
+# （此前为 80 行，函数体超长时文档里只剩占位；用户要求取消该限制。）
+_FLOWCHART_BODY_LIMIT = 0
 
 
 def _scan_cache_dir(project_root: Path) -> Path:
@@ -127,8 +127,8 @@ def _normalize_fn(fn: dict) -> dict:
         "body_lines":   body_lines,
     }
     # 流程图：AI 生成结果（若 push_d 流程中回写到 scan_cache 的话）
-    # 复杂函数（> _FLOWCHART_BODY_LIMIT 行）抑制 — 让生成器插"请手绘"占位
-    complex_flag = body_lines > _FLOWCHART_BODY_LIMIT
+    # 复杂函数抑制已取消（阈值 0）：不再打 is_complex，任何行数都保留流程图
+    complex_flag = _FLOWCHART_BODY_LIMIT > 0 and body_lines > _FLOWCHART_BODY_LIMIT
     if complex_flag:
         out["is_complex"] = True
     elif fn.get("flowchart_plantuml"):

@@ -363,7 +363,14 @@ li code {
       <li><a href="#expected">预期结果编写</a></li>
       <li><a href="#status">状态与判定</a></li>
       <li><a href="#log">日志查看</a></li>
-      <li><a href="#creator">测试用例创建（A1→A5 向导）</a></li>
+      <li><a href="#codegen">生成测试用例</a></li>
+      <li><a href="#merge">合并测试用例</a></li>
+      <li><a href="#analysis">代码分析</a></li>
+      <li><a href="#aspice">ASPICE 文档生成</a></li>
+      <li><a href="#swe1">SWE.1 需求分析</a></li>
+      <li><a href="#swe2">SWE.2 架构概要设计</a></li>
+      <li><a href="#swe3">SWE.3 详细设计</a></li>
+      <li><a href="#plantuml">PlantUML 后端切换</a></li>
     </ul>
   </div>
 
@@ -726,9 +733,9 @@ MANUAL_CONFIRM 检查屏幕是否有显示异常</div>
   </div>
 
   <!-- Case Creator -->
-  <h2 id="creator">测试用例创建（A1→A5 向导）</h2>
+  <h2 id="codegen">生成测试用例</h2>
   <div class="section">
-    <p>侧边导航「用例创建」提供从项目信息收集到可执行用例导出的完整链路，替代手工编写 Excel。</p>
+    <p>侧边导航「生成测试用例」提供 8 步向导，从项目信息收集到可执行用例导出的完整链路，替代手工编写 Excel。草稿自动保存，可随时从「📋 草稿箱」恢复。</p>
     <div class="flow-diagram">
       <span class="flow-step">A1-A5 问答</span>
       <span class="flow-arrow">→</span>
@@ -744,7 +751,7 @@ MANUAL_CONFIRM 检查屏幕是否有显示异常</div>
     </div>
 
     <div class="card">
-      <div class="card-title"><span class="icon icon-blue">A</span>步骤 1 · A1→A5 分批问答</div>
+      <div class="card-title"><span class="icon icon-blue">A</span>步骤 1 · 项目信息分批填写</div>
       <div class="card-body">
         <p>按以下顺序分批填写项目信息，每一批先补齐关键信息再进入下一批：</p>
         <table class="field-table">
@@ -782,7 +789,7 @@ OX03F10 → -m "0 0x1 0 0"</div>
     <div class="card">
       <div class="card-title"><span class="icon icon-blue">C</span>步骤 3 · 按矩阵生成用例</div>
       <div class="card-body">
-        <p>点击「按矩阵生成用例」按钮，规则模板按 A2-A5 配置生成用例骨架：</p>
+        <p>点击「按矩阵生成用例」按钮，规则模板按前几步的配置生成用例骨架：</p>
         <ul>
           <li><strong>起流命令</strong>：用 A2 的程序名 + 配置名 + 拓扑 mask，缺失留 <code>&lt;待补充:-c配置名&gt;</code></li>
           <li><strong>前置条件</strong>：用 A3 驱动目录 + 板端 IP + 调试目录拼装</li>
@@ -817,5 +824,401 @@ OX03F10 → -m "0 0x1 0 0"</div>
         <div class="note">导出的 xlsx 可直接上传到执行侧。经实测，用例经 <code>ExcelHandler.load()</code> 解析后 <code>expected_keywords</code> 非空（如 <code>30fps</code> / <code>streaming started</code> / <code>.raw</code>），可被引擎正常判定。</div>
       </div>
     </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">F</span>功能测试预设标签</div>
+      <div class="card-body">
+        <p>「功能测试」步骤内置 7 个预设用例模板，按标签页切换，每个标签都可以单独修改描述、前置条件、步骤、预期结果和优先级：</p>
+        <table class="field-table">
+          <tr><th>标签</th><th>用途</th></tr>
+          <tr><td class="field-name">raw图</td><td class="field-desc">起流产出 <code>.raw</code> 并校验文件</td></tr>
+          <tr><td class="field-name">YUV图</td><td class="field-desc">起流产出 <code>.yuv</code> 并校验文件</td></tr>
+          <tr><td class="field-name">ro测试</td><td class="field-desc">读取 readout 参数</td></tr>
+          <tr><td class="field-name">al测试</td><td class="field-desc">读取有效像素（active lines）</td></tr>
+          <tr><td class="field-name">内参测试</td><td class="field-desc">读取内参并做 CRC 校验</td></tr>
+          <tr><td class="field-name">th测试</td><td class="field-desc">读取温度直方图，仅对支持的 sensor 型号出现</td></tr>
+          <tr><td class="field-name">dl el测试</td><td class="field-desc">dl el 热插拔验证</td></tr>
+        </table>
+        <p>模板内容支持占位符，生成时按所选组合自动替换：<code>{group}</code> / <code>{link_index}</code> / <code>{module}</code> / <code>{config}</code> / <code>{mask}</code> / <code>{image_path}</code> / <code>{nito_path}</code> / <code>{skip_frames}</code> / <code>{write_frames}</code> / <code>{sensorid}</code>。</p>
+        <ul>
+          <li><strong>还原默认模板</strong>：改乱了可一键恢复预设内容</li>
+          <li><strong>关闭标签</strong>：× 只在本次隐藏，不删除；通过「重新打开预设标签」找回</li>
+          <li><strong>+ 自定义用例</strong>：新增自己的模板，标题取「测试类型」或「自定义用例 N」，可单独开关是否参与本次生成</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">G</span>测试类型与用例编号</div>
+      <div class="card-body">
+        <table class="field-table">
+          <tr><th>步骤</th><th>内容</th><th>用例 ID 前缀</th></tr>
+          <tr><td class="field-name">功能测试</td><td class="field-desc">raw / YUV / ro / al / 内参 / th / dl el</td><td class="field-desc"><code>FT_组合号_序号</code></td></tr>
+          <tr><td class="field-name">压力测试</td><td class="field-desc">配置相机组合与反复起流次数</td><td class="field-desc"><code>ST_组合号_序号</code></td></tr>
+          <tr><td class="field-name">稳定性测试</td><td class="field-desc">配置相机组合与起流时长（分钟）</td><td class="field-desc"><code>SL_组合号_序号</code></td></tr>
+        </table>
+        <p>导出的 xlsx 按测试类型写入「功能测试 / 压力测试 / 稳定性测试」三个 sheet，沿用 <code>docs/case.xlsx</code> 的格式：自动扩展带格式的行、自动筛选、统计公式。</p>
+        <div class="note">第 2 步「平台配置」必须先完成才能继续。平台配置与 sensor 配置都是读服务器上的 JSON 文件路径，UI 不直接贴内容。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Merge -->
+  <h2 id="merge">合并测试用例</h2>
+  <div class="section">
+    <p>侧边导航「合并测试用例」把两个 <code>case.xlsx</code> 格式的用例表合成一个：只从「来源用例」里挑行，追加到「主用例」，主用例的封面、数据统计和 BugList 页保持原样。</p>
+    <div class="flow-diagram">
+      <span class="flow-step">选主用例</span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-step">选来源用例</span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-step">勾选用例</span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-step">合并</span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-step">下载</span>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">1</span>主用例与来源用例</div>
+      <div class="card-body">
+        <ul>
+          <li><strong>① 主用例（合并目标）</strong>：最多 1 个 <code>.xlsx/.xlsm</code>，合并结果的格式以它为准</li>
+          <li><strong>② 来源用例</strong>：拖入后预览会列出主用例现有 sheet 和来源 sheet → 目标 sheet 的对应关系</li>
+        </ul>
+        <p>文件只支持 <code>.xlsx/.xlsm</code>，空文件会被拒绝。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-orange">2</span>选择要合并的用例</div>
+      <div class="card-body">
+        <p>按 sheet 分段筛选，可按「用例ID / 描述 / 步骤 / 预期结果」搜索，支持「全选当前筛选」与「清空选择」。</p>
+        <table class="field-table">
+          <tr><th>选项</th><th>默认</th><th>说明</th></tr>
+          <tr><td class="field-name">同时复制执行结果</td><td class="field-desc">关</td><td class="field-desc">连实际结果 / BUG / 备注一起带过来</td></tr>
+          <tr><td class="field-name">跳过已存在的相同用例ID</td><td class="field-desc">开</td><td class="field-desc">主用例里已有同 ID 的不重复追加，合并后列出被跳过的 ID</td></tr>
+          <tr><td class="field-name">输出文件名</td><td class="field-desc">merged_时间戳.xlsx</td><td class="field-desc">可选，强制 <code>.xlsx</code>，最长 120 字符</td></tr>
+        </table>
+        <div class="note">合并结果里每个 sheet 的新增行数会单独显示（如「Sheet +12」），同时列出警告和被跳过的重复用例，确认无误解后再下载。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Code analysis -->
+  <h2 id="analysis">代码分析</h2>
+  <div class="section">
+    <p>「代码分析」统一 Tab 下有三个子功能，用左侧菜单切换，进入时默认落在类图分析项目列表。三者都是上传源码 zip 后在服务端解析，再由 PlantUML 出图。</p>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">1</span>类图分析</div>
+      <div class="card-body">
+        <ul>
+          <li><strong>项目管理</strong>：新建 / 删除项目，数据落在 <code>runtime/classdiag_projects/&lt;id&gt;/</code></li>
+          <li><strong>源码上传</strong>：主源码 zip + 追加 include zip，安全解压并做 zip bomb 检测</li>
+          <li><strong>出图</strong>：输入类名（支持全限定名），后端扫 <code>.h/.cpp</code> 提取成员与继承，生成 PlantUML 类图 SVG</li>
+          <li><strong>clang 增强</strong>：可选的两阶段解析，提升重载 / 模板的解析精度</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">2</span>函数时序图</div>
+      <div class="card-body">
+        <ul>
+          <li><strong>输入</strong>：函数全限定名（<code>ClassName::methodName</code>），后端定位函数体、推断变量类型并追踪调用链</li>
+          <li><strong>双函数展开</strong>：可选填函数 B，生成 A 调用 B 时把 B 的内部交互展开的详细图</li>
+          <li><strong>同名函数</strong>：多处定义时返回 409 + 候选列表，点选后自动回填重新提交</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-orange">3</span>函数流程图</div>
+      <div class="card-body">
+        <p>直接粘贴 C++ 函数代码，生成函数控制流程图。SWE.3 导出时用的也是这条链路——文档里每个关注函数的流程图就是在这里生成的。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ASPICE -->
+  <h2 id="aspice">ASPICE 文档生成</h2>
+  <div class="section">
+    <p>「ASPICE 文档」Tab 按 SWE.1 → SWE.2 → SWE.3 逐级推进。三级的 ID 由同一套规则串成可追溯链，下游只引用上游的 ID，不重复编号：</p>
+    <div class="code-block">OR    （Obligation Requirement）  {项目代号}_{序号:03d}     例 PREDEV_001
+SWE.1 （Software Requirements）   {OR}-R{序号:03d}         例 PREDEV_001-R001
+SWE.2 （Architecture）            {SWE.1}-A{序号:03d}      例 PREDEV_001-R001-A001
+SWE.3 （Detailed Design）         {SWE.2}-D{序号:03d}      例 PREDEV_001-R001-A001-D001</div>
+    <div class="flow-diagram">
+      <span class="flow-step">项目代号</span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-step">SWE.1 需求台账</span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-step">SWE.2 映射到组件</span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-step">SWE.3 扫描+关注函数</span>
+      <span class="flow-arrow">→</span>
+      <span class="flow-step">导出 docx</span>
+    </div>
+    <div class="note">项目代号原样保留大小写，序号统一补足 3 位。<code>NA</code> / <code>N/A</code> / <code>-</code> 这类占位不会被当成 ID 继续派生。</div>
+  </div>
+
+  <!-- SWE.1 -->
+  <h2 id="swe1">SWE.1 需求分析</h2>
+  <div class="section">
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">1</span>项目代号与需求源</div>
+      <div class="card-body">
+        <p>先填<strong>项目代号</strong>，它是整条 ID 链的根，例如 <code>PREDEV_001</code> 会派生出 <code>PREDEV_001-R001</code>、<code>-A001</code>。</p>
+        <p>「需求源管理」上传工程师处理过的需求表（<code>.xlsx/.xls</code>，单文件 ≤ 50 MB），可以放多个源文件。上传后与已有源 MD5 相同会提示重复；上传成功自动打开回灌向导。</p>
+        <div class="note">扩展名允许 <code>.docx</code>，但 Word 需求表解析尚未实现（只会返回空结果 + 警告）。真正要入库请用 Excel。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">2</span>需求回灌向导</div>
+      <div class="card-body">
+        <p>把源表里的行解析成台账需求，分三步：</p>
+        <table class="field-table">
+          <tr><th>步骤</th><th>做什么</th></tr>
+          <tr><td class="field-name">列映射</td><td class="field-desc">自动推断 Excel 列头 → 需求字段。必填只有<strong>客户原始 ID</strong>和<strong>需求描述</strong>；其余 20 多个字段（OR ID、Req ID、模块、分类、ASIL、优先级、日期、负责人等）可映射或忽略。表头指纹命中已保存模板时自动套用。</td></tr>
+          <tr><td class="field-name">预览行</td><td class="field-desc">逐行预览解析结果，标注行类型（表头 / 分组 / 主行 / 子行 / 覆盖说明），冲突行可选<strong>标待审 / 覆盖 / 跳过</strong>。合并单元格会自动展开。</td></tr>
+          <tr><td class="field-name">确认入库</td><td class="field-desc">显示解析总行数 / 入库需求 / 冲突 / 跳过，可顺手存成列映射模板，按勾选行写入台账。</td></tr>
+        </table>
+        <p>入库时已有 OR ID / Req ID 原样保留；缺 OR ID 的按全局最大序号派生 <code>{代号}_{NNN}</code>，缺 Req ID 的在其 OR 下取下一个 <code>-RNNN</code>。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-orange">3</span>需求台账</div>
+      <div class="card-body">
+        <p>顶部按状态（全部 / 已采纳 / 待评审 / 说明 / 已驳回）、来源、模块筛选，另有「未映射」标记提示 SWE.2 尚未引用该需求。</p>
+        <ul>
+          <li>单行新增；勾选后批量采纳、批量删除</li>
+          <li><strong>校验</strong>：跑 V01–V19，弹窗分组显示错误 / 警告 / 通过</li>
+          <li><strong>导出需求文档</strong>：生成 <code>{代号}_软件需求说明书.docx</code> + <code>{代号}_需求详细表.xlsx</code></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">4</span>AI 候选</div>
+      <div class="card-body">
+        <p>只有客户原始文档、还没人工整理时用这一路：粘贴文本或上传文件，AI 解析出的需求一律标 <code>ai_suggested + pending</code>，必须人工评审确认才计入台账。AI 不可用时回落到规则解析。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">5</span>校验规则 V01–V19</div>
+      <div class="card-body">
+        <table class="field-table">
+          <tr><th>规则</th><th>检查内容</th></tr>
+          <tr><td class="field-name">V01</td><td class="field-desc">项目名、文档编号、版本、修订历史齐全</td></tr>
+          <tr><td class="field-name">V02</td><td class="field-desc">输入文档清单非空且不重名</td></tr>
+          <tr><td class="field-name">V03</td><td class="field-desc">需求的「来源文档」必须在输入文档清单里</td></tr>
+          <tr><td class="field-name">V04 / V05</td><td class="field-desc">OR ID、Req ID 格式与序号连续性</td></tr>
+          <tr><td class="field-name">V06</td><td class="field-desc">Req ID 前缀与所属 OR ID 一致</td></tr>
+          <tr><td class="field-name">V07 / V08</td><td class="field-desc">标志位取值合法；已删除行使用固定话术</td></tr>
+          <tr><td class="field-name">V09</td><td class="field-desc">分类 / ASIL / 优先级在允许范围内</td></tr>
+          <tr><td class="field-name">V10 / V11</td><td class="field-desc">SRS 章节覆盖全部需求；章节中英文描述完整（警告）</td></tr>
+          <tr><td class="field-name">V12</td><td class="field-desc">风险行引用的需求 ID 存在</td></tr>
+          <tr><td class="field-name">V13</td><td class="field-desc">日期可解析、RA 截止不晚于发布时间（警告）</td></tr>
+          <tr><td class="field-name">V14 / V15</td><td class="field-desc">导出的 Excel / Word 回读后与台账一致</td></tr>
+          <tr><td class="field-name">V16</td><td class="field-desc">需求文本不含截断标记</td></tr>
+          <tr><td class="field-name">V17</td><td class="field-desc">未超模板容量（输入 ≤10、风险 ≤4、修订 ≤11）</td></tr>
+          <tr><td class="field-name">V18</td><td class="field-desc">与人工确认清单一致，仅 CLI 高级模式可用</td></tr>
+          <tr><td class="field-name">V19</td><td class="field-desc">每条需求至少被一个 SWE.2 映射引用（警告）</td></tr>
+        </table>
+        <div class="note">V14 / V15 只在已经导出过文件时才跑。V18 需要 <code>worklist.confirmed.json</code>，网页端校验不会触发。</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- SWE.2 -->
+  <h2 id="swe2">SWE.2 架构&概要设计</h2>
+  <div class="section">
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">1</span>工程代码</div>
+      <div class="card-body">
+        <p>与 SWE.3 共用 <code>engineering_src/</code>。优先用目录直选（能自动推断 SDK 路径），浏览器不支持时上传 zip 兜底。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">2</span>文档元信息与概述</div>
+      <div class="card-body">
+        <ul>
+          <li>文档版本号、归属公司、修订人 —— 渲染到封面</li>
+          <li>1.1 目的、1.2 范围</li>
+          <li>1.3 术语定义、1.4 参考文档、1.5 假设及依赖（关键依赖 + 项目假设，每行一条）</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-orange">3</span>SWE.1 → SWE.2 映射表</div>
+      <div class="card-body">
+        <p>每条 SWE.1 需求拆成一行，选定关联组件后 SWE.2 ID 自动派生为 <code>{SWE.1 ID}-A{序号}</code>。可以手工加行、删行，也可以导入已有的 <code>.xlsx/.xls/.docx</code> 映射表。</p>
+        <div class="note">手工新增行时，前端按所选组件生成后缀（如 <code>-A004</code>）；后端自动派生按流水号生成（如 <code>-A001</code>）。两种写法都能用，混用时审计上建议统一成一种。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">4</span>§4 模块设计</div>
+      <div class="card-body">
+        <p>9 个组件逐个编辑，每个组件的折叠头显示型号与 I2C 输入：</p>
+        <table class="field-table">
+          <tr><th>ID</th><th>组件</th></tr>
+          <tr><td class="field-name">A001</td><td class="field-desc">Serializer</td></tr>
+          <tr><td class="field-name">A002</td><td class="field-desc">Deserializer</td></tr>
+          <tr><td class="field-name">A003</td><td class="field-desc">EEPROM</td></tr>
+          <tr><td class="field-name">A004</td><td class="field-desc">Camera Module</td></tr>
+          <tr><td class="field-name">A005</td><td class="field-desc">nvsipl_camera</td></tr>
+          <tr><td class="field-name">A006</td><td class="field-desc">nvsipl_multicast</td></tr>
+          <tr><td class="field-name">A007</td><td class="field-desc">PMIC</td></tr>
+          <tr><td class="field-name">A008</td><td class="field-desc">Camera Security（仅手工，不参与自动扫描）</td></tr>
+          <tr><td class="field-name">A009</td><td class="field-desc">Campwr</td></tr>
+        </table>
+        <p>每个组件内可编辑外部接口、内部接口、类描述、场景（状态迁移 / 时序），并按开关决定是否写入文档；A008 另有 Camera Security 安全策略。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">5</span>§5 资源 / §6 备选架构 / §7 系统集成</div>
+      <div class="card-body">
+        <ul>
+          <li><strong>§5</strong>：内存、CPU，KPI 明细对比原目标与客户变更</li>
+          <li><strong>§6</strong>：默认「暂不涉及，目前仅在 NV 框架上实现。」</li>
+          <li><strong>§7</strong>：集成顺序 + 六条集成原则，空字段回落 PreDev 默认值</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-orange">6</span>导出</div>
+      <div class="card-body">
+        <p>生成 <code>{代号}_软件架构&amp;概要设计书.docx</code> + <code>{代号}_架构映射表.xlsx</code>（需求映射 / 组件属性 / 术语定义 / 参考文档 4 个 sheet）。默认走 docxtpl 模板引擎，打开时自动刷新目录。</p>
+        <p>文档结构：封面 → 历史记录 → 评审记录 → 目录 → 1 概述 → 2 需求列表 → 3 软件设计 → 4 模块设计 → 5 资源消耗 → 6 备选软件架构 → 7 系统集成。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- SWE.3 -->
+  <h2 id="swe3">SWE.3 详细设计</h2>
+  <div class="section">
+    <p>SWE.3 的文档内容是「扫描 + 关注函数 + AI 补齐」三段数据驱动出来的，所以入口页上的面板顺序也按这个来。</p>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">1</span>工程代码上传（推送 D）</div>
+      <div class="card-body">
+        <p>用浏览器选本地工程目录直传源码，同时保留镜像的 <code>.git</code>，选定 baseline 后只对增量做分类（新增 / 改动 / 未改 / SDK）。支持含 <code>.repo/</code> 的多仓工程。</p>
+        <ul>
+          <li>需要 Chrome / Edge 86+（File System Access API）</li>
+          <li>单次上传上限 300 MB / 200,000 个文件，超过 1.5 MB 的源文件跳过扫描</li>
+          <li>不支持目录直选时走 zip 兜底</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">2</span>模块代码路径配置（推送 D）</div>
+      <div class="card-body">
+        <p>按模块给一组包含 / 排除 glob 规则，决定哪些文件算这个模块的代码。</p>
+        <ul>
+          <li><strong>自动推测</strong>：按模块名和目录名猜一套初始规则</li>
+          <li><strong>扫描 / 重扫</strong>：即时看命中预览，确认规则是否写对</li>
+          <li><strong>添加规则</strong>：每条规则单独设包含或排除</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-orange">3</span>关注函数选择（推送 D）</div>
+      <div class="card-body">
+        <p>按模块树勾选要写进详细设计的函数，函数节点带 <span class="tag tag-review">SDK</span>、<span class="tag tag-review">🆕 新增</span>、<span class="tag tag-review">✏ 改动</span>、联动标记。</p>
+        <ul>
+          <li>搜索函数名，可开「仅看已关注」「仅看项目新增（排除 SDK）」</li>
+          <li>手工添加没被扫到的函数</li>
+          <li><strong>📌 批量加入 L5 展开</strong>：一次把展开函数全部注册为关注</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">4</span>函数状态清单（推送 G）</div>
+      <div class="card-body">
+        <p>关注函数和全部扫描函数的处理状态一览，是整个 SWE.3 的主控台。</p>
+        <table class="field-table">
+          <tr><th>区域</th><th>说明</th></tr>
+          <tr><td class="field-name">baseline</td><td class="field-desc">手动设置 / 清除 baseline，设好后点「重新分类」刷新改动状态</td></tr>
+          <tr><td class="field-name">统计</td><td class="field-desc">新增 / 改动 / 未改 / SDK / AI 成功 / AI 失败 / 异常 / 豁免</td></tr>
+          <tr><td class="field-name">一键生成</td><td class="field-desc">一次给当前模块所有改动函数生成流程图</td></tr>
+          <tr><td class="field-name">表格</td><td class="field-desc">列：文件 / 类 / 函数名 / 改动 / 豁免 AI / AI 流程图 / 操作。AI 状态有 待生成 / OK / 失败 ×N / 异常 / SDK·不画 / 已豁免</td></tr>
+        </table>
+        <p>可切「只看关注」或「全部扫描」。单个函数可单独重试流程图或豁免 AI。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">5</span>第 3 章 软件功能概述</div>
+      <div class="card-body">
+        <p>模块构成追溯表，6 列：SWE.1 / 需求描述 / SWE.2 / 对应组件 / 功能模块图中的类 / SWE.3。</p>
+        <ul>
+          <li><strong>从 SWE.2 派生</strong>：按 SWE.2 映射表生成行，类名从扫描缓存按组件补齐（用户手改过的优先，其次当前维护的类，最后扫描缓存，做并集）</li>
+          <li>派生结果可手工调整后保存，导出时以保存的行为准</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-orange">6</span>第 4~10 章 模块详细设计</div>
+      <div class="card-body">
+        <p>每个模块一个标签页，头部有「是否体现在文档中」开关，关掉的模块整章从文档删除、章号自动重排。模块内可编辑：</p>
+        <ul>
+          <li><strong>模块元信息</strong>：Slug、展示名、章节标题</li>
+          <li><strong>类列表 / 函数列表</strong>：从扫描结果一键填充，父类追溯可选 不追溯 / 直接父类 / 祖父两层</li>
+          <li><strong>类图</strong>：PlantUML 直接编辑，或从扫描到的类一键生成</li>
+          <li><strong>时序图</strong>：按模块编辑 PlantUML</li>
+          <li><strong>独立函数 / NV 原始函数</strong>列表</li>
+          <li><strong>A008 Camera Security</strong>：安全目标</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">7</span>第 13 章 共通定义</div>
+      <div class="card-body">
+        <p>扫描工程里的常量、变量、枚举、结构体和配置文件，按类别填进共通定义章节。限 200 个文件、每类 400 条、每个枚举 120 个值、每个结构体 200 个字段。</p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">8</span>AI 批量补齐</div>
+      <div class="card-body">
+        <p>工具栏的「AI 批量补齐（N 关注函数）」一次给所有关注函数生成简介和流程图，进度用 SSE 实时推送。流程图生成带重试，最多 3 次、指数退避。失败不阻塞导出，只跳过对应图片。</p>
+        <div class="note">不限制函数体行数——再长的函数也会生成流程图并插入文档，只有 PlantUML 本身渲染失败才会跳过。</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><span class="icon icon-orange">9</span>导出</div>
+      <div class="card-body">
+        <p>生成 <code>{代号}_详细设计.docx</code>。默认引擎为 v3（骨架拼装，不产出 xlsx）。</p>
+        <p>需要 Excel 清单时，把环境变量 <code>ASPICE_TEMPLATE_ENGINE=v2</code> 打开，走 docxtpl 模板，额外产出 6 个 sheet：模块构成追溯 / 类列表 / 函数列表 / 枚举 / 结构体 / 边界值分析。</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- PlantUML -->
+  <h2 id="plantuml">PlantUML 后端切换</h2>
+  <div class="section">
+    <p>类图、时序图、流程图、架构图的页头都有渲染后端下拉框，选择结果存在浏览器里，全站生效。</p>
+    <table class="field-table">
+      <tr><th>选项</th><th>说明</th></tr>
+      <tr><td class="field-name">默认</td><td class="field-desc">跟随服务端 <code>PLANTUML_BACKEND</code>，出厂是 cloud</td></tr>
+      <tr><td class="field-name">本地内网 server</td><td class="field-desc">自建服务，实测中位延迟约 0.2s；未配置时选项置灰</td></tr>
+      <tr><td class="field-name">plantuml.com</td><td class="field-desc">公网兜底</td></tr>
+    </table>
+    <div class="note">选了本地但服务端没配可用地址时，接口直接返回 400，不会静默回落到公网——避免把内网架构图发出去。本地主机只允许 <code>10.10.134.116</code> / <code>localhost</code> / <code>127.0.0.1</code>，且默认禁止 <code>!includeurl</code> 外链。</div>
   </div>
 </div>

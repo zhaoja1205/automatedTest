@@ -4,9 +4,10 @@
  * 承载 14 章骨架编辑：概述 / 术语 / 模块构成追溯 / 9 模块详细设计 /
  * 性能分析 / 函数设计评估 / 共通定义 / 系统集成。
  *
- * 推送 C：手动编辑 + 规则派生（已完成）
- * 推送 D UI 版本：新增顶部 Switch + 3 个新 Collapse（工程上传/路径配置/关注函数） + AI 批量补齐进度。
- *   —— 本阶段扫描/AI 全部走 mock，便于用户验证交互逻辑。真实后端接入在推送 D 第二阶段。
+ * 推送 C：手动编辑 + 规则派生
+ * 推送 D：工程代码上传 / 模块路径配置 / 关注函数选择，后端已接通（非 mock）
+ * 推送 G：函数状态清单 + baseline 增量分类 + 一键生成模块流程图
+ * 推送 H：导出默认走 v3 骨架拼装（只出 docx，不产 xlsx）
  */
 import { useMemo, useState } from 'react'
 import {
@@ -193,7 +194,7 @@ export default function Swe3Step() {
       <Alert
         type="info" showIcon style={{ marginBottom: 16 }}
         message="SWE.3 软件详细设计（含推送 D UI 版本）"
-        description="14 章骨架 + 工程代码集成：上传源码 zip → 配置模块代码目录 → 勾选关注函数 → AI 批量补齐介绍与流程图。设计 ID 命名规则：D{组件编号}-{组件名}-{class|function}-{3位序号}。"
+        description="工程代码集成：上传源码 → 配置模块代码目录 → 勾选关注函数 → AI 批量补齐介绍与流程图 → 导出详细设计 docx。设计 ID 命名规则：D{组件编号}-{组件名}-{class|function}-{3位序号}。"
       />
 
       {/* 顶部工具栏 */}
