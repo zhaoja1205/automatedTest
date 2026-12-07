@@ -1452,13 +1452,17 @@ async def generate_swe3(project_id: str):
 
 @router.post("/projects/{project_id}/swe3/export")
 async def export_swe3(project_id: str, auto_augment: bool = True):
-    """导出 SWE.3：详细设计 docx（14 章骨架）+ 清单 xlsx（6 个 sheet）。
+    """导出 SWE.3 详细设计 docx。
 
-    docx 生成会按模块数向 plantuml.com 发同步请求渲染 PNG，9 个模块 * 多张图可能耗时
+    引擎由环境变量 `ASPICE_TEMPLATE_ENGINE` 决定：
+    - `v3`（默认）：骨架拼装，只产出 docx，不产出 xlsx
+    - `v2`：docxtpl 模板，docx + 6 sheet 清单 xlsx
+
+    docx 生成会按模块数向 PlantUML 后端发同步请求渲染 PNG，9 个模块 * 多张图可能耗时
     数十秒；用 asyncio.to_thread 丢到线程池，避免阻塞事件循环影响其他请求。
 
-    `auto_augment=True`（默认）：导出前对"关注函数里 ai_intro 为空"的逐个补齐介绍；
-    流程图相同策略，但函数体 > 80 行的复杂函数直接跳过（复杂图嵌入 docx 又大又糊）。
+    `auto_augment=True`（默认）：导出前对"关注函数里 ai_intro 为空"的逐个补齐介绍，
+    流程图同样策略。**不按函数体行数跳过**（阈值已取消），只有 PlantUML 渲染失败才跳过。
     关掉可通过 `?auto_augment=false` 快速导出"已有内容"版本。
     """
     import asyncio
@@ -1642,8 +1646,8 @@ def _ensure_focus_key(push_d: dict, component_id: str, key: str) -> bool:
     return True
 
 
-# 导出 docx 前的"AI 预热"阈值：函数体 > 80 行视为复杂，跳过流程图生成（避免图又大又糊）
-_AUTO_AUGMENT_FLOW_BODY_LIMIT = 80
+# 导出 docx 前的"AI 预热"流程图阈值：0 = 不按函数体行数限制，所有关注函数都生成流程图
+_AUTO_AUGMENT_FLOW_BODY_LIMIT = 0
 
 
 async def _auto_augment_focus_functions(project_id: str, project: dict) -> dict:
@@ -2515,9 +2519,9 @@ async def swe3_ai_augment_one_retry(project_id: str, req: AugmentOneRetryRequest
     if intro:
         fn["ai_intro"] = intro
 
-    # 2) 流程图（带 retry；复杂函数（body_lines > 80）跳过生成，交给用户手工）
+    # 2) 流程图（带 retry；阈值 0 = 不限函数体行数，全部生成）
     body_lines = int(fn.get("body_lines") or 0)
-    SKIP_FLOW_IF_LINES_OVER = 80
+    SKIP_FLOW_IF_LINES_OVER = _AUTO_AUGMENT_FLOW_BODY_LIMIT
     if body_lines > SKIP_FLOW_IF_LINES_OVER:
         fn["ai_status"] = "skipped_complex"
         fn["ai_retry_count"] = 0
