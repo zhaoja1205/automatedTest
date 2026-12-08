@@ -2552,3 +2552,73 @@ async def swe3_ai_augment_one_retry(project_id: str, req: AugmentOneRetryRequest
         "ai_flowchart": fn.get("ai_flowchart", ""),
         "ai_intro": fn.get("ai_intro", ""),
     }
+
+
+# ------------------------------------------------------------
+# SWE.1/2/3 溯源图
+# ------------------------------------------------------------
+
+@router.get("/projects/{project_id}/trace/ready")
+async def trace_ready(project_id: str):
+    """溯源图门禁：SWE.1/2/3 三层都具备才 ready=True。"""
+    from app.core import trace_uml
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    return trace_uml.check_ready(project)
+
+
+@router.get("/projects/{project_id}/trace/model")
+async def trace_model(project_id: str):
+    """溯源模型：OR → R → A → D，已排除取消 / NA / 关闭组件的需求。"""
+    from app.core import trace_uml
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    return trace_uml.build_trace_model(project)
+
+
+@router.get("/projects/{project_id}/trace/matrix")
+async def trace_matrix(project_id: str, fmt: str = Query("json", pattern="^(json|svg)$")):
+    """覆盖矩阵：行=需求，列=组件，● 已到 SWE.3 / ○ 仅到 SWE.2 / - 无映射。"""
+    from app.core import trace_uml
+    from fastapi.responses import Response
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    model = trace_uml.build_trace_model(project)
+    matrix = trace_uml.build_coverage_matrix(model)
+    if fmt == "svg":
+        svg = trace_uml.render_coverage_svg(matrix)
+        return Response(content=svg, media_type="image/svg+xml")
+    return {"ready": model["ready"], "missing": model["missing"],
+            "messages": model["messages"], "matrix": matrix,
+            "coverage": model["coverage"]}
+
+
+@router.get("/projects/{project_id}/trace/puml")
+async def trace_puml(project_id: str,
+                     level: str = Query("arch", pattern="^(req|arch|detail)$"),
+                     desc: bool = Query(True)):
+    """溯源图 PlantUML 源码，供前端 `/api/plantuml/render` 渲染。"""
+    from app.core import trace_uml
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    model = trace_uml.build_trace_model(project)
+    return {"ready": model["ready"], "missing": model["missing"],
+            "puml": trace_uml.to_mindmap(model, level=level, with_desc=desc),
+            "coverage": model["coverage"]}
+
+
+@router.get("/projects/{project_id}/trace/sankey.svg")
+async def trace_sankey_svg(project_id: str, max_rows: int = Query(60, ge=1, le=500)):
+    """四列静态 Sankey 图（OR | R | A | D），直接返回 SVG。"""
+    from app.core import trace_uml
+    from fastapi.responses import Response
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    model = trace_uml.build_trace_model(project)
+    svg = trace_uml.to_sankey_static(model, max_rows=max_rows)
+    return Response(content=svg, media_type="image/svg+xml")

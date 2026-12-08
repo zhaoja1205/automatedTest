@@ -10,6 +10,7 @@ import {
   EditOutlined,
   DeleteOutlined,
   ApartmentOutlined,
+  PartitionOutlined,
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import type { AspiceProjectSummary } from '../../types/aspice'
@@ -18,6 +19,7 @@ import {
   createAspiceProject,
   deleteAspiceProject,
 } from '../../api/aspiceApi'
+import TraceDiagramDrawer from './TraceDiagramDrawer'
 
 export default function AspiceProjectsPage() {
   const navigate = useNavigate()
@@ -28,6 +30,7 @@ export default function AspiceProjectsPage() {
   const [creating, setCreating] = useState(false)
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
   const [batchDeleting, setBatchDeleting] = useState(false)
+  const [traceTarget, setTraceTarget] = useState<AspiceProjectSummary | null>(null)
 
   const fetchProjects = async () => {
     setLoading(true)
@@ -99,7 +102,7 @@ export default function AspiceProjectsPage() {
     {
       title: '操作',
       key: 'actions',
-      width: 160,
+      width: 260,
       render: (_: unknown, r: AspiceProjectSummary) => (
         <Space size={4}>
           <Button
@@ -109,6 +112,14 @@ export default function AspiceProjectsPage() {
             onClick={() => navigate(`/aspice/edit/${r.project_id}`)}
           >
             ASPICE 编辑
+          </Button>
+          <Button
+            type="link"
+            size="small"
+            icon={<PartitionOutlined />}
+            onClick={() => setTraceTarget(r)}
+          >
+            溯源图
           </Button>
           <Popconfirm title="删除此项目？" onConfirm={() => handleDelete(r.project_id)}>
             <Button type="link" size="small" danger icon={<DeleteOutlined />} />
@@ -175,6 +186,13 @@ export default function AspiceProjectsPage() {
           onPressEnter={handleCreate}
         />
       </Modal>
+
+      <TraceDiagramDrawer
+        projectId={traceTarget?.project_id ?? null}
+        projectName={traceTarget?.name}
+        open={Boolean(traceTarget)}
+        onClose={() => setTraceTarget(null)}
+      />
     </div>
   )
 }

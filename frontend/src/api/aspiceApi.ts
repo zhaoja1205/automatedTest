@@ -9,7 +9,6 @@ import type {
   AspiceData,
   AspiceExportResult,
   AspiceProjectInfo,
-  AspiceProjectSummary,
   GenerateArchResult,
   ParseRequirementsResult,
   Requirement,
@@ -565,3 +564,98 @@ export const updateMappingTemplate = (
 /** 删除模板。 */
 export const deleteMappingTemplate = (templateId: string) =>
   api.delete<{ message: string }>(`/aspice/swe1/mapping-templates/${templateId}`)
+
+
+// ---- SWE.1/2/3 溯源图 ----
+
+export interface TraceGate {
+  ready: boolean
+  missing: string[]
+  messages: string[]
+  stats: {
+    swe1_traceable: number
+    swe1_total: number
+    swe2_mappings: number
+    swe3_details: number
+  }
+}
+
+export interface TraceRequirementNode {
+  id: string
+  or_id: string
+  text: string
+  title: string
+  cancelled: boolean
+}
+
+export interface TraceArchNode {
+  id: string
+  req_id: string
+  component_id: string
+  component: string
+}
+
+export interface TraceDetailNode {
+  id: string
+  kind: 'class' | 'function' | string
+  name: string
+  intro: string
+  req_id: string
+  arch_id: string
+  component: string
+  module_slug: string
+}
+
+export interface TraceCoverage {
+  requirements_total: number
+  requirements_with_arch: number
+  requirements_with_detail: number
+  arch_total: number
+  detail_total: number
+  excluded_requirements: number
+  excluded_components: number
+  mappings_to_cancelled: number
+  mappings_to_disabled: number
+}
+
+export interface TraceModel {
+  ready: boolean
+  missing: string[]
+  messages: string[]
+  or_nodes: Array<{ id: string; reqs: string[] }>
+  requirements: TraceRequirementNode[]
+  arch: TraceArchNode[]
+  details: TraceDetailNode[]
+  excluded_requirements: string[]
+  excluded_components: string[]
+  mapping_to_cancelled_ids: string[]
+  mapping_to_disabled_ids: string[]
+  coverage: TraceCoverage
+}
+
+export interface TraceMatrix {
+  columns: Array<{ id: string; name: string }>
+  rows: Array<{ req_id: string; title: string; or_id: string; cells: Record<string, number> }>
+}
+
+export const getTraceReady = (id: string) =>
+  api.get<TraceGate>(`/aspice/projects/${id}/trace/ready`)
+
+export const getTraceModel = (id: string) =>
+  api.get<TraceModel>(`/aspice/projects/${id}/trace/model`, { timeout: 60000 })
+
+export const getTraceMatrix = (id: string) =>
+  api.get<{ ready: boolean; missing: string[]; messages: string[]; matrix: TraceMatrix; coverage: TraceCoverage }>(
+    `/aspice/projects/${id}/trace/matrix`, { timeout: 60000 },
+  )
+
+export const getTraceMatrixSvgUrl = (id: string) =>
+  `/api/aspice/projects/${id}/trace/matrix?fmt=svg`
+
+export const getTracePuml = (id: string, level: 'req' | 'arch' | 'detail', desc = true) =>
+  api.get<{ ready: boolean; missing: string[]; puml: string; coverage: TraceCoverage }>(
+    `/aspice/projects/${id}/trace/puml`, { params: { level, desc }, timeout: 60000 },
+  )
+
+export const getTraceSankeySvgUrl = (id: string, maxRows = 60) =>
+  `/api/aspice/projects/${id}/trace/sankey.svg?max_rows=${maxRows}`
