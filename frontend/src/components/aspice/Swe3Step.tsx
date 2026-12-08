@@ -230,7 +230,7 @@ export default function Swe3Step() {
 
       <Collapse
         size="small"
-        defaultActiveKey={['doc-meta', 'engineering', 'paths', 'focus']}
+        defaultActiveKey={[]}
         items={[
           {
             key: 'doc-meta',
