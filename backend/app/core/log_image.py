@@ -56,6 +56,13 @@ _SUCCESS_RE = re.compile(r"\b(PASS|PASSED|OK|SUCCESS|SUCCEEDED)\b", re.I)
 
 _RAW_MARKER = "===== 完整执行日志 ====="
 
+# 完整日志模式（不省略任何行）的排版上限：日志行数 × 行高即图片高度，
+# 不加限制时几万行日志会占用数百 MB 内存、导出耗时也明显变长。
+# 行数上限同时受「总像素」约束（宽度越大允许的行数越少），
+# 只有超过上限的极端日志才会在末尾追加一行省略提示。
+_FULL_TEXT_MAX_ROWS = 6000
+_FULL_TEXT_MAX_PIXELS = 36 * 1000 * 1000
+
 
 def _extract_raw_terminal_entries(
     log_text: str,
@@ -170,6 +177,7 @@ def _log_image_cache_key(
     max_height: int,
     font_size: int,
     title: str,
+    full_text: bool = False,
 ) -> tuple:
     """所有影响渲染结果的输入都进入缓存键。
 
@@ -186,6 +194,7 @@ def _log_image_cache_key(
         max_height,
         font_size,
         title or "",
+        bool(full_text),
     )
 
 
@@ -231,25 +240,57 @@ def _load_font(size: int):
         return ImageFont.load_default()
 
 
+_char_width_cache: dict = {}
+_char_width_cache_lock = threading.Lock()
+
+
+def _char_width(font, ch: str) -> float:
+    """单字符像素宽度（带缓存）。
+
+    完整日志图片可达数万行，逐字符 ``font.getlength(前缀)`` 是 O(n²)，
+    几万行要几十秒。终端等宽字体下字符宽度可加，按字符缓存一次即可，
+    排版结果与逐字符测量基本一致（只差少量字距调整）。
+    """
+    try:
+        # 字体对象可哈希且初始化后不可变，直接作为缓存键；用 id() 会在
+        # 字体被回收后与新建字体撞键，得到错误的字宽。
+        key = (font, ch)
+        cached = _char_width_cache.get(key)
+    except TypeError:
+        key = None
+        cached = None
+    if cached is not None:
+        return cached
+    try:
+        width = float(font.getlength(ch))
+    except Exception:
+        width = font.size * 0.6 if ch != "\t" else font.size * 2.4
+    if key is not None:
+        if len(_char_width_cache) > 8192:
+            with _char_width_cache_lock:
+                _char_width_cache.clear()
+        _char_width_cache[key] = width
+    return width
+
+
 def _wrap_line(text: str, font, max_width: int) -> List[str]:
     """按像素宽度换行；逐字符处理，兼容中文与超长命令行。"""
     if not text:
         return [""]
     out: List[str] = []
-    current = ""
+    current: List[str] = []
+    current_width = 0.0
     for ch in text:
-        candidate = current + ch
-        try:
-            width = font.getlength(candidate)
-        except Exception:
-            width = len(candidate) * font.size * 0.6
-        if width <= max_width or not current:
-            current = candidate
+        width = _char_width(font, ch)
+        if current_width + width <= max_width or not current:
+            current.append(ch)
+            current_width += width
         else:
-            out.append(current)
-            current = ch
+            out.append("".join(current))
+            current = [ch]
+            current_width = width
     if current:
-        out.append(current)
+        out.append("".join(current))
     return out
 
 
@@ -291,6 +332,7 @@ def render_log_image(
     max_height: int = 520,
     font_size: int = 10,
     title: str = "",
+    full_text: bool = False,
 ) -> Optional[BytesIO]:
     """渲染日志图片；无内容或 Pillow 不可用时返回 None。
 
@@ -300,6 +342,11 @@ def render_log_image(
     按完整日志的原始行号精确高亮，并覆盖 ``evidence`` 的内容匹配；
     ``source_line_offset`` 为传入文本前已去掉的行数（如终端标题行），
     用于把行号对齐到前端日志弹窗中的行号。
+    ``full_text=True`` 时渲染完整日志文本、不省略任何行：不做系统日志
+    裁剪、不按证据挑选行、也不按 ``max_height`` 截断，图片高度由行数决定
+    （超过 ``_FULL_TEXT_MAX_ROWS`` 行的极端日志仍在末尾省略，避免 OOM）。
+    此时 ``max_height`` 只用于估算字号，图片插入 Excel 后由调用方按显示
+    宽度 / 行高上限等比缩小。
     """
     if not (log_text or "").strip():
         return None
@@ -329,6 +376,7 @@ def render_log_image(
         max_height,
         font_size,
         title,
+        full_text,
     )
     cached = _log_image_cache_get(cache_key)
     if cached is not None:
@@ -339,18 +387,22 @@ def render_log_image(
     except Exception:
         return None
 
+    # 完整日志模式：按原始行号保留每一行（与前端日志弹窗行号一致）；
     # 按行号高亮时必须使用完整日志行并保留原始行号；内容匹配仍沿用旧的
     # 提取逻辑，避免改变 AI 证据图片的展示内容。
-    log_entries = (
-        _source_entries(log_text, source_line_offset)
-        if highlight_line_numbers
-        else _extract_raw_terminal_entries(log_text)
-    )
-    if source_line_offset and not highlight_line_numbers:
-        log_entries = [
-            (index + source_line_offset if index is not None else None, line)
-            for index, line in log_entries
-        ]
+    if full_text:
+        log_entries = _source_entries(log_text, source_line_offset)
+    else:
+        log_entries = (
+            _source_entries(log_text, source_line_offset)
+            if highlight_line_numbers
+            else _extract_raw_terminal_entries(log_text)
+        )
+        if source_line_offset and not highlight_line_numbers:
+            log_entries = [
+                (index + source_line_offset if index is not None else None, line)
+                for index, line in log_entries
+            ]
     if not any(line.strip() for _, line in log_entries):
         return None
 
@@ -376,52 +428,74 @@ def render_log_image(
     while raw_lines and not raw_lines[-1][1].strip():
         raw_lines.pop()
 
-    # 末尾的板端系统日志通常很长，图片里只保留与证据相关的关键行，
-    # 否则预览会被 journalctl 噪声占满；完整内容仍在日志文件中。
-    system_start = None
-    for index, (_line_number, line) in enumerate(raw_lines):
-        if "系统日志" in line and ("=====" in line or "-----" in line):
-            system_start = index
-            break
-    if system_start is not None:
-        main_lines = raw_lines[:system_start]
-        system_lines = [
-            (line_number, line)
-            for line_number, line in raw_lines[system_start:]
-            if _line_kind(line, evidence_keys, theme_key, line_number, highlight_line_numbers)
-            == "evidence"
-        ]
-        raw_lines = list(main_lines)
-        if system_lines:
-            raw_lines.append((None, "… 系统日志关键行 …"))
-            raw_lines.extend(system_lines)
-
     max_rows = max(4, (max_height - padding * 2 - title_height) // line_height)
 
-    # 超长日志先按逻辑行挑选：命令上下文 + 证据行 + 末尾结论，
-    # 避免把几万行日志全部排版（完整日志仍保留在日志文件中）。
-    total_lines = len(raw_lines)
-    if total_lines > 120:
-        evidence_indices = [
-            index for index, (line_number, line) in enumerate(raw_lines)
-            if _line_kind(line, evidence_keys, theme_key, line_number, highlight_line_numbers)
-            == "evidence"
-        ]
-        # AI 证据最多保留 16 行；手动选择的行全部保留，避免用户选中的行被裁掉
-        if not highlight_line_numbers:
-            evidence_indices = evidence_indices[:16]
-        keep = set(range(min(3, total_lines))) | set(evidence_indices)
-        keep |= set(range(max(0, total_lines - 80), total_lines))
-        selected: List[Tuple[Optional[int], str]] = []
-        last = -1
-        for index in sorted(keep):
-            if index > last + 1:
-                selected.append((None, "… 已省略 %d 行 …" % (index - last - 1)))
-            selected.append(raw_lines[index])
-            last = index
-        if last < total_lines - 1:
-            selected.append((None, "… 已省略 %d 行 …" % (total_lines - last - 1)))
-        raw_lines = selected
+    row_cap = 0
+    if full_text:
+        # 完整日志：不裁剪系统日志、不挑选关键行、不按 max_height 截断。
+        # 只按「总像素」给出安全上限，超过的极端日志在末尾追加一行省略提示。
+        row_cap = min(
+            _FULL_TEXT_MAX_ROWS,
+            max(
+                100,
+                (_FULL_TEXT_MAX_PIXELS // max(1, width)
+                 - padding * 2 - title_height) // line_height,
+            ),
+        )
+        # 先按逻辑行截断再排版：十万行日志逐行折行本身就要几十秒，
+        # 排版后再截断时间都花在将要丢弃的行上。
+        if len(raw_lines) > row_cap:
+            overflow = len(raw_lines) - row_cap
+            raw_lines = raw_lines[:row_cap]
+            raw_lines.append(
+                (None, "… 日志过长，已省略末尾 %d 行 …" % overflow)
+            )
+    else:
+        # 末尾的板端系统日志通常很长，图片里只保留与证据相关的关键行，
+        # 否则预览会被 journalctl 噪声占满；完整内容仍在日志文件中。
+        system_start = None
+        for index, (_line_number, line) in enumerate(raw_lines):
+            if "系统日志" in line and ("=====" in line or "-----" in line):
+                system_start = index
+                break
+        if system_start is not None:
+            main_lines = raw_lines[:system_start]
+            system_lines = [
+                (line_number, line)
+                for line_number, line in raw_lines[system_start:]
+                if _line_kind(line, evidence_keys, theme_key, line_number, highlight_line_numbers)
+                == "evidence"
+            ]
+            raw_lines = list(main_lines)
+            if system_lines:
+                raw_lines.append((None, "… 系统日志关键行 …"))
+                raw_lines.extend(system_lines)
+
+    if not full_text:
+        # 超长日志先按逻辑行挑选：命令上下文 + 证据行 + 末尾结论，
+        # 避免把几万行日志全部排版（完整日志仍保留在日志文件中）。
+        total_lines = len(raw_lines)
+        if total_lines > 120:
+            evidence_indices = [
+                index for index, (line_number, line) in enumerate(raw_lines)
+                if _line_kind(line, evidence_keys, theme_key, line_number, highlight_line_numbers)
+                == "evidence"
+            ]
+            # AI 证据最多保留 16 行；手动选择的行全部保留，避免用户选中的行被裁掉
+            if not highlight_line_numbers:
+                evidence_indices = evidence_indices[:16]
+            keep = set(range(min(3, total_lines))) | set(evidence_indices)
+            keep |= set(range(max(0, total_lines - 80), total_lines))
+            selected: List[Tuple[Optional[int], str]] = []
+            last = -1
+            for index in sorted(keep):
+                if index > last + 1:
+                    selected.append((None, "… 已省略 %d 行 …" % (index - last - 1)))
+                selected.append(raw_lines[index])
+                last = index
+            if last < total_lines - 1:
+                selected.append((None, "… 已省略 %d 行 …" % (total_lines - last - 1)))
+            raw_lines = selected
 
     rows: List[Tuple[str, Optional[str]]] = []
     for line_number, line in raw_lines:
@@ -429,7 +503,15 @@ def render_log_image(
         for piece in _wrap_line(line, font, content_width):
             rows.append((piece, kind))
 
-    if len(rows) > max_rows:
+    if full_text and row_cap and len(rows) > row_cap:
+        # 折行后仍超过总像素上限（长命令行折行较多时）：截断末尾并提示行数。
+        # 图片高度 = 行数 × 行高，截断后最多 row_cap 行（含省略提示），
+        # 保证宽度 × 高度不超过 _FULL_TEXT_MAX_PIXELS。
+        omitted = len(rows) - row_cap
+        rows = rows[: max(1, row_cap - 1)]
+        rows.append(("… 日志过长，已省略末尾 %d 行 …" % omitted, "dim"))
+
+    if not full_text and len(rows) > max_rows:
         # 行数超出单张图片容量时，优先保留开头、AI 证据行与末尾结论
         budget = max_rows - 2  # 预留两行省略提示
         head = set(range(min(2, len(rows))))
@@ -476,7 +558,12 @@ def render_log_image(
         y += line_height
 
     buf = BytesIO()
-    image.save(buf, format="PNG", optimize=True)
+    if len(rows) > 600:
+        # 完整日志图片动辄数千行：跳过 optimize 的全图扫描，只做常规压缩，
+        # 体积略大但保存时间从数秒降到亚秒级（Excel 打开时按需解码）。
+        image.save(buf, format="PNG", compress_level=6)
+    else:
+        image.save(buf, format="PNG", optimize=True)
     png_bytes = buf.getvalue()
     _log_image_cache_put(cache_key, png_bytes)
     return BytesIO(png_bytes)

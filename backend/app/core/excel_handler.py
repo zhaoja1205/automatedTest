@@ -1925,6 +1925,8 @@ class ExcelHandler:
                          pad: Optional[int] = None,
                          gap: Optional[int] = None,
                          case_keys: Optional[set] = None,
+                         full_text: bool = False,
+                         full_text_scale: int = 100,
                          ) -> Dict[tuple, int]:
         """把每条用例执行日志渲染成终端风格图片并嵌入「备注」列。
 
@@ -1934,6 +1936,9 @@ class ExcelHandler:
         图片按 ``max_width`` 显示宽度缩放（默认 320px，比原始渲染的
         ``render_width`` 小），避免备注列占用过宽过高；多个终端时按数量
         均分 ``max_height``，保证整格高度不会成倍膨胀。
+        full_text=True 时渲染完整日志文本、不省略任何行：图片高度由日志行数
+        决定，再按 ``max_width`` 与「Excel 单行行高上限 × full_text_scale%」
+        等比缩放后插入，既保证内容完整，又不会把整列撑得过宽。
         clear_text=True 时，图片嵌入成功后清空该单元格里的日志文字，
         备注列只保留图片；图片渲染失败时保留文字作为兜底。
         evidence_by_key 可按 case_key 提供 AI / 手动内容证据行，用于图片关键行高亮。
@@ -1952,6 +1957,16 @@ class ExcelHandler:
 
         pad = self.REMARK_IMAGE_PAD if pad is None else max(0, int(pad))
         gap = self.REMARK_IMAGE_GAP if gap is None else max(0, int(gap))
+        # 完整日志图片在 Excel 中允许占用的最大高度：行高上限（扣掉上下留白）
+        # × 缩放比例。比例越小，同一单元格里图片越矮（行高占用越少），
+        # 正文字号也随之变小；比例 100 时图片正好填满单元格高度。
+        full_text_max_h = max(
+            60,
+            int(
+                (self._EXCEL_MAX_CELL_PX - 2 * pad)
+                * max(10, min(100, int(full_text_scale))) / 100.0
+            ),
+        )
 
         try:
             from io import BytesIO
@@ -2044,9 +2059,10 @@ class ExcelHandler:
                         highlight_lines=line_numbers,
                         source_line_offset=header_offset,
                         width=render_width,
-                        max_height=per_max_height,
+                        max_height=max_height if full_text else per_max_height,
                         font_size=font_size,
                         title=label,
+                        full_text=full_text,
                     )
                     if terminal_buf is not None:
                         bufs.append((terminal_buf, label))
@@ -2069,6 +2085,7 @@ class ExcelHandler:
                     width=render_width,
                     max_height=max_height,
                     font_size=font_size,
+                    full_text=full_text,
                 )
                 if buf is None:
                     continue
@@ -2076,6 +2093,14 @@ class ExcelHandler:
 
             # 多个终端图片锚定在同一「备注」单元格内，按顺序纵向堆叠。
             # 顶部先留 pad，相邻图片之间额外留 gap，底部留白由行高计算补足。
+            # 完整日志图片高度通常远大于普通图片：多终端时按数量均分允许的
+            # 显示高度（扣除图间距），保证整格仍落在 Excel 行高上限内。
+            height_budget: Optional[int] = None
+            if full_text:
+                height_budget = max(
+                    60,
+                    int((full_text_max_h - gap * (len(bufs) - 1)) / len(bufs)),
+                )
             row_off = pad
             max_disp_w = 1
             for index, (buf, _label) in enumerate(bufs):
@@ -2085,6 +2110,9 @@ class ExcelHandler:
                 src_w = xl_img.width or max_width
                 src_h = xl_img.height or max_height
                 scale = min(1.0, max_width / float(src_w))
+                if height_budget:
+                    # 完整日志：同时受显示宽度与「行高上限 × 缩放比例」约束
+                    scale = min(scale, height_budget / float(src_h or 1))
                 disp_w = max(1, int(src_w * scale))
                 disp_h = max(1, int(src_h * scale))
                 xl_img.width, xl_img.height = disp_w, disp_h

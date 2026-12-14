@@ -2439,6 +2439,9 @@ async def download_results(
                 max_width=_workspace_int("log_image_display_width", 320, 100, 800),
                 max_height=_workspace_int("log_image_max_height", 520, 120, 1200),
                 render_width=_workspace_int("log_image_render_width", 400, 200, 1200),
+                full_text=bool(getattr(workspace, "log_image_full_text", False)),
+                full_text_scale=_workspace_int(
+                    "log_image_full_text_scale", 100, 10, 100),
                 evidence_by_key=evidence_by_key,
                 line_evidence_by_key=line_evidence_by_key,
                 sheet_names=selected_sheets or None,

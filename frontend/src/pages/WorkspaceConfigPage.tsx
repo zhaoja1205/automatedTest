@@ -212,8 +212,36 @@ export default function WorkspaceConfigPage() {
                           </Form.Item>
                         </Col>
                       </Row>
+                      <Form.Item
+                        name="log_image_full_text"
+                        valuePropName="checked"
+                        initialValue={false}
+                        style={{ marginBottom: 4 }}
+                      >
+                        <Checkbox>渲染完整日志文本（不省略任何行）</Checkbox>
+                      </Form.Item>
+                      <Form.Item
+                        noStyle
+                        shouldUpdate={(prev, cur) =>
+                          prev.log_image_full_text !== cur.log_image_full_text}
+                      >
+                        {({ getFieldValue }) => getFieldValue('log_image_full_text') ? (
+                          <Form.Item
+                            name="log_image_full_text_scale"
+                            initialValue={100}
+                            label="完整日志在 Excel 中的缩放 (%)"
+                            style={{ marginBottom: 8 }}
+                            extra={
+                              '图片先按完整日志行数渲染（此时「图片最大高度」只用于估算字号，不再截断），'
+                              + '再缩放到该比例：100 表示填满单元格行高上限，数值调小图片更矮、文字更小，避免备注列过高。'
+                            }
+                          >
+                            <InputNumber min={10} max={100} step={5} style={{ width: '100%' }} />
+                          </Form.Item>
+                        ) : null}
+                      </Form.Item>
                       <div style={{ color: '#888', fontSize: 12, marginBottom: 8 }}>
-                        先按「渲染分辨率宽度」生成图片，再缩放到「Excel 显示宽度」；超过最大高度的部分只保留命令、AI 证据和末尾结论。
+                        先按「渲染分辨率宽度」生成图片，再缩放到「Excel 显示宽度」；未开启完整日志时，超过最大高度的部分只保留命令、AI 证据和末尾结论。
                         备注列图片距单元格上/左/右/下各留「备注图片留白」，同一格内日志图与截图之间再留「备注多图间距」。
                       </div>
                     </>

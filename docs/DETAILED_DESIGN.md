@@ -331,6 +331,8 @@ ws://host:port/ws?session_id=<32位hex>
 | `log_image_render_width` | int | `400` | 图片渲染分辨率宽度 |
 | `log_image_display_width` | int | `320` | 图片在 Excel 中的显示宽度 |
 | `log_image_max_height` | int | `520` | 图片最大高度 |
+| `log_image_full_text` | bool | `False` | 是否渲染完整日志文本（不省略任何行） |
+| `log_image_full_text_scale` | int | `100` | 完整日志图片在 Excel 中的缩放比例（%），100 为填满单元格行高上限 |
 | `syslog_capture_enabled` | bool | `False` | 板端系统日志采集开关 |
 | `syslog_capture_mode` | str | `"auto"` | 采集模式：`auto` / `journalctl` / `slog2info` |
 | `syslog_capture_extra_args` | str | `""` | 追加参数 |

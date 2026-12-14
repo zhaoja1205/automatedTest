@@ -403,3 +403,78 @@ def test_many_case_images_shrink_to_excel_column_limit(tmp_path):
     assert ws.column_dimensions["M"].width <= ExcelHandler.EXCEL_MAX_COLUMN_WIDTH_CHARS
     expected = (pad + max(heights) + pad) * 0.75 + 2
     assert ws.row_dimensions[15].height == expected
+
+
+def _build_full_log_workbook(path, lines=3000):
+    """备注列写一段超长日志，用于验证完整日志图片。"""
+    path = _build_case_workbook(path)
+    wb = load_workbook(str(path))
+    wb["功能测试"]["M15"] = (
+        "--- 执行日志 ---\n"
+        "===== 终端A =====\n"
+        + "\n".join(
+            f"line {i} Sensor0_Out1 Frame rate (fps): 29.49" for i in range(lines))
+    )
+    wb.save(str(path))
+    return path
+
+
+def test_full_log_image_keeps_all_lines_and_fits_cell(tmp_path):
+    """完整日志图片不省略行：高度随行数增长，插入后按行高上限等比缩小。"""
+    from openpyxl.utils.units import EMU_to_pixels
+
+    short_path = _build_full_log_workbook(tmp_path / "short.xlsx", lines=40)
+    long_path = _build_full_log_workbook(tmp_path / "long.xlsx", lines=3000)
+
+    def embed(path):
+        handler = ExcelHandler()
+        handler.load(str(path))
+        handler.embed_log_images(max_width=320, max_height=520, full_text=True)
+        handler.save(str(path))
+        ws = load_workbook(str(path))["功能测试"]
+        img = ws._images[0]
+        return (
+            round(EMU_to_pixels(img.anchor.ext.cx)),
+            round(EMU_to_pixels(img.anchor.ext.cy)),
+            ws.row_dimensions[15].height,
+        )
+
+    short_w, short_h, short_row = embed(short_path)
+    long_w, long_h, long_row = embed(long_path)
+
+    # 3000 行日志的原始图片远高于 40 行；插入 Excel 后都受行高上限约束
+    assert long_w <= long_h
+    assert short_w <= short_h
+    assert long_row <= ExcelHandler.EXCEL_MAX_ROW_HEIGHT_PT
+    assert short_row <= ExcelHandler.EXCEL_MAX_ROW_HEIGHT_PT
+    # 长日志按行高上限缩小后，图片高度接近整格高度（而不是被截断成几行）
+    assert long_h >= ExcelHandler._EXCEL_MAX_CELL_PX - 40
+
+
+def test_full_log_image_scale_config_shrinks_display(tmp_path):
+    """工作区缩放比例调小后，完整日志图片更矮、行高占用更少。"""
+    from openpyxl.utils.units import EMU_to_pixels
+
+    def embed(scale):
+        path = _build_full_log_workbook(tmp_path / f"scale{scale}.xlsx", lines=100)
+        handler = ExcelHandler()
+        handler.load(str(path))
+        handler.embed_log_images(
+            max_width=320, max_height=520, full_text=True,
+            full_text_scale=scale)
+        handler.save(str(path))
+        ws = load_workbook(str(path))["功能测试"]
+        img = ws._images[0]
+        return (
+            round(EMU_to_pixels(img.anchor.ext.cy)),
+            ws.row_dimensions[15].height,
+        )
+
+    full_h, full_row = embed(100)
+    half_h, half_row = embed(50)
+
+    assert half_h < full_h
+    assert half_row < full_row
+    # 行高不超过 Excel 上限，且缩放 50% 约为整格高度的一半
+    assert full_row <= ExcelHandler.EXCEL_MAX_ROW_HEIGHT_PT
+    assert half_h <= ExcelHandler._EXCEL_MAX_CELL_PX * 0.6

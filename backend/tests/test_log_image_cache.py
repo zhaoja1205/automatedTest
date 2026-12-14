@@ -92,3 +92,54 @@ def test_changed_render_size_or_max_height_rerenders(monkeypatch):
     _render(width=401, max_height=521)
 
     assert calls["count"] == 3
+
+
+def test_full_text_mode_rerenders_and_keeps_cache_key_distinct(monkeypatch):
+    """完整日志模式与普通模式渲染结果不同，缓存键要区分。"""
+    calls = _count_renders(monkeypatch)
+
+    _render(full_text=False)
+    _render(full_text=True)
+    _render(full_text=True)
+
+    assert calls["count"] == 2
+
+
+def test_full_text_renders_every_line_without_omission():
+    """完整日志模式不省略任何行：超长日志、板端系统日志分段都完整保留。"""
+    log_image.clear_log_image_cache()
+    lines = (
+        ["$ run_cmd"]
+        + ["out %d" % i for i in range(400)]
+        + ["===== 板端系统日志 (journalctl) ====="]
+        + ["sys %d" % i for i in range(200)]
+    )
+    text = "\n".join(lines)
+
+    buf = log_image.render_log_image(
+        text, status="pass", width=400, max_height=200, full_text=True)
+    assert buf is not None
+
+    image = PILImage.open(buf)
+    # 每行一条，按 15px 行高计算（含 10px 上下留白）应容纳全部 602 行
+    rendered_rows = (image.height - 20) // 15
+    assert rendered_rows >= len(lines)
+
+    normal = log_image.render_log_image(
+        text, status="pass", width=400, max_height=200)
+    assert normal is not None
+    assert PILImage.open(normal).height < image.height
+
+
+def test_full_text_extreme_log_is_capped():
+    """极端超长日志仍要有总像素上限，避免导出时渲染耗尽内存。"""
+    log_image.clear_log_image_cache()
+    text = "\n".join("line %d" % i for i in range(log_image._FULL_TEXT_MAX_ROWS + 500))
+
+    buf = log_image.render_log_image(
+        text, status="pass", width=400, max_height=200, full_text=True)
+    assert buf is not None
+    image = PILImage.open(buf)
+    assert image.width * image.height <= log_image._FULL_TEXT_MAX_PIXELS
+    # 仍保留开头大量行，不是被压缩成普通模式的关键几行
+    assert image.height > 1000

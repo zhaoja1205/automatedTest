@@ -199,6 +199,12 @@ class WorkspaceConfig(BaseModel):
     log_image_render_width: int = 400        # 图片渲染分辨率宽度（px）
     log_image_display_width: int = 320       # 图片在 Excel 中的显示宽度（px）
     log_image_max_height: int = 520          # 图片最大高度（px），超出后截取关键行
+    # 是否渲染完整日志文本（不省略任何行）：开启后图片高度随日志行数增长，
+    # 再按 log_image_full_text_scale 缩放到 Excel 单元格内，保证内容完整
+    log_image_full_text: bool = False
+    # 完整日志图片在 Excel 中的缩放比例（%）：按 Excel 单行行高上限的比例缩小，
+    # 100 表示填满单元格高度，数值越小图片越矮，正文字号也随之变小
+    log_image_full_text_scale: int = 100
     # 「备注」列图片排版：距单元格四周的留白、同一单元格内多图之间的间距（px）
     remark_image_padding: int = 12           # 上下左右留白（px）
     remark_image_gap: int = 16               # 多张图片之间的间距（px）

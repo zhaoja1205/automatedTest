@@ -7,6 +7,22 @@
 
 ---
 
+## [未发布] — 2026-12-14 — 日志图片支持渲染完整日志文本，并按 Excel 缩放
+
+### 新增 — 备注列日志图片可渲染完整日志文本（不省略任何行）
+
+- **`backend/app/core/log_image.py`** — `render_log_image` 新增 `full_text` 参数：为 `True` 时按原始行号渲染每一行日志，既不裁剪板端系统日志分段、也不按 AI 证据挑选关键行、也不按 `max_height` 截断，图片高度随日志行数增长；超过 `_FULL_TEXT_MAX_ROWS` / `_FULL_TEXT_MAX_PIXELS` 的极端日志才在末尾追加一行省略提示，避免导出时渲染耗尽内存。`full_text` 同时进入渲染缓存键，与普通模式互不干扰
+- **`backend/app/core/log_image.py`** — `_wrap_line` 改为按字符宽度累加（带字符宽度缓存）实现换行：原实现逐字符测量整段前缀，是 O(n²)，数千行完整日志要 30 秒；现在同一份 6000 行日志约 3 秒。行数超过 600 的图片保存时跳过 PNG `optimize` 全图扫描（体积略增，保存从数秒降到亚秒级）
+- **`backend/app/core/excel_handler.py`** — `embed_log_images` 新增 `full_text` / `full_text_scale` 参数：完整日志图片插入 Excel 时除受显示宽度约束外，再按「Excel 单行行高上限 × 缩放比例」等比缩小，保证图片完整落在单元格内、不压住下一行；多终端时按数量均分允许高度
+- **`backend/app/core/test_case.py`** — 工作区配置新增 `log_image_full_text`（默认 `False`）与 `log_image_full_text_scale`（默认 `100`）
+- **`backend/app/api/routes.py`** — 下载结果时按工作区配置传入 `full_text` / `full_text_scale`（缩放比例限制在 10~100%）
+- **`frontend/src/pages/WorkspaceConfigPage.tsx`** — 「日志备注配置」在图片模式下新增「渲染完整日志文本（不省略任何行）」勾选项，勾选后显示「完整日志在 Excel 中的缩放 (%)」配置项
+- **`frontend/src/types/index.ts`** — `WorkspaceConfig` 新增两个字段的类型声明
+- **`docs/DETAILED_DESIGN.md`** — 工作区配置表补充两个新字段
+- **`backend/tests/test_log_image_cache.py`** / **`backend/tests/test_embed_case_images.py`** — 新增回归用例：完整日志保留全部行、极端日志有上限、模式切换重新渲染、插入 Excel 后受行高上限约束、缩放比例调小后图片与行高变小
+
+---
+
 ## [未发布] — 2026-12-14 — 新增集成测试用例生成与执行模块
 
 ### 新增 — 集成测试用例：所选源文件作为一个测试套件生成到测试目录根
