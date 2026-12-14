@@ -9,6 +9,7 @@ REST API 路由。
 """
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -29,6 +30,7 @@ from app.core.config_store import ConfigStore, AIProfileStore, AIProfileEntry
 from app.core.command_parser import CommandParser, CommandStep
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 # AI 配置使用全局 ConfigStore，所有 session 共享同一份配置
 # （区别于 SSH/workspace 等 per-session 配置）
@@ -40,6 +42,8 @@ _ai_profile_store = AIProfileStore(base_dir="runtime")
 class ExecuteRequest(BaseModel):
     """执行请求，可指定待执行用例列表（case_key 唯一标识）。"""
     case_ids: List[str] = []  # 兼容旧逻辑，实际传的是 case_key
+    # 测试项目外壳：给定则本次执行的记录归属该项目；空则沿用会话已绑定项目
+    project_id: str = ""
 
 
 class CommandPreviewRequest(BaseModel):
@@ -155,7 +159,12 @@ class RestoreCaseLogsRequest(BaseModel):
 
 
 @router.post("/excel/upload")
-async def upload_excel(request: Request, file: UploadFile = File(...)):
+async def upload_excel(
+    request: Request,
+    file: UploadFile = File(...),
+    project_id: str = Query("", description="绑定到项目外壳；空 = 临时会话"),
+    version: str = Query("", description="存入项目的用例版本；空 = auto"),
+):
     """上传 Excel 用例文件"""
     session = request.state.session
     # 用 basename 清洗文件名，避免路径穿越
@@ -177,6 +186,20 @@ async def upload_excel(request: Request, file: UploadFile = File(...)):
     # 同步 Excel 中的 BugList统计 页，供前端 BugList 页签展示
     session.bug_list = list(handler.bug_list)
     session.bug_sheet = handler.bug_sheet_name
+
+    # 绑定项目外壳：用例落盘到项目版本目录 + 记录 session 归属
+    saved_version = ""
+    if project_id:
+        from app.core import creator_store
+        try:
+            if not version:
+                version = creator_store.next_case_version(project_id)
+            creator_store.save_test_cases(project_id, session.test_cases, version=version)
+            creator_store.save_case_excel(project_id, version, safe_name, content)
+            session.project_id = project_id
+            saved_version = version
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
 
     ordered_sheets = []
     seen = set()
@@ -205,6 +228,8 @@ async def upload_excel(request: Request, file: UploadFile = File(...)):
         "case_count": len(cases),
         "sheets": ordered_sheets,
         "bug_sheet": session.bug_sheet,
+        "project_id": project_id or "",
+        "version": saved_version,
         "bug_list": session.bug_list,
     }
 
@@ -408,6 +433,240 @@ async def get_bug_list(request: Request):
         "bug_sheet": session.bug_sheet,
         "bug_list": session.bug_list,
     }
+
+
+@router.get("/projects")
+async def list_test_projects():
+    """列出测试类型项目（软件测试模块的项目外壳）。"""
+    from app.core import creator_store
+    return creator_store.list_projects(project_type="test")
+
+
+class CreateTestProjectRequest(BaseModel):
+    name: str
+    profile: str = ""
+    board: str = ""
+
+
+@router.post("/projects")
+async def create_test_project(req: CreateTestProjectRequest):
+    """创建测试类型项目；可同时指定 profile（如 projects/chery.yaml）。"""
+    from app.core import creator_store
+    if not (req.name or "").strip():
+        raise HTTPException(status_code=400, detail="项目名称不能为空")
+    project = creator_store.create_project(req.name.strip(), project_type="test")
+    if req.profile or req.board:
+        test_block = project.setdefault("test", {})
+        if req.profile:
+            test_block["profile"] = req.profile.strip()
+        if req.board:
+            test_block["board"] = req.board.strip()
+        creator_store.save_project(project)
+    return project
+
+
+@router.delete("/projects/{project_id}")
+async def delete_test_project(project_id: str):
+    """删除测试项目（项目实体与其他模块共享）。"""
+    from app.core import creator_store
+    if not creator_store.get_project(project_id):
+        raise HTTPException(status_code=404, detail="项目不存在")
+    creator_store.delete_project(project_id)
+    return {"message": "已删除"}
+
+
+@router.get("/projects/current")
+async def get_current_project(request: Request):
+    """返回当前 session 绑定的测试项目。
+
+    用例版本加载、上传落盘、打开项目都会把绑定记在 session 里；
+    前端刷新后靠这个接口恢复绑定，不依赖浏览器本地快照。
+    """
+    from app.core import creator_store
+
+    session = request.state.session
+    project_id = getattr(session, "project_id", "") or ""
+    if not project_id:
+        return {"project_id": "", "name": "", "case_version": ""}
+    project = creator_store.get_project(project_id) or {}
+    return {
+        "project_id": project_id,
+        # 项目可能已被删除，此时只剩一个悬空 ID，name 为空由前端降级展示
+        "name": project.get("name", "") or "",
+        "case_version": getattr(session, "case_version", "") or "",
+    }
+
+
+# 注意：必须放在 /projects/{project_id} 之前，否则 "current" 会被当成项目 ID
+@router.get("/projects/{project_id}")
+async def get_test_project(project_id: str):
+    """读取测试项目详情（含 test 块的 profile / 用例版本）。"""
+    from app.core import creator_store
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    return project
+
+
+@router.put("/projects/{project_id}/profile")
+async def update_test_project_profile(request: Request, project_id: str, payload: dict):
+    """更新项目的 profile / board 设置，并返回该 profile 的解析结果摘要。"""
+    from app.core import creator_store
+    from app.core import test_profile
+
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    if creator_store._project_type(project) != "test":
+        raise HTTPException(status_code=400, detail="项目不是测试类型")
+
+    test_block = project.setdefault("test", {})
+    if "profile" in payload:
+        test_block["profile"] = str(payload.get("profile") or "").strip()
+    if "board" in payload:
+        test_block["board"] = str(payload.get("board") or "").strip()
+    creator_store.save_project(project)
+
+    resolved = test_profile.load_profile(test_block.get("profile", ""))
+    return {
+        "message": "已保存",
+        "test": test_block,
+        "resolved_profile": {
+            "name": resolved.get("name", "defaults"),
+            "criterion_mapping": resolved.get("criterion_mapping", {}),
+        },
+    }
+
+
+@router.get("/projects/{project_id}/case-versions")
+async def list_project_case_versions(project_id: str):
+    """列出项目的用例版本。"""
+    from app.core import creator_store
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    test_block = project.get("test") or {}
+    return {
+        "versions": creator_store.list_case_versions(project_id),
+        "active": test_block.get("active_case_version", ""),
+    }
+
+
+@router.get("/projects/current")
+async def get_current_project(request: Request):
+    """返回当前 session 绑定的测试项目。
+
+    用例版本加载、上传落盘、打开项目都会把绑定记在 session 里；
+    前端刷新后靠这个接口恢复绑定，不依赖浏览器本地快照。
+    """
+    from app.core import creator_store
+
+    session = request.state.session
+    project_id = getattr(session, "project_id", "") or ""
+    if not project_id:
+        return {"project_id": "", "name": "", "case_version": ""}
+    project = creator_store.get_project(project_id) or {}
+    return {
+        "project_id": project_id,
+        # 项目可能已被删除，此时只剩一个悬空 ID，name 为空由前端降级展示
+        "name": project.get("name", "") or "",
+        "case_version": getattr(session, "case_version", "") or "",
+    }
+
+
+@router.delete("/projects/{project_id}/case-versions/{version}")
+async def delete_project_case_version(project_id: str, version: str):
+    """删除项目的某个用例版本。active 版本不可删（需先切到别的版本）。"""
+    from app.core import creator_store
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    try:
+        info = creator_store.delete_case_version(project_id, version)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return {"message": "已删除用例版本", **info}
+
+
+@router.post("/cases/load-from-project")
+async def load_cases_from_project(
+    request: Request,
+    project_id: str = Query(..., min_length=1),
+    version: str = Query("", description="空 = 项目 active_case_version"),
+    set_active: bool = Query(True, description="加载的同时把该版本设为项目生效版本"),
+):
+    """把项目里保存的用例加载到当前 session。
+
+    set_active=True 时（默认）加载后该版本即成为项目的 active_case_version，
+    这样"当前会话加载的版本"和"项目生效版本"始终一致，项目页只有一个高亮。
+    """
+    from app.core import creator_store
+
+    session = request.state.session
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    if creator_store._project_type(project) != "test":
+        raise HTTPException(status_code=400, detail="项目不是测试类型")
+
+    cases = creator_store.load_test_cases(project_id, version)
+    if not cases:
+        raise HTTPException(status_code=404, detail="该项目没有可加载的用例版本")
+
+    used = version or (project.get("test") or {}).get("active_case_version", "")
+    if set_active and used:
+        try:
+            creator_store.set_active_case_version(project_id, used)
+        except (ValueError, FileNotFoundError) as exc:
+            # 加载本身已经成功，切 active 失败只记日志，不阻断
+            logger.warning("切换生效版本失败 project=%s version=%s: %s", project_id, used, exc)
+
+    session.test_cases = cases
+    session.project_id = project_id
+    session.case_version = used
+
+    ordered_sheets, seen = [], set()
+    for c in cases:
+        s = c.get("source_sheet")
+        if s and s not in seen:
+            ordered_sheets.append(s)
+            seen.add(s)
+
+    return {
+        "message": "加载成功",
+        "case_count": len(cases),
+        "sheets": ordered_sheets,
+        "project_id": project_id,
+        "version": used,
+        "active_version": (creator_store.get_project(project_id) or {}).get("test", {}).get("active_case_version", ""),
+    }
+
+
+@router.post("/cases/save-to-project")
+async def save_cases_to_project(
+    request: Request,
+    project_id: str = Query(..., min_length=1),
+    version: str = Query("", description="空则自动递增为 vN"),
+):
+    """把当前 session 的用例存入项目（新版本或覆盖指定版本）。"""
+    from app.core import creator_store
+
+    session = request.state.session
+    if not session.test_cases:
+        raise HTTPException(status_code=400, detail="当前没有可保存的用例")
+
+    try:
+        if not version:
+            version = creator_store.next_case_version(project_id)
+        info = creator_store.save_test_cases(project_id, session.test_cases, version=version)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    session.project_id = project_id
+    session.case_version = info.get("version", "") or session.case_version
+    return {"message": "已保存到项目", **info}
 
 
 @router.post("/cases/preview-commands")
@@ -1488,6 +1747,10 @@ async def start_execution(request: Request, payload: Optional[ExecuteRequest] = 
     if not session.test_cases:
         raise HTTPException(status_code=400, detail="请先上传用例文件")
 
+    # 绑定测试项目：请求显式给出时以请求为准，否则沿用会话已绑定的项目
+    if payload and payload.project_id:
+        session.project_id = payload.project_id
+
     cases = session.test_cases
     if payload and payload.case_ids:
         # case_ids 字段实际传的是 case_key（唯一标识），兼容旧的 case_id 传法
@@ -1715,10 +1978,21 @@ async def _run_execution(session):
             ai_svc = _get_ai_service(session)
         except Exception:
             pass
+        # 项目外壳里的 profile（可为空，空则用 defaults）
+        profile_path = ""
+        project_id = getattr(session, "project_id", "") or ""
+        if project_id:
+            try:
+                from app.core import creator_store
+                proj = creator_store.get_project(project_id) or {}
+                profile_path = (proj.get("test") or {}).get("profile", "") or ""
+            except Exception:
+                profile_path = ""
         executor = ExecutorAdapter(
             ssh, manager, workspace=workspace, log_dir=log_dir,
             ai_service=ai_svc,
             ai_parsed_steps=getattr(session, 'ai_parsed_steps', None),
+            profile=profile_path,
         )
         session.executor = executor
 
@@ -2705,6 +2979,8 @@ def _save_run_to_history(session, task, cases, results):
     nt_count = sum(1 for c in executed_cases if (c.status or "").upper() == "NT")
     review_count = sum(1 for c in executed_cases if (c.status or "").upper() == "REVIEW")
     pass_rate = round(pass_count / total * 100, 1) if total > 0 else 0
+    # 本次执行所用的用例版本：执行开始时已定格到 session，避免中途切换版本导致回写错版
+    case_version = getattr(session, "case_version", "") or ""
 
     sheets = list(dict.fromkeys(c.source_sheet for c in executed_cases if c.source_sheet))
 
@@ -2729,6 +3005,8 @@ def _save_run_to_history(session, task, cases, results):
     run_data = {
         "run_id": task.task_id,
         "session_id": session.session_id,
+        "project_id": getattr(session, "project_id", "") or "",
+        "case_version": case_version,
         "status": status,
         "started_at": started_at,
         "ended_at": ended_at,
@@ -4149,13 +4427,17 @@ async def ai_parse_steps_batch(request: Request, payload: ParseStepsBatchRequest
 async def list_runs(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    project_id: str = Query("", description="按项目外壳过滤；空 = 不过滤"),
+    case_version: str = Query("", description="按所用用例版本过滤；空 = 不过滤"),
 ):
     """获取执行记录列表（全局，不限 session）。"""
     from app.core.history_store import get_history_store
 
     loop = asyncio.get_event_loop()
     store = get_history_store()
-    runs, total = await loop.run_in_executor(None, store.list_runs, limit, offset)
+    runs, total = await loop.run_in_executor(
+        None, store.list_runs, limit, offset, project_id, case_version
+    )
     return {"runs": runs, "total": total}
 
 

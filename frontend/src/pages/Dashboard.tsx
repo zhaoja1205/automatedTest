@@ -3,7 +3,7 @@ import { isAxiosError } from 'axios'
 import {
   Card, Row, Col, Upload, Button, Table, Tag, Progress, Statistic,
   Space, Typography, message, Alert, Radio, Checkbox, Tooltip, Dropdown, Popover,
-  Badge, Drawer, Modal, Select,
+  Badge, Drawer, Modal, Select, Input,
 } from 'antd'
 import {
   UploadOutlined, PlayCircleOutlined, StopOutlined,
@@ -51,6 +51,7 @@ import {
   updateCaseManualEvidence,
   setWorkspace as apiSetWorkspace,
 } from '../api/axios'
+import { uploadProjectExcel, getCurrentProject } from '../api/testProjectApi'
 import type { ManualEvidencePayload } from '../api/axios'
 import { generateSelectedCasesReport } from '../api/historyApi'
 import {
@@ -279,6 +280,8 @@ export default function Dashboard() {
   const { visibleCaseColumnKeys: visibleColumnKeys, setVisibleCaseColumnKeys: setVisibleColumnKeys } = store
   const ws = useWebSocket()
   const [loading, setLoading] = useState(false)
+  // 上传版本号（留空 = 后端自动递增 vN）；仅绑定项目时生效
+  const [newVersion, setNewVersion] = useState('')
   // 刷新后恢复的表筛选/页码/滚动位置（只在组件挂载时读取一次）
   const [initialViewState] = useState(loadDashboardViewState)
   // 最新的视图状态：滚动监听是异步回调，用 ref 读取避免闭包里的筛选/页码过期
@@ -648,6 +651,32 @@ export default function Dashboard() {
     loadConfigs()
   }, [])
 
+  // 从后端会话恢复项目绑定：快照可能过期（新标签页、清缓存），
+  // 以 session 的真实绑定为准，避免打开项目后仍显示「未绑定项目」
+  useEffect(() => {
+    let alive = true
+    getCurrentProject()
+      .then((res) => {
+        if (!alive) return
+        const { project_id, name, case_version } = res.data
+        if (project_id) {
+          // 版本以后端会话为准：执行页要显示"当前用的是哪一版"
+          store.setProject(project_id, name, case_version)
+        } else if (store.projectId) {
+          // 会话未绑定而本地还留着项目 ID，说明是过期的快照，清掉
+          store.setProject('', '')
+        }
+      })
+      .catch(() => {
+        // 后端不可达时保留本地快照，不打扰用户
+      })
+    return () => {
+      alive = false
+    }
+    // 只在挂载时对齐一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
   useEffect(() => {
     const handler = () => setDraftCount(getAllExecutionDrafts().length)
     // IndexedDB 异步预热可能早于监听注册，先同步一次当前缓存
@@ -730,8 +759,7 @@ export default function Dashboard() {
       const [ssh, workspace] = await Promise.all([getSSHConfig(), getWorkspace()])
       const sshStatus = await getSSHStatus()
       store.setSSHConfig(ssh.data)
-      store.setSSHStatus(sshStatus.data)
-      // 浏览器本地保存的工作区配置优先，并同步到后端供执行使用
+      store.setSSHStatus(sshStatus.data)      // 浏览器本地保存的工作区配置优先，并同步到后端供执行使用
       const storedWorkspace = loadStoredWorkspace()
       const mergedWorkspace = mergeWorkspaceConfig(workspace.data, storedWorkspace)
       store.setWorkspace(mergedWorkspace)
@@ -756,7 +784,10 @@ export default function Dashboard() {
     store.clearAIParsedCases()
     store.setAIParseProgress(null)
     try {
-      const res = await uploadExcel(file)
+      // 已绑定测试项目时，上传同时把用例落盘到项目版本目录
+      const res = store.projectId
+        ? await uploadProjectExcel(file, store.projectId, newVersion.trim())
+        : await uploadExcel(file)
       store.setSheets(res.data.sheets)
       // BugList统计 页与 Excel 中的同名工作表同步
       store.setBugList(res.data.bug_sheet || '', res.data.bug_list || [])
@@ -787,7 +818,7 @@ export default function Dashboard() {
   const handleStart = async () => {
     try {
       const selectedKeys = store.testCases.filter((c) => c.selected).map((c) => c.case_key)
-      await startExecution(selectedKeys)
+      await startExecution(selectedKeys, store.projectId)
       store.setIsRunning(true)
       store.clearLogs()
       // 新一轮执行：清掉上一轮的板端日志面板与用例信息
@@ -1810,6 +1841,41 @@ export default function Dashboard() {
       <Card className="toolbar-card" style={{ marginBottom: 12 }}>
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
           <Space wrap size={8}>
+            {store.projectId ? (
+              <Tooltip
+                title={
+                  store.caseVersion
+                    ? `当前会话已绑定测试项目，用例来自 ${store.caseVersion} 版`
+                    : '当前会话已绑定测试项目，尚未从项目加载用例版本'
+                }
+              >
+                <Space size={4} style={{ cursor: 'pointer' }} onClick={() => navigate('/projects')}>
+                  <Tag color="blue">项目：{store.projectName || store.projectId}</Tag>
+                  {store.caseVersion ? (
+                    <Tag color="green">用例版本：{store.caseVersion}</Tag>
+                  ) : (
+                    <Tag>未加载版本</Tag>
+                  )}
+                </Space>
+              </Tooltip>
+            ) : (
+              <Tooltip title="前往测试项目管理，把用例与执行记录归档到项目">
+                <Tag style={{ cursor: 'pointer' }} onClick={() => navigate('/projects')}>
+                  未绑定项目
+                </Tag>
+              </Tooltip>
+            )}
+            {store.projectId && (
+              <Tooltip title="已绑定项目时可选。留空自动递增为下一个 vN；同名版本会被覆盖">
+                <Input
+                  size="small"
+                  style={{ width: 130 }}
+                  placeholder="版本号(可空)"
+                  value={newVersion}
+                  onChange={(e) => setNewVersion(e.target.value)}
+                />
+              </Tooltip>
+            )}
             <Upload beforeUpload={handleUpload} showUploadList={false} accept=".xlsx,.xls">
               <Button icon={<UploadOutlined />} loading={loading}>上传用例</Button>
             </Upload>

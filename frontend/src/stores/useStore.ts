@@ -81,6 +81,12 @@ interface CasesSnapshot {
   bugList: BugListItem[]
   /** 当前上传的用例文件名（用于日志草稿箱展示） */
   sourceFileName?: string
+  /** 当前绑定的测试项目 ID（空 = 未绑定项目，临时会话） */
+  projectId?: string
+  /** 当前绑定的项目名称（用于界面提示） */
+  projectName?: string
+  /** 当前会话里这批用例来自项目的哪个版本（空 = 未从项目加载 / 临时上传） */
+  caseVersion?: string
 }
 
 /** 从浏览器读取当前标签页的用例快照 */
@@ -98,6 +104,9 @@ const loadCasesSnapshot = (): CasesSnapshot | null => {
       bugSheet: typeof parsed.bugSheet === 'string' ? parsed.bugSheet : '',
       bugList: Array.isArray(parsed.bugList) ? parsed.bugList : [],
       sourceFileName: typeof parsed.sourceFileName === 'string' ? parsed.sourceFileName : '',
+      projectId: typeof parsed.projectId === 'string' ? parsed.projectId : '',
+      projectName: typeof parsed.projectName === 'string' ? parsed.projectName : '',
+      caseVersion: typeof parsed.caseVersion === 'string' ? parsed.caseVersion : '',
     }
   } catch {
     return null
@@ -186,6 +195,11 @@ interface AppState {
   testCases: TestCase[]
   /** 当前上传的用例文件名 */
   sourceFileName: string
+  /** 当前绑定的测试项目（空 = 临时会话） */
+  projectId: string
+  projectName: string
+  /** 当前这批用例来自项目的哪个版本（空 = 未从项目加载） */
+  caseVersion: string
   visibleCaseColumnKeys: string[]
   sheets: string[]
   currentSheet: string
@@ -234,6 +248,8 @@ interface AppState {
 
   setTestCases: (cases: TestCase[]) => void
   setSourceFileName: (name: string) => void
+  /** 绑定/解绑测试项目（id 为空表示解绑为临时会话）；version = 这批用例来自的项目版本 */
+  setProject: (id: string, name?: string, version?: string) => void
   setVisibleCaseColumnKeys: (keys: string[]) => void
   setSheets: (sheets: string[]) => void
   setCurrentSheet: (sheet: string) => void
@@ -286,12 +302,19 @@ const persistCases = () => {
     bugSheet: state.bugSheet,
     bugList: state.bugList,
     sourceFileName: state.sourceFileName,
+    // 项目绑定必须一起写回，否则任何一次用例状态变更都会把绑定丢掉
+    projectId: state.projectId,
+    projectName: state.projectName,
+    caseVersion: state.caseVersion,
   })
 }
 
 export const useStore = create<AppState>((set) => ({
   testCases: casesSnapshot?.testCases ?? [],
   sourceFileName: casesSnapshot?.sourceFileName ?? '',
+  projectId: casesSnapshot?.projectId ?? '',
+  projectName: casesSnapshot?.projectName ?? '',
+  caseVersion: casesSnapshot?.caseVersion ?? '',
   visibleCaseColumnKeys: loadVisibleColumnKeys(),
   sheets: casesSnapshot?.sheets ?? [],
   currentSheet: casesSnapshot?.currentSheet ?? '',
@@ -373,6 +396,15 @@ export const useStore = create<AppState>((set) => ({
   },
   setSourceFileName: (name) => {
     set({ sourceFileName: name })
+    persistCases()
+  },
+  setProject: (id, name, version) => {
+    set({
+      projectId: id || '',
+      projectName: name || '',
+      // 解绑时版本一并清掉，避免残留上一个项目的版本号
+      caseVersion: id ? (version ?? useStore.getState().caseVersion) : '',
+    })
     persistCases()
   },
   setVisibleCaseColumnKeys: (keys) => {

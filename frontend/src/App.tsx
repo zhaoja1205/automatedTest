@@ -16,6 +16,7 @@ import RunComparePage from './pages/RunComparePage'
 import ReportsPage from './pages/ReportsPage'
 import ReportViewPage from './pages/ReportViewPage'
 import CaseGenPage from './pages/casegen/CaseGenPage'
+import TestProjectsPage from './pages/TestProjectsPage'
 import UnitTestGenPage from './pages/casegen/UnitTestGenPage'
 import MergeCasesPage from './pages/casegen/MergeCasesPage'
 import UnitTestRunPage from './pages/unittest/UnitTestRunPage'
@@ -58,6 +59,8 @@ function App() {
           <Route path="/records/reports/:reportId" element={<ReportViewPage />} />
           {/* 软件测试模块（用例生成） */}
           <Route path="/casegen" element={<CaseGenPage />} />
+          {/* 测试项目外壳 */}
+          <Route path="/projects" element={<TestProjectsPage />} />
           <Route path="/casegen/merge" element={<MergeCasesPage />} />
           {/* 单元测试模块 */}
           <Route path="/casegen/unit" element={<UnitTestGenPage />} />

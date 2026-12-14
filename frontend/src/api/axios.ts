@@ -329,9 +329,10 @@ export const setWorkspace = (config: WorkspaceConfig) =>
 /** 读取当前执行任务摘要（断线重连后校准运行态） */
 export const getCurrentExecution = () => api.get<ExecutionTask>('/execute/current')
 
-export const startExecution = (caseIds?: string[]) =>
+export const startExecution = (caseIds?: string[], projectId?: string) =>
   api.post<ExecuteStartResponse>('/execute/start', {
     case_ids: caseIds || [],
+    ...(projectId ? { project_id: projectId } : {}),
   })
 
 /**
