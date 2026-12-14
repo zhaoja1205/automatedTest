@@ -123,3 +123,77 @@ export const resolveCredentials = (projectId: string) =>
   api.get<BoardCredentials>('/profiles/credentials', {
     params: { project_id: projectId },
   })
+
+// ---------------------------------------------------------------------------
+// Phase 3：生成草稿 / 探测回填（产物只进 runtime/profiles/_drafts/）
+// ---------------------------------------------------------------------------
+
+export interface ProfileGenerateRequest {
+  platform_path?: string
+  platform?: Record<string, unknown>
+  name?: string
+  host?: string
+  workdir?: string
+  layer?: 'boards' | 'projects'
+  case_files?: string[]
+  save?: boolean
+}
+
+export interface CriterionDraft {
+  criterion_mapping: Record<string, Record<string, unknown>>
+  case_counts: Record<string, number>
+  total_cases: number
+  warnings: string[]
+  needs_review: boolean
+}
+
+export interface DraftRef {
+  path: string
+  name: string
+}
+
+export interface ProfileGenerateResponse {
+  skeleton: Record<string, any>
+  criteria: CriterionDraft
+  pending_fields: string[]
+  draft?: DraftRef
+}
+
+/** 平台 JSON → 板卡骨架 + 用例库 → criterion_mapping 草稿 */
+export const generateProfileDraft = (payload: ProfileGenerateRequest) =>
+  api.post<ProfileGenerateResponse>('/profiles/generate', payload, { timeout: 60000 })
+
+export interface MaskPositionResult {
+  status: 'usable' | 'unavailable'
+  note: string
+  probed_at?: string
+  command?: string
+}
+
+export interface ProfileProbeRequest {
+  skeleton?: Record<string, unknown>
+  platform_path?: string
+  stream_cmd: string
+  positions?: number[]
+  name?: string
+  save?: boolean
+}
+
+export interface ProfileProbeResponse {
+  skeleton?: Record<string, any>
+  usable_mask_positions: number[]
+  mask_positions: Record<string, MaskPositionResult>
+  pending_fields: string[]
+  probe: {
+    probed_at: string
+    stream_cmd: string
+    usable: number[]
+    unavailable: number[]
+    detected: string[]
+  }
+  draft?: DraftRef
+}
+
+/** 连板逐位探测 mask 可用性，回填 ★ 字段（采集，非生成） */
+export const probeProfileBoard = (payload: ProfileProbeRequest) =>
+  api.post<ProfileProbeResponse>('/profiles/probe', payload, { timeout: 180000 })

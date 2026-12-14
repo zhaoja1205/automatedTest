@@ -5177,6 +5177,127 @@ async def validate_platform_profile(layer: str, name: str):
         raise HTTPException(status_code=404, detail=str(exc))
 
 
+# ---------------------------------------------------------------------------
+# Phase 3：配置生成与探测回填（只产出草稿，不覆盖正式 profile）
+# ---------------------------------------------------------------------------
+
+
+class ProfileGenerateRequest(BaseModel):
+    platform_path: str = Field("", description="板端/本地的 *_platform.json 路径")
+    platform: Optional[dict] = Field(None, description="直接传平台 JSON 内容")
+    name: str = Field("", description="草稿名，空则用 draft")
+    host: str = Field("", description="板卡 IP；空则留 ★ 占位")
+    workdir: str = Field("~/cbn")
+    layer: str = Field("boards", description="草稿落层：boards / projects")
+    case_files: List[str] = Field(default_factory=list, description="用例 Excel 路径")
+    save: bool = Field(True, description="是否写入 runtime/profiles/_drafts/")
+
+    model_config = {"extra": "ignore"}
+
+
+@router.post("/profiles/generate")
+async def generate_platform_profile(payload: ProfileGenerateRequest):
+    """平台 JSON → 板卡骨架 + 用例库 → criterion_mapping 草稿。"""
+    from app.core import profile_gen, test_profile
+
+    platform = payload.platform
+    if platform is None:
+        path = (payload.platform_path or "").strip()
+        if not path:
+            raise HTTPException(status_code=400, detail="需要 platform_path 或 platform 内容")
+        if not os.path.isfile(path):
+            raise HTTPException(status_code=404, detail=f"平台 JSON 不存在: {path}")
+        try:
+            with open(path, encoding="utf-8") as f:
+                platform = json.load(f)
+        except (OSError, json.JSONDecodeError) as exc:
+            raise HTTPException(status_code=400, detail=f"平台 JSON 读取失败：{exc}")
+    if not isinstance(platform, dict):
+        raise HTTPException(status_code=400, detail="平台 JSON 顶层必须是对象")
+
+    skeleton = profile_gen.generate_board_skeleton(
+        platform, name=payload.name, host=payload.host, workdir=payload.workdir)
+    criteria = profile_gen.generate_criterion_draft(
+        files=payload.case_files, defaults=test_profile.load_profile(""))
+
+    result = {
+        "skeleton": skeleton,
+        "criteria": criteria,
+        "pending_fields": skeleton.get("pending_fields", []),
+    }
+    if payload.save:
+        try:
+            result["draft"] = profile_gen.save_draft(
+                skeleton, layer=payload.layer, name=payload.name)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    return result
+
+
+class ProfileProbeRequest(BaseModel):
+    skeleton: Optional[dict] = Field(None, description="待回填的骨架；空则用 platform JSON 现生成")
+    platform_path: str = Field("")
+    stream_cmd: str = Field("", description="起流命令，含 -m 的 mask 组")
+    positions: List[int] = Field(default_factory=list, description="指定探测的位；空则取命令里点亮的位")
+    name: str = Field("")
+    save: bool = Field(True, description="是否把回填结果写入 _drafts/")
+
+    model_config = {"extra": "ignore"}
+
+
+@router.post("/profiles/probe")
+async def probe_platform_board(payload: ProfileProbeRequest, request: Request):
+    """连板上逐位探测 mask 可用性，回填骨架的 ★ 字段（采集，非生成）。"""
+    from app.core import probe_board, profile_gen
+
+    stream_cmd = (payload.stream_cmd or "").strip()
+    if not stream_cmd:
+        raise HTTPException(status_code=400, detail="需要起流命令 stream_cmd")
+
+    skeleton = payload.skeleton
+    if skeleton is None:
+        platform = {}
+        path = (payload.platform_path or "").strip()
+        if path and os.path.isfile(path):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    platform = json.load(f)
+            except (OSError, json.JSONDecodeError) as exc:
+                raise HTTPException(status_code=400, detail=f"平台 JSON 读取失败：{exc}")
+        skeleton = profile_gen.generate_board_skeleton(
+            platform if isinstance(platform, dict) else {},
+            name=payload.name,
+            host=((payload.skeleton or {}).get("board") or {}).get("host", ""),
+        )
+
+    board = (skeleton or {}).get("board") or {}
+    workdir = board.get("workdir") or "~/cbn"
+    session = request.state.session
+    try:
+        runner = probe_board.make_ssh_runner(session.ssh_config, workdir=workdir)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    try:
+        report = await asyncio.get_event_loop().run_in_executor(
+            None,
+            lambda: probe_board.build_probe_report(
+                skeleton, stream_cmd, runner, payload.positions or None),
+        )
+    finally:
+        manager = getattr(runner, "manager", None)
+        if manager is not None:
+            manager.disconnect()
+
+    if payload.save:
+        try:
+            report["draft"] = profile_gen.save_draft(
+                report, layer="boards", name=payload.name or (skeleton.get("name") or ""))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    return report
+
+
 @router.delete("/reports/{report_id}")
 async def delete_report_endpoint(report_id: str):
     """删除一个报告。"""

@@ -15,17 +15,23 @@ import {
   Alert, Button, Card, Empty, Input, Select, Space, Spin, Table, Tag, Tooltip, Typography, Upload, message,
 } from 'antd'
 import {
-  CheckCircleOutlined, CloseCircleOutlined, ImportOutlined, ReloadOutlined, SettingOutlined,
-  WarningOutlined,
+  CheckCircleOutlined, CloseCircleOutlined, ExperimentOutlined, FileAddOutlined, ImportOutlined,
+  ReloadOutlined, SettingOutlined, WarningOutlined,
 } from '@ant-design/icons'
-import { listProfiles, getProfile, resolveProfile, importBoardProfile, resolveCredentials } from '../api/profileApi'
+import {
+  listProfiles, getProfile, resolveProfile, importBoardProfile, resolveCredentials,
+  generateProfileDraft, probeProfileBoard,
+} from '../api/profileApi'
 import type {
-  BoardCredentials, CredentialSource, ProfileIssue, ProfileListResponse, ProfileValidation,
-  ProfileResolveResponse,
+  BoardCredentials, CredentialSource, ProfileGenerateResponse, ProfileIssue, ProfileListResponse,
+  ProfileProbeResponse, ProfileValidation, ProfileResolveResponse,
 } from '../api/profileApi'
 import { listTestProjects, type TestProjectSummary } from '../api/testProjectApi'
 
 const { Title, Paragraph, Text } = Typography
+
+/** 与 backend/app/core/profile_gen.py 的 PENDING_MARK 保持一致 */
+const PENDING_MARK = '<★需实测>'
 
 const LAYER_LABEL: Record<string, string> = {
   defaults: '默认层',
@@ -73,6 +79,15 @@ export default function PlatformConfigPage() {
   const [importing, setImporting] = useState(false)
   const [credentials, setCredentials] = useState<BoardCredentials>()
   const [credLoading, setCredLoading] = useState(false)
+
+  const [platformPath, setPlatformPath] = useState('')
+  const [draftName, setDraftName] = useState('')
+  const [boardHost, setBoardHost] = useState('')
+  const [streamCmd, setStreamCmd] = useState('')
+  const [generating, setGenerating] = useState(false)
+  const [probing, setProbing] = useState(false)
+  const [generateResult, setGenerateResult] = useState<ProfileGenerateResponse>()
+  const [probeResult, setProbeResult] = useState<ProfileProbeResponse>()
 
   const fileOptions = useMemo(() => {
     const opts: Array<{ value: string; label: string }> = []
@@ -170,6 +185,55 @@ export default function PlatformConfigPage() {
       }
     } finally {
       setImporting(false)
+    }
+  }
+
+  /** 平台 JSON → 骨架 + 判据草稿，只落 _drafts/ */
+  const handleGenerate = async () => {
+    if (!platformPath.trim() && !streamCmd.trim()) {
+      message.warning('请填写平台 JSON 路径')
+      return
+    }
+    setGenerating(true)
+    try {
+      const res = await generateProfileDraft({
+        platform_path: platformPath.trim(),
+        name: draftName.trim(),
+        host: boardHost.trim(),
+      })
+      setGenerateResult(res.data)
+      message.success(`已生成草稿：${res.data.draft?.path || '（未落盘）'}`)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '生成草稿失败')
+    } finally {
+      setGenerating(false)
+    }
+  }
+
+  /** 连板逐位探测，回填 ★ 字段 */
+  const handleProbe = async () => {
+    if (!streamCmd.trim()) {
+      message.warning('请填写起流命令（含 -m 的 mask 组）')
+      return
+    }
+    setProbing(true)
+    try {
+      const res = await probeProfileBoard({
+        skeleton: generateResult?.skeleton,
+        platform_path: platformPath.trim(),
+        name: draftName.trim(),
+        stream_cmd: streamCmd.trim(),
+      })
+      setProbeResult(res.data)
+      const usable = res.data.usable_mask_positions
+      if (usable.length > 0) message.success(`可用位：${usable.join('、')}`)
+      else message.warning('没有探测到可用位，请看每位的原因')
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '探测失败')
+    } finally {
+      setProbing(false)
     }
   }
 
@@ -481,6 +545,115 @@ export default function PlatformConfigPage() {
             </Space>
           )}
         </Spin>
+      </Card>
+
+      <Card
+        title="生成草稿与探测回填"
+        size="small"
+        style={{ marginTop: 16 }}
+        extra={
+          <Space>
+            <Button
+              type="primary"
+              icon={<FileAddOutlined />}
+              loading={generating}
+              onClick={handleGenerate}
+            >
+              生成草稿
+            </Button>
+            <Button
+              icon={<ExperimentOutlined />}
+              loading={probing}
+              onClick={handleProbe}
+            >
+              探测回填
+            </Button>
+          </Space>
+        }
+      >
+        <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+          生成只做确定性部分（连接、组件型号、判据类型）；哪些 mask 位真能起流必须实测，
+          草稿里一律留 <Text code>{PENDING_MARK}</Text> 占位。产物写入
+          <Text code>backend/runtime/profiles/_drafts/</Text>
+          ，同名不覆盖，人工确认后再移入正式层。
+        </Paragraph>
+
+        <Space direction="vertical" style={{ width: '100%' }} size={12}>
+          <Space wrap size={8}>
+            <Input
+              style={{ width: 420 }}
+              placeholder="平台 JSON 路径（*_platform.json）"
+              value={platformPath}
+              onChange={(e) => setPlatformPath(e.target.value)}
+            />
+            <Input
+              style={{ width: 180 }}
+              placeholder="草稿名"
+              value={draftName}
+              onChange={(e) => setDraftName(e.target.value)}
+            />
+            <Input
+              style={{ width: 160 }}
+              placeholder="板卡 IP（可空）"
+              value={boardHost}
+              onChange={(e) => setBoardHost(e.target.value)}
+            />
+          </Space>
+          <Input
+            style={{ width: '100%', maxWidth: 720 }}
+            placeholder='起流命令，含 mask 组，例如 -c test -m "0x0001 0 0x0010 0" -p 4'
+            value={streamCmd}
+            onChange={(e) => setStreamCmd(e.target.value)}
+          />
+
+          {generateResult && (
+            <Alert
+              type="info"
+              showIcon
+              message={`已生成草稿：${generateResult.draft?.path || '（未落盘）'}`}
+              description={
+                <Space direction="vertical" size={4}>
+                  <span>
+                    组件：解串器 <Text code>{generateResult.skeleton?.components?.deserializer || '—'}</Text>
+                    ，串行器 <Text code>{generateResult.skeleton?.components?.serializer || '—'}</Text>
+                  </span>
+                  <span>
+                    待实测字段：{generateResult.pending_fields.length > 0
+                      ? generateResult.pending_fields.map((f) => <Tag key={f}>{f}</Tag>)
+                      : <Text type="secondary">无</Text>}
+                  </span>
+                  <span>
+                    判据：{Object.keys(generateResult.criteria?.criterion_mapping || {}).join('、') || '—'}
+                    （用例 {generateResult.criteria?.total_cases ?? 0} 条）
+                  </span>
+                  {generateResult.criteria?.warnings?.map((w) => (
+                    <Text key={w} type="warning">{w}</Text>
+                  ))}
+                </Space>
+              }
+            />
+          )}
+
+          {probeResult && (
+            <Alert
+              type={probeResult.usable_mask_positions.length > 0 ? 'success' : 'warning'}
+              showIcon
+              message={`探测完成（${probeResult.probe.probed_at}）：可用位 ${probeResult.usable_mask_positions.join('、') || '无'}`}
+              description={
+                <Space direction="vertical" size={4}>
+                  <span>
+                    {Object.entries(probeResult.mask_positions).map(([pos, r]) => (
+                      <Tag key={pos} color={r.status === 'usable' ? 'green' : 'red'}>
+                        第 {pos} 位 {r.status === 'usable' ? '可用' : r.note}
+                      </Tag>
+                    ))}
+                  </span>
+                  {probeResult.draft && <Text code>{probeResult.draft.path}</Text>}
+                </Space>
+              }
+            />
+          )}
+        </Space>
       </Card>
     </div>
   )
