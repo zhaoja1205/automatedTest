@@ -205,6 +205,9 @@ class WorkspaceConfig(BaseModel):
     # 完整日志图片在 Excel 中的缩放比例（%）：按 Excel 单行行高上限的比例缩小，
     # 100 表示填满单元格高度，数值越小图片越矮，正文字号也随之变小
     log_image_full_text_scale: int = 100
+    # 文字版日志文本框的宽度（px）：日志全放进备注单元格的文本框里，
+    # 字号按宽度与行数自适应，文本框宽度决定每行能放多少字符
+    log_text_box_width: int = 360
     # 「备注」列图片排版：距单元格四周的留白、同一单元格内多图之间的间距（px）
     remark_image_padding: int = 12           # 上下左右留白（px）
     remark_image_gap: int = 16               # 多张图片之间的间距（px）

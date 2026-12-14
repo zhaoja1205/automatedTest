@@ -246,9 +246,23 @@ export default function WorkspaceConfigPage() {
                       </div>
                     </>
                   ) : (
-                    <div style={{ color: '#888', fontSize: 12, marginBottom: 8 }}>
-                      备注列将直接写入日志文字，不生成图片。
-                    </div>
+                    <>
+                      <Form.Item
+                        name="log_text_box_width"
+                        initialValue={360}
+                        label="文本框宽度 (px)"
+                        style={{ marginBottom: 8 }}
+                        extra={
+                          '日志完整写入「备注」单元格里的文本框（不再占用单元格文本），字号按宽度与日志行数自适应；'
+                          + '日志很长时字号自动缩小，可拖动文本框查看全部内容。'
+                        }
+                      >
+                        <InputNumber min={160} max={800} step={20} style={{ width: '100%' }} />
+                      </Form.Item>
+                      <div style={{ color: '#888', fontSize: 12, marginBottom: 8 }}>
+                        备注列将创建一个文本框，把执行日志全文放进去，不生成图片。
+                      </div>
+                    </>
                   )}
                 </Form.Item>
               </>

@@ -2405,13 +2405,17 @@ async def download_results(
 
         target_cases = [tc for tc in handler.test_cases if _case_in_scope(tc)]
         case_total = len(target_cases)
-        phase_count = (1 if log_mode == "image" else 0) + (1 if image_base else 0)
+        # 日志阶段在两种模式下都会执行（图片 / 文本框），各自推送进度
+        phase_count = 1 + (1 if image_base else 0)
         grand_total = max(1, case_total * phase_count)
 
         if log_mode == "image":
-            # 先清掉上次嵌入的旧图片，再放日志图片与用例截图，避免叠加；
-            # 只覆盖选中用例时，其它用例备注里的旧图片保持原样
+            # 先清掉上次嵌入的旧图片与文字日志文本框，再放日志图片与用例截图，
+            # 避免叠加；只覆盖选中用例时，其它用例备注里的旧内容保持原样
             handler.clear_result_images(
+                selected_sheets or None, selected_case_keys or None,
+            )
+            handler.clear_log_text_boxes(
                 selected_sheets or None, selected_case_keys or None,
             )
             # 「BUG」列已不再写证据行，图片高亮所需的证据从会话状态取
@@ -2459,9 +2463,26 @@ async def download_results(
                 ),
             )
         else:
-            # 文字版日志：移除旧日志图片，保留备注列中的日志文字
+            # 文字版日志：在「备注」单元格里创建文本框，放入完整日志。
+            # 先清掉上次嵌入的日志图片，再把文本移进文本框（单元格不再保留
+            # 那串日志文字，避免同一份日志显示两遍）。
             handler.clear_result_images(
                 selected_sheets or None, selected_case_keys or None,
+            )
+            handler.embed_log_text_boxes(
+                width=_workspace_int("log_text_box_width", 360, 160, 800),
+                pad=remark_pad,
+                sheet_names=selected_sheets or None,
+                case_keys=selected_case_keys or None,
+                progress_callback=lambda current, total, case_id: _notify_progress(
+                    current,
+                    grand_total,
+                    case_id,
+                    message="正在写入日志文本框",
+                    phase="log",
+                    case_current=current,
+                    case_total=total,
+                ),
             )
 
         if image_base:
@@ -2480,7 +2501,7 @@ async def download_results(
                         f"{sc.get('row_number', '')}:{sc.get('case_id', '')}"
                     ))
                 )
-            image_offset = case_total if log_mode == "image" else 0
+            image_offset = case_total
             handler.embed_case_images(
                 image_base,
                 start_offsets=log_offsets,

@@ -890,6 +890,12 @@ class ExcelHandler:
         self.bug_sheet_name: str = ""
         self._buglist_header_row: int = 0
         self._buglist_col_map: Dict[str, int] = {}
+        # 文字版日志（文本框）：openpyxl 保存会丢掉形状，因此把「该单元格
+        # 应有的文本框」记在内存里，每次 save() 后重新写进 xlsx 包。
+        # 键为 ``(Sheet, 行, 列)``；``xml`` 表示读盘时保留下来的原始片段。
+        self._log_text_boxes: Dict[tuple, Dict[str, Any]] = {}
+        # 需要移除日志文本框的单元格（改为图片模式 / 备注文字被改写时）
+        self._text_boxes_clear: set = set()
 
     @classmethod
     def _cell_text(cls, ws, row: int, col: int) -> str:
@@ -1077,6 +1083,9 @@ class ExcelHandler:
             self.file_path, data_only=False, read_only=False
         )
         self.test_cases = []
+        # 换文件 / 重新打开时丢弃上一步的文本框状态，避免把旧位置写进新工作簿
+        self._log_text_boxes = {}
+        self._text_boxes_clear = set()
 
         # 加载时是否把历史「判断依据」表头改成了「BUG」
         self.bug_header_renamed = False
@@ -1162,9 +1171,52 @@ class ExcelHandler:
         except Exception:
             pass  # 统计公式修复失败不影响用例解析
 
+        # 文字版日志以文本框形式写入「备注」列，openpyxl 读盘时会丢弃形状，
+        # 这里直接从包内 drawing 部件把日志读回备注，避免重新上传后再下载
+        # 丢掉日志（也保证前端 / 重新判定仍能看到上次的完整日志）。
+        try:
+            self._restore_log_text_boxes()
+        except Exception:
+            pass  # 恢复失败按「没有日志」处理，不影响用例解析
+
         # 同步解析 BugList统计 页（不存在时返回空列表）
         self.load_bug_list()
         return self.test_cases
+
+    def _restore_log_text_boxes(self) -> int:
+        """把工作簿里日志文本框的内容写回用例备注，返回恢复的用例数。"""
+        from app.core.excel_textbox import anchor_text, read_text_boxes
+
+        boxes = read_text_boxes(self.file_path or "", with_xml=True)
+        if not boxes:
+            return 0
+        # openpyxl 保存时会丢弃形状：先把原始文本框片段记下来，保存后再原样
+        # 写回，避免「只导出部分用例」时其它用例的日志文本框被清掉。
+        offsets = {
+            (tc.source_sheet or "", tc.row_number,
+             self._result_col_for(tc).get('remarks')
+             or self.RESULT_COLUMN_MAP['remarks']): tc
+            for tc in self.test_cases
+        }
+        restored = 0
+        for (sheet, row, col), raw in boxes.items():
+            # 文本框只保留在已知用例行上，其它位置的形状不接管
+            if (sheet, row, col) not in offsets:
+                continue
+            if not str(raw).lstrip().startswith("<oneCellAnchor"):
+                continue
+            self._log_text_boxes[(sheet, row, col)] = {
+                "sheet": sheet, "row": row, "col": col, "xml": raw,
+            }
+            tc = offsets[(sheet, row, col)]
+            if (tc.remarks or "").strip():
+                continue
+            text = anchor_text(raw)
+            if not text.strip():
+                continue
+            tc.remarks = "--- 执行日志 ---\n" + text
+            restored += 1
+        return restored
 
     def _get_cell_value(self, ws, row: int, col: int) -> str:
         """读取单元格原始值并转为字符串"""
@@ -1195,7 +1247,7 @@ class ExcelHandler:
             ws.cell(row=tc.row_number, column=col).value = text
             tc.test_steps = text
             if save:
-                self.workbook.save(self.file_path)
+                self.save(self.file_path)
             return True
         return False
 
@@ -1224,7 +1276,7 @@ class ExcelHandler:
             tc.expected_result = text
             tc.expected_keywords = self._parse_expected_keywords(text)
             if save:
-                self.workbook.save(self.file_path)
+                self.save(self.file_path)
             return True
         return False
 
@@ -1312,7 +1364,7 @@ class ExcelHandler:
 
         saved = False
         if changed_cells > 0:
-            self.workbook.save(output_path or self.file_path)
+            self.save(output_path or self.file_path)
             saved = True
 
         return {
@@ -1420,8 +1472,11 @@ class ExcelHandler:
             ws = self._worksheet_for_case(tc)
             ws.cell(row=tc.row_number, column=col).value = text
             tc.remarks = text
+            # 备注文字已更新：该单元格上的旧日志文本框不再代表最新内容
+            self._text_boxes_clear.add(
+                (tc.source_sheet or "", tc.row_number, col))
             if save:
-                self.workbook.save(self.file_path)
+                self.save(self.file_path)
             return True
         return False
 
@@ -1460,7 +1515,7 @@ class ExcelHandler:
                     start_color=color, end_color=color, fill_type='solid'
                 )
             if save:
-                self.workbook.save(self.file_path)
+                self.save(self.file_path)
             return True
         return False
 
@@ -1488,7 +1543,7 @@ class ExcelHandler:
             ws.cell(row=tc.row_number, column=col).value = text or None
             tc.judgment = text
             if save:
-                self.workbook.save(self.file_path)
+                self.save(self.file_path)
             return True
         return False
 
@@ -1516,7 +1571,7 @@ class ExcelHandler:
             ws.cell(row=tc.row_number, column=col).value = text
             tc.tester = text
             if save:
-                self.workbook.save(self.file_path)
+                self.save(self.file_path)
             return True
         return False
 
@@ -1546,7 +1601,7 @@ class ExcelHandler:
             ws.cell(row=tc.row_number, column=col).value = text
             tc.test_date = text
             if save:
-                self.workbook.save(self.file_path)
+                self.save(self.file_path)
             return True
         return False
 
@@ -1652,6 +1707,10 @@ class ExcelHandler:
                 remark = build_log_remark_from_case(tc, include_log=include_log)
                 if remark or tc.status.upper() != "NT":
                     ws.cell(row=row, column=rcm['remarks']).value = _sanitize_cell_value(remark) or None
+                    # 备注内容已重写：该单元格上若残留下载时写入的日志文本框，
+                    # 会与单元格文字重复，保存时一并移除
+                    self._text_boxes_clear.add(
+                        (tc.source_sheet or "", row, rcm['remarks']))
 
                 if tc.test_version:
                     ws.cell(row=row, column=rcm['test_version']).value = tc.test_version
@@ -1684,9 +1743,8 @@ class ExcelHandler:
                     tc.expected_result
                 )
 
-        save_path = output_path or self.file_path
-        self.workbook.save(save_path)
-        return save_path
+        self.save(output_path or self.file_path)
+        return output_path or self.file_path
 
     def _worksheet_for_case(self, tc: TestCase):
         """按用例来源 Sheet 找到对应工作表（找不到时回退功能测试表）"""
@@ -1731,6 +1789,162 @@ class ExcelHandler:
         if removed:
             ws._images = keep
         return removed
+
+    def clear_log_text_boxes(
+        self, sheet_names: Optional[List[str]] = None,
+        case_keys: Optional[set] = None,
+    ) -> int:
+        """清除这些用例「备注」列上的日志文本框，返回清除的单元格数。
+
+        文字版日志以文本框形式写在备注列；改为图片模式或重新渲染前必须清掉，
+        否则新旧内容会叠在一起。openpyxl 读盘时会丢弃形状，因此这里只登记
+        待清除的单元格，实际改写 xlsx 包在 ``save()`` 之后进行
+        （见 ``app.core.excel_textbox``）。
+        """
+        count = 0
+        for tc in self.test_cases:
+            if tc.row_number <= 0:
+                continue
+            if sheet_names and (tc.source_sheet or "") not in sheet_names:
+                continue
+            if case_keys:
+                key = tc.case_key or (
+                    f"{tc.source_sheet}:{tc.row_number}:{tc.case_id}"
+                )
+                if key not in case_keys:
+                    continue
+            col = self._result_col_for(tc).get('remarks') or (
+                self.RESULT_COLUMN_MAP['remarks'])
+            key = (tc.source_sheet or "", tc.row_number, col)
+            self._text_boxes_clear.add(key)
+            self._log_text_boxes.pop(key, None)
+            count += 1
+        return count
+
+    def embed_log_text_boxes(
+        self, width: int = 360, pad: Optional[int] = None,
+        sheet_names: Optional[List[str]] = None,
+        case_keys: Optional[set] = None,
+        progress_callback: Optional[
+            Callable[[int, int, str], None]
+        ] = None,
+    ) -> int:
+        """把每条用例的执行日志完整放进「备注」列的文本框，返回文本框数量。
+
+        文字版日志不再占用单元格文本（Excel 单元格上限 32767 字符，且行高
+        有限看不了几行），而是在备注单元格里创建一个浮动文本框，把完整日志
+        （多终端时按 ``===== 终端 =====`` 分段）全部写入；字号按日志行数与
+        ``width`` 自适应缩小，文本框高度不超过 Excel 行高上限，超出时日志
+        仍完整保存在文件里，放大文本框即可查看。
+
+        openpyxl 无法生成形状，文本框在 ``save()`` 之后写入 xlsx 包（见
+        ``app.core.excel_textbox``）；同一单元格的旧文本框会被替换。
+        ``sheet_names`` / ``case_keys`` 非空时只处理这些用例表 / 用例，
+        其余单元格保持原样。
+        """
+        if not self.workbook:
+            return 0
+
+        try:
+            from openpyxl.utils import get_column_letter
+
+            from app.core.excel_textbox import (
+                plan_text_box,
+                sanitize_text,
+                truncate_text,
+            )
+            from app.core.log_image import read_terminal_logs
+            from app.core.remarks import strip_log_section
+            from app.core.terminal_log import format_terminal_log
+        except Exception:
+            return 0
+
+        pad = self.REMARK_IMAGE_PAD if pad is None else max(0, int(pad))
+        max_height = max(60, self._EXCEL_MAX_CELL_PX - 2 * pad)
+
+        targets = [
+            tc for tc in self.test_cases
+            if tc.row_number > 0
+            and (not sheet_names or (tc.source_sheet or "") in sheet_names)
+            and (
+                not case_keys
+                or (tc.case_key or (
+                    f"{tc.source_sheet}:{tc.row_number}:{tc.case_id}"
+                )) in case_keys
+            )
+        ]
+        total = len(targets)
+        count = 0
+        for index, tc in enumerate(targets, 1):
+            if progress_callback:
+                try:
+                    progress_callback(index, total, tc.case_id or "")
+                except Exception:
+                    # 进度推送只是辅助信息，失败不影响导出
+                    pass
+
+            ws = self._worksheet_for_case(tc)
+            rcm = self._result_col_for(tc)
+            col = rcm.get('remarks') or self.RESULT_COLUMN_MAP['remarks']
+            row = tc.row_number
+
+            # 文字版日志不保留旧图片（图片模式 / 旧版本残留）
+            self._remove_images_at_cell(ws, col, row)
+
+            text = ""
+            terminals = read_terminal_logs(tc.log_file or "")
+            if terminals:
+                text = format_terminal_log(terminals)
+            if not text.strip():
+                text = extract_log_section(tc.remarks)
+            if not text.strip() and tc.log_file:
+                text = read_log_content(tc.log_file)
+            if not text.strip():
+                continue
+            # Excel 文本框单框最多 32767 个字符：先截断再排版字号，
+            # 免得按完整长度算出的字号在截断后显得过小
+            text = truncate_text(sanitize_text(text))
+
+            # 备注单元格里的日志文字移进文本框，避免同一份日志显示两遍
+            cell = ws.cell(row=row, column=col)
+            if isinstance(cell.value, str) and "--- 执行日志 ---" in cell.value:
+                cell.value = strip_log_section(cell.value) or None
+
+            font_pt, box_w, box_h = plan_text_box(text, width, max_height)
+            sheet = tc.source_sheet or ""
+            # 本次重写该单元格：撤销之前「待清除」的标记
+            self._text_boxes_clear.discard((sheet, row, col))
+            self._log_text_boxes[(sheet, row, col)] = {
+                "sheet": sheet,
+                "col": col,
+                "row": row,
+                "x_px": pad,
+                "y_px": pad,
+                "width_px": box_w,
+                "height_px": box_h,
+                "text": text,
+                "font_pt": font_pt,
+            }
+            count += 1
+
+            # 列宽 / 行高按文本框尺寸放大（Excel 宽度单位约 7px/字符，
+            # 行高 1px ≈ 0.75 磅，额外留 2 磅余量）；只放大不缩小，
+            # 避免下载副本把用户手工调整过的行列尺寸变小。
+            letter = get_column_letter(col)
+            target_width = min(
+                self.EXCEL_MAX_COLUMN_WIDTH_CHARS,
+                max(20, -(-(box_w + 2 * pad) // 7)),
+            )
+            if (ws.column_dimensions[letter].width or 0) < target_width:
+                ws.column_dimensions[letter].width = target_width
+
+            needed = (box_h + 2 * pad) * 0.75 + 2
+            current = ws.row_dimensions[row].height
+            if (current or 0) < needed:
+                ws.row_dimensions[row].height = min(
+                    self.EXCEL_MAX_ROW_HEIGHT_PT, needed)
+
+        return count
 
     def clear_result_images(
         self, sheet_names: Optional[List[str]] = None,
@@ -2332,13 +2546,32 @@ class ExcelHandler:
                 if id(img) in before_ids
             ]
 
+            # 0) 文字版日志的文本框占单元格顶部：截图改排在文本框下方。
+            #    两者合计超过行高上限时先压缩文本框（字号随之缩小），
+            #    尽量保住截图的显示尺寸。
+            box = self._log_text_boxes.get((tc.source_sheet or "", row, col))
+            y_base = pad
+            if box and float(box.get("height_px") or 0) > 0:
+                from app.core.excel_textbox import plan_text_box
+
+                box_h = float(box["height_px"])
+                max_box_h = self._EXCEL_MAX_CELL_PX * 0.6 - pad
+                if box_h > max_box_h:
+                    font_pt, _box_w, box_h = plan_text_box(
+                        str(box.get("text") or ""),
+                        int(box.get("width_px") or 300), int(max_box_h),
+                    )
+                    box["height_px"] = box_h
+                    box["font_pt"] = font_pt
+                y_base = pad + box_h + gap
+
             # 1) 截图先按原尺寸横向排布（超出 Excel 列宽上限时等比缩小）
             row_w, case_h = self._layout_horizontal_images(
-                case_images, pad, gap, pad, self._EXCEL_MAX_CELL_W_PX)
+                case_images, pad, gap, y_base, self._EXCEL_MAX_CELL_W_PX)
 
             # 2) 上方日志图片纵向堆叠；高度不够时优先压缩日志图片，
             #    尽量保持 yuv 截图的显示尺寸
-            y_top = pad
+            y_top = y_base
             if upper_images:
                 max_bottom = self._EXCEL_MAX_CELL_PX - pad - gap - case_h
                 _upper_w, upper_bottom = self._layout_vertical_images(
@@ -2472,12 +2705,49 @@ class ExcelHandler:
         return count
 
     def save(self, output_path: str = None) -> str:
-        """保存已加载的工作簿（默认覆盖源文件）"""
+        """保存已加载的工作簿（默认覆盖源文件）。
+
+        文字版日志的文本框由 openpyxl 之外的代码写入：保存完成后把待写入的
+        文框注入 xlsx 包（``_log_text_boxes``），并把读盘时保留的其它文本框
+        原样写回（openpyxl 保存会丢掉所有形状）。
+        """
         if not self.workbook:
             raise ValueError("未加载 Excel 文件")
         save_path = output_path or self.file_path
         self.workbook.save(save_path)
+        self._apply_log_text_boxes(save_path)
         return save_path
+
+    def _apply_log_text_boxes(self, save_path: str) -> int:
+        """保存后把日志文本框写进 xlsx 包，返回处理的文本框数量。"""
+        try:
+            from app.core.excel_textbox import (
+                inject_text_boxes,
+                remove_text_boxes,
+            )
+        except Exception:
+            return 0
+
+        # 已标记清除的单元格不再注入
+        for key in list(self._log_text_boxes):
+            if key in self._text_boxes_clear:
+                self._log_text_boxes.pop(key, None)
+
+        specs: List[Dict[str, Any]] = list(self._log_text_boxes.values())
+        # 没有待写入文本框的表，需要单独清掉标记的单元格
+        spec_sheets = {str(spec.get("sheet") or "") for spec in specs}
+        leftover: Dict[str, List[Tuple[int, int]]] = {}
+        for sheet, row, col in self._text_boxes_clear:
+            if sheet in spec_sheets:
+                continue  # inject 重建该表时会一并清掉旧框
+            leftover.setdefault(sheet, []).append((col, row))
+
+        removed = remove_text_boxes(save_path, cells=leftover) if leftover else 0
+        if not specs:
+            return removed
+        # inject 会先清掉包内全部旧日志文本框再按 specs 重建，
+        # 因此「重新上传后再下载」不会叠加
+        return inject_text_boxes(save_path, specs) or removed
 
     def get_statistics(self, test_cases: List[TestCase] = None) -> Dict[str, int]:
         """统计用例数量"""
