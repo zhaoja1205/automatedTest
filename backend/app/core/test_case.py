@@ -30,6 +30,14 @@ class TestResult:
     ai_reason: str = ""
     ai_evidence: List[str] = field(default_factory=list)
 
+    # --- 硬件匹配 / 未决语义（Phase 2）---
+    # hardware_match: match / mismatch / unknown；mismatch 照跑但最终状态强制 HwMismatch
+    hardware_match: str = ""
+    hardware_reason: str = ""
+    hardware_suggestions: List[str] = field(default_factory=list)
+    # 用例本身无法执行的原因（空 = 可执行）；非空时状态为 Unresolved
+    unresolved_reason: str = ""
+
     @property
     def duration(self) -> float:
         if self.start_time and self.end_time:
@@ -52,6 +60,10 @@ class TestResult:
             "ai_confidence": self.ai_confidence,
             "ai_reason": self.ai_reason,
             "ai_evidence": self.ai_evidence,
+            "hardware_match": self.hardware_match,
+            "hardware_reason": self.hardware_reason,
+            "hardware_suggestions": self.hardware_suggestions,
+            "unresolved_reason": self.unresolved_reason,
             "duration": self.duration,
         }
 
@@ -109,6 +121,14 @@ class TestCase:
     bug_description: str = ""
     bug_severity: str = ""
 
+    # --- 硬件匹配 / 未决语义（Phase 2） ---
+    # hardware_match: match / mismatch / unknown；mismatch 照跑但最终状态强制 HwMismatch
+    hardware_match: str = ""
+    hardware_reason: str = ""
+    hardware_suggestions: List[str] = field(default_factory=list)
+    # 用例本身无法执行的原因（空 = 可执行）；非空时状态为 Unresolved
+    unresolved_reason: str = ""
+
     # --- 派生 ---
     expected_keywords: List[str] = field(default_factory=list)
 
@@ -155,6 +175,10 @@ class TestCase:
             "manual_evidence_mode": self.manual_evidence_mode,
             "bug_description": self.bug_description,
             "bug_severity": self.bug_severity,
+            "hardware_match": self.hardware_match,
+            "hardware_reason": self.hardware_reason,
+            "hardware_suggestions": self.hardware_suggestions,
+            "unresolved_reason": self.unresolved_reason,
         }
 
 

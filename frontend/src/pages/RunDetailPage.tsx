@@ -14,6 +14,7 @@ import {
   Spin,
   message,
   Descriptions,
+  Select,
 } from 'antd'
 import {
   ArrowLeftOutlined,
@@ -64,6 +65,7 @@ export default function RunDetailPage() {
   const [loading, setLoading] = useState(true)
   const [logResult, setLogResult] = useState<RunResult | null>(null)
   const [imageResult, setImageResult] = useState<RunResult | null>(null)
+  const [statusFilter, setStatusFilter] = useState<string[]>([])
 
   async function loadDetail() {
     if (!runId) return
@@ -99,7 +101,34 @@ export default function RunDetailPage() {
     failed: '#de350b',
   }
 
+  const statusColorMap: Record<string, string> = {
+    pass: '#36b37e',
+    fail: '#de350b',
+    nt: '#999999',
+    block: '#ff8b00',
+    review: '#2f54eb',
+    // 内部细粒度状态：导出 Excel 时分别映射为 BLOCK / NT
+    hwmismatch: '#b37feb',
+    unresolved: '#bfbfbf',
+    finished: '#36b37e',
+    stopped: '#ff8b00',
+    failed: '#de350b',
+  }
+
   const runStatusLabelMap: Record<string, string> = {
+    finished: '已完成',
+    stopped: '已停止',
+    failed: '失败',
+  }
+
+  const statusLabelMap: Record<string, string> = {
+    pass: '通过',
+    fail: '失败',
+    nt: 'NT',
+    block: '阻塞',
+    review: 'Review',
+    hwmismatch: '硬件不匹配',
+    unresolved: '未决',
     finished: '已完成',
     stopped: '已停止',
     failed: '失败',
@@ -119,6 +148,14 @@ export default function RunDetailPage() {
   const runStatus = run?.status?.toLowerCase()
   const runStatusColor = runStatusColorMap[runStatus ?? ''] || '#999999'
   const runStatusLabel = runStatusLabelMap[runStatus ?? ''] || run?.status || '-'
+
+  const statusFilterOptions = Object.entries(statusLabelMap)
+    .filter(([key]) => !['finished', 'stopped', 'failed'].includes(key))
+    .map(([value, label]) => ({ value, label }))
+
+  const filteredResults = statusFilter.length === 0
+    ? results
+    : results.filter((r) => statusFilter.includes((r.status || '').toLowerCase()))
 
   const total = run?.total_count ?? 0
   const pass = run?.pass_count ?? 0
@@ -217,15 +254,22 @@ export default function RunDetailPage() {
                       aiStatus === 'fail' ? '#de350b' :
                       aiStatus.includes('review') ? '#2f54eb' : undefined
         const hasLog = !!(parsed.valid ? parsed.logText : extractLogText(record.remarks)) || !!record.log_file
+        // 硬件不匹配 / 未决：结论不算数，实际结果栏展示细粒度原因
+        const internalStatus = (record.status || '').toLowerCase()
+        const internalNote = internalStatus === 'hwmismatch'
+          ? record.actual_result || '硬件与本板不匹配，结论不计入统计（导出为 BLOCK）'
+          : internalStatus === 'unresolved'
+            ? record.actual_result || '用例内容未完成，未执行（导出为 NT）'
+            : ''
 
         return (
           <Space size={4} align="start" className="case-cell-content">
             <div className="case-cell-scroll" style={{ flex: 1, minWidth: 0 }}>
               <Tooltip
                 title={
-                  parsed.valid || record.remarks ? (
+                  internalNote || parsed.valid || record.remarks ? (
                     <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxWidth: 560, fontSize: 12 }}>
-                      {resultText}
+                      {internalNote || resultText}
                     </pre>
                   ) : '暂无备注'
                 }
@@ -233,7 +277,9 @@ export default function RunDetailPage() {
                 overlayStyle={{ maxWidth: 600 }}
                 overlayInnerStyle={{ whiteSpace: 'pre-wrap' }}
               >
-                <span style={{ color, whiteSpace: 'pre-wrap' }}>{resultText}</span>
+                <span style={{ color: internalNote ? statusColorMap[internalStatus] : color, whiteSpace: 'pre-wrap' }}>
+                  {internalNote || resultText}
+                </span>
               </Tooltip>
             </div>
             <Tooltip title={hasLog ? '查看执行日志' : '暂无执行日志'}>
@@ -381,11 +427,28 @@ export default function RunDetailPage() {
 
           {/* Results Table —— 样式与「测试界面」的用例表格保持一致 */}
           <Card title="用例执行结果" className="case-table">
+            <div style={{ marginBottom: 12 }}>
+              <Space wrap>
+                <Typography.Text type="secondary">按状态筛选：</Typography.Text>
+                <Select
+                  mode="multiple"
+                  allowClear
+                  style={{ minWidth: 280 }}
+                  placeholder="全部用例"
+                  value={statusFilter}
+                  onChange={(values: string[]) => setStatusFilter(values)}
+                  options={statusFilterOptions}
+                />
+                <Typography.Text type="secondary">
+                  共 {results.length} 条，当前 {filteredResults.length} 条
+                </Typography.Text>
+              </Space>
+            </div>
             <Table
               rowKey={(record: RunResult) => record.case_key || record.case_id}
               size="small"
               columns={columns}
-              dataSource={results}
+              dataSource={filteredResults}
               scroll={{ x: 1200 }}
               pagination={{
                 pageSize: 50,

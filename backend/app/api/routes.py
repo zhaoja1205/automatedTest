@@ -1978,21 +1978,26 @@ async def _run_execution(session):
             ai_svc = _get_ai_service(session)
         except Exception:
             pass
-        # 项目外壳里的 profile（可为空，空则用 defaults）
+        # 项目外壳里的 profile / board（可为空，空则用 defaults）
         profile_path = ""
+        board_path = ""
         project_id = getattr(session, "project_id", "") or ""
         if project_id:
             try:
                 from app.core import creator_store
                 proj = creator_store.get_project(project_id) or {}
-                profile_path = (proj.get("test") or {}).get("profile", "") or ""
+                test_block = proj.get("test") or {}
+                profile_path = test_block.get("profile", "") or ""
+                board_path = test_block.get("board", "") or ""
             except Exception:
                 profile_path = ""
+                board_path = ""
         executor = ExecutorAdapter(
             ssh, manager, workspace=workspace, log_dir=log_dir,
             ai_service=ai_svc,
             ai_parsed_steps=getattr(session, 'ai_parsed_steps', None),
             profile=profile_path,
+            board=board_path,
         )
         session.executor = executor
 
@@ -2343,13 +2348,14 @@ def _build_statistics_data(session, handler) -> dict:
             return "pass"
         if raw == "FAIL":
             return "fail"
-        if raw == "BLOCK":
+        if raw in ("BLOCK", "HWMISMATCH"):
+            # 硬件不匹配结论不算数，按阻塞计入，不占用 Fail
             return "block"
         if raw == "NA":
             return "na"
         if raw == "REVIEW":
             return "review"
-        # 其它未知状态按未执行处理，避免虚增执行数
+        # Unresolved 与其它未知状态按未执行处理，避免虚增执行数
         return "nt"
 
     def _field(case, key, default=""):
