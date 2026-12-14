@@ -89,6 +89,8 @@ export interface WorkspaceConfig {
   /** 完整日志图片在 Excel 中的缩放比例（%），100 为填满单元格高度 */
   log_image_full_text_scale: number
   log_text_box_width: number
+  /** 「备注」列日志最多显示的行数，超出时从后往前截取；0 表示不限制 */
+  log_remark_max_lines: number
   /** 「备注」列图片四周留白（px） */
   remark_image_padding: number
   /** 「备注」列同一单元格内多张图片之间的间距（px） */

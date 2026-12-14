@@ -197,6 +197,41 @@ def test_partial_export_keeps_other_textboxes(tmp_path):
     assert set(boxes) == {("功能测试", 15, 13), ("功能测试", 16, 13)}
 
 
+def test_text_mode_limits_log_lines_from_tail(tmp_path):
+    """「备注最大日志行数」只保留末尾若干行，并在开头标注省略行数。"""
+    path = _build_workbook(tmp_path / "case.xlsx", rows=(15,))
+    long_log = "\n".join("第 %04d 行输出" % i for i in range(1, 301))
+    handler = ExcelHandler()
+    handler.load(path)
+    handler.update_remarks(f"功能测试:15:FT_001",
+                           LOG_MARKER + "\n" + long_log, save=False)
+    assert handler.embed_log_text_boxes(width=320, max_lines=50) == 1
+    handler.save(str(path))
+
+    text = excel_textbox.read_text_boxes(str(path))[("功能测试", 15, 13)]
+    assert "第 0300 行输出" in text          # 最近输出保留
+    assert "第 0001 行输出" not in text      # 前部截掉
+    assert "前部 250 行已省略" in text
+    body = [line for line in text.split("\n") if line.startswith("第 0")]
+    assert len(body) == 50
+    assert body[0] == "第 0251 行输出" and body[-1] == "第 0300 行输出"
+
+
+def test_text_mode_unlimited_lines_by_default(tmp_path):
+    path = _build_workbook(tmp_path / "case.xlsx", rows=(15,))
+    long_log = "\n".join("第 %04d 行输出" % i for i in range(1, 301))
+    handler = ExcelHandler()
+    handler.load(path)
+    handler.update_remarks(f"功能测试:15:FT_001",
+                           LOG_MARKER + "\n" + long_log, save=False)
+    handler.embed_log_text_boxes(width=320)
+    handler.save(str(path))
+
+    text = excel_textbox.read_text_boxes(str(path))[("功能测试", 15, 13)]
+    assert "第 0001 行输出" in text and "第 0300 行输出" in text
+    assert "已省略" not in text
+
+
 def test_plan_text_box_shrinks_font_for_long_log():
     short = excel_textbox.plan_text_box("hello", 320, 500)
     long = excel_textbox.plan_text_box(

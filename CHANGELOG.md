@@ -19,6 +19,15 @@
 - **`frontend/src/pages/WorkspaceConfigPage.tsx`** — 文字模式下新增「文本框宽度 (px)」配置与说明；**`frontend/src/types/index.ts`** / **`docs/DETAILED_DESIGN.md`** 同步字段
 - **`backend/tests/test_log_text_box.py`** — 新增回归用例：每条用例一个文本框、日志全文（含最后一行）都在文本框段落里、框体带 `clip` 属性、超过 32767 字符的日志不被截断、1500 行字号自动缩小、重复下载不叠加、切回图片模式移除文本框、部分导出保留其它用例文本框、文本框排在用例截图上方、下载接口文字模式完整链路
 
+### 新增 — 日志备注配置：最大日志行数（从后往前截取）
+
+- **`backend/app/core/test_case.py`** — 工作区配置新增 `log_remark_max_lines`（默认 `0` = 不限制）：只保留「备注」列日志末尾这么多行，从后往前截取以保留最近输出
+- **`backend/app/core/terminal_log.py`** — 新增 `cap_log_lines()`（按行数保留末尾，返回截掉的行数）与 `cap_remark_log_lines()`（多终端 `===== 终端 =====` 日志按终端均分行数预算，每段都保留标题；避免整份尾部截取把靠前终端整段丢掉）
+- **`backend/app/core/excel_handler.py`** — `embed_log_text_boxes(..., max_lines=0)` 与 `embed_log_images(..., max_lines=0)` 支持按行数截取：文本框在开头标注「… 日志过长，前部 N 行已省略（仅保留最近 M 行）…」；日志图片在渲染前截取并**同步平移 `source_line_offset`**，保证用户按行号手动选择的高亮仍指向正确的日志行
+- **`backend/app/api/routes.py`** — 下载结果时把 `log_remark_max_lines`（0 ~ 1000000）传给日志图片与日志文本框两条路径
+- **`frontend/src/pages/WorkspaceConfigPage.tsx`** — 「日志备注配置」新增「备注最大日志行数」输入框与说明，对图片 / 文字两种格式都生效；**`frontend/src/types/index.ts`** / **`docs/DETAILED_DESIGN.md`** 同步字段
+- **`backend/tests/`** — `test_terminal_log.py` 新增 5 个截取用例（末尾保留、0 不限制、忽略结尾空行、多终端均分、无标题回退）；`test_log_text_box.py` 新增文字模式按行数截取 / 默认不限制；`test_embed_case_images.py` 新增图片按行数截取与**行号偏移随截取平移**的用例
+
 ---
 
 ## [未发布] — 2026-12-14 — 日志图片支持渲染完整日志文本，并按 Excel 缩放

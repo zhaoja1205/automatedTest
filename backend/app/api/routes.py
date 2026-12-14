@@ -2446,6 +2446,7 @@ async def download_results(
                 full_text=bool(getattr(workspace, "log_image_full_text", False)),
                 full_text_scale=_workspace_int(
                     "log_image_full_text_scale", 100, 10, 100),
+                max_lines=_workspace_int("log_remark_max_lines", 0, 0, 1000000),
                 evidence_by_key=evidence_by_key,
                 line_evidence_by_key=line_evidence_by_key,
                 sheet_names=selected_sheets or None,
@@ -2472,6 +2473,8 @@ async def download_results(
             handler.embed_log_text_boxes(
                 width=_workspace_int("log_text_box_width", 360, 160, 800),
                 pad=remark_pad,
+                max_lines=_workspace_int(
+                    "log_remark_max_lines", 0, 0, 1000000),
                 sheet_names=selected_sheets or None,
                 case_keys=selected_case_keys or None,
                 progress_callback=lambda current, total, case_id: _notify_progress(

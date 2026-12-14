@@ -180,6 +180,21 @@ export default function WorkspaceConfigPage() {
                     <Radio.Button value="text">文字</Radio.Button>
                   </Radio.Group>
                 </Form.Item>
+                <Form.Item
+                  name="log_remark_max_lines"
+                  initialValue={0}
+                  label="备注最大日志行数"
+                  style={{ marginBottom: 8 }}
+                  extra={
+                    '超过该行数时从后往前截取，只保留日志末尾（最近输出），前部省略并在开头标注省略行数；'
+                    + '多终端日志按终端平均分配行数，保证每个终端都还在。0 表示不限制。'
+                  }
+                >
+                  <InputNumber min={0} max={1000000} step={50} precision={0} style={{ width: '100%' }} />
+                </Form.Item>
+                <div style={{ color: '#888', fontSize: 12, marginBottom: 12 }}>
+                  作用于「备注」列的日志图片与日志文本框（不含执行日志文件本身，文件上限见上方「执行日志上限」）。
+                </div>
                 <Form.Item noStyle shouldUpdate={(prev, cur) => prev.log_remark_mode !== cur.log_remark_mode}>
                   {({ getFieldValue }) => getFieldValue('log_remark_mode') === 'image' ? (
                     <>

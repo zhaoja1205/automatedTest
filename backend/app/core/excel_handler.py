@@ -1828,6 +1828,7 @@ class ExcelHandler:
         progress_callback: Optional[
             Callable[[int, int, str], None]
         ] = None,
+        max_lines: int = 0,
     ) -> int:
         """把每条用例的执行日志放进「备注」列的文本框，返回文本框数量。
 
@@ -1837,6 +1838,10 @@ class ExcelHandler:
         ``width`` 自适应缩小，文本框高度不超过 Excel 行高上限。超出文本框
         范围的行由 ``vertOverflow="clip"`` 隐藏，日志全文仍整份写在框里，
         拖动放大文本框即可查看。
+
+        ``max_lines`` > 0 时只保留日志末尾的这么多行（从后往前截取，保留
+        最近输出），并在开头标注被省略的行数；多终端日志按终端均分预算，
+        保证每个终端的标题都还在。0 表示不限制。
 
         openpyxl 无法生成形状，文本框在 ``save()`` 之后写入 xlsx 包（见
         ``app.core.excel_textbox``）；同一单元格的旧文本框会被替换。
@@ -1852,6 +1857,7 @@ class ExcelHandler:
             from app.core.excel_textbox import plan_text_box, sanitize_text
             from app.core.log_image import read_terminal_logs
             from app.core.remarks import strip_log_section
+            from app.core.terminal_log import cap_remark_log_lines
             from app.core.terminal_log import format_terminal_log
         except Exception:
             return 0
@@ -1899,8 +1905,16 @@ class ExcelHandler:
             if not text.strip():
                 continue
             # 超长日志不截断：全文写进文本框，超出行高上限的部分由
-            # vertOverflow="clip" 隐藏（放大文本框即可看到）
+            # vertOverflow="clip" 隐藏（放大文本框即可看到）；按行数预算
+            # 截取时只保留末尾（最近输出），并在开头标注省略了多少行
             text = sanitize_text(text)
+            if max_lines > 0:
+                text, dropped = cap_remark_log_lines(text, max_lines)
+                if dropped:
+                    text = (
+                        "… 日志过长，前部 %d 行已省略（仅保留最近 %d 行）…\n"
+                        % (dropped, max_lines)
+                    ) + text
 
             # 备注单元格里的日志文字移进文本框，避免同一份日志显示两遍
             cell = ws.cell(row=row, column=col)
@@ -2138,6 +2152,7 @@ class ExcelHandler:
                          case_keys: Optional[set] = None,
                          full_text: bool = False,
                          full_text_scale: int = 100,
+                         max_lines: int = 0,
                          ) -> Dict[tuple, int]:
         """把每条用例执行日志渲染成终端风格图片并嵌入「备注」列。
 
@@ -2160,6 +2175,9 @@ class ExcelHandler:
         向前端推送「处理到哪条用例」的进度。
         pad / gap 为图片四周留白与多图间距（px），缺省取 ``REMARK_IMAGE_PAD`` /
         ``REMARK_IMAGE_GAP``；下载结果时由工作区配置传入。
+        ``max_lines`` > 0 时每条日志只渲染末尾这么多行（从后往前截取，保留
+        最近输出），多终端按终端均分预算；行号偏移同步平移，手动行选择仍
+        指向正确的日志行。0 表示不限制。
         返回 ``{(sheet, row): 图片底边(px)}``（含顶部留白、不含底部留白），
         供后续截图从日志图片下方继续排列。
         """
@@ -2188,7 +2206,7 @@ class ExcelHandler:
             from openpyxl.utils import get_column_letter
             from openpyxl.utils.units import pixels_to_EMU
             from app.core.log_image import read_terminal_logs, render_log_image
-            from app.core.terminal_log import parse_terminal_log
+            from app.core.terminal_log import cap_log_lines, parse_terminal_log
         except Exception:
             return {}
 
@@ -2253,6 +2271,11 @@ class ExcelHandler:
                     terminal_logs = parse_terminal_log(log_text)
             if terminal_logs:
                 per_max_height = max(120, int(max_height / len(terminal_logs)))
+                # 多终端时行数预算按终端均分（与 cap_remark_log_lines 一致）
+                per_max_lines = (
+                    max(1, max_lines // len(terminal_logs))
+                    if max_lines > 0 else 0
+                )
                 for label, terminal_text in terminal_logs:
                     terminal_text, header_offset = self._strip_terminal_header(
                         label, terminal_text,
@@ -2263,6 +2286,14 @@ class ExcelHandler:
                         self._line_numbers_for_terminal(line_ids, label)
                         if line_mode else []
                     )
+                    # 从后往前截取：被丢掉的行数同时平移行号偏移，
+                    # 保证按行号手动高亮仍落在正确的日志行上
+                    if per_max_lines > 0:
+                        terminal_text, dropped = cap_log_lines(
+                            terminal_text, per_max_lines)
+                        if not terminal_text.strip():
+                            continue
+                        header_offset += dropped
                     terminal_buf = render_log_image(
                         terminal_text,
                         status=tc.status or "",
@@ -2288,11 +2319,18 @@ class ExcelHandler:
                     self._line_numbers_for_terminal(line_ids, "")
                     if line_mode else []
                 )
+                line_offset = 0
+                if max_lines > 0:
+                    log_text, dropped = cap_log_lines(log_text, max_lines)
+                    if not log_text.strip():
+                        continue
+                    line_offset = dropped
                 buf = render_log_image(
                     log_text,
                     status=tc.status or "",
                     evidence=evidence,
                     highlight_lines=line_numbers,
+                    source_line_offset=line_offset,
                     width=render_width,
                     max_height=max_height,
                     font_size=font_size,

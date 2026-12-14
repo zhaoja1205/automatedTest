@@ -8,11 +8,53 @@ _BACKEND_DIR = os.path.dirname(_HERE)
 sys.path.insert(0, _BACKEND_DIR)
 
 from app.core.terminal_log import (  # noqa: E402
+    cap_log_lines,
+    cap_remark_log_lines,
     format_terminal_log,
     parse_terminal_log,
     read_terminal_logs,
     strip_ansi_sequences,
 )
+
+
+def test_cap_log_lines_keeps_tail():
+    text = "\n".join("line %d" % i for i in range(1, 11))
+    kept, dropped = cap_log_lines(text, 3)
+    assert kept == "line 8\nline 9\nline 10"
+    assert dropped == 7
+
+
+def test_cap_log_lines_zero_means_unlimited():
+    text = "a\nb\nc"
+    assert cap_log_lines(text, 0) == (text, 0)
+    assert cap_log_lines(text, 10) == (text, 0)
+
+
+def test_cap_log_lines_ignores_trailing_blank_lines():
+    text = "a\nb\n\n\n"
+    assert cap_log_lines(text, 2) == ("a\nb", 0)
+
+
+def test_cap_remark_log_lines_shares_budget_across_terminals():
+    """多终端时按终端均分行数，每个终端标题都保留。"""
+    multi = format_terminal_log([
+        ("终端A", "\n".join("A%d" % i for i in range(10))),
+        ("终端B", "\n".join("B%d" % i for i in range(10))),
+    ])
+    kept, dropped = cap_remark_log_lines(multi, 10)
+    assert dropped == 10
+    sections = parse_terminal_log(kept)
+    assert [label for label, _ in sections] == ["终端A", "终端B"]
+    for _label, body in sections:
+        assert len(body.split("\n")) == 5
+    assert "A9" in kept and "B9" in kept
+
+
+def test_cap_remark_log_lines_falls_back_to_single_tail():
+    text = "\n".join("line %d" % i for i in range(1, 11))
+    kept, dropped = cap_remark_log_lines(text, 4)
+    assert kept == "line 7\nline 8\nline 9\nline 10"
+    assert dropped == 6
 
 
 def test_parse_ignores_long_equal_separators():

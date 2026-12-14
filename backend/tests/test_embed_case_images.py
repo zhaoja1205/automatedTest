@@ -1,4 +1,5 @@
 """下载结果时重复嵌入用例图片不应叠加。"""
+import json
 import os
 import sys
 
@@ -478,3 +479,69 @@ def test_full_log_image_scale_config_shrinks_display(tmp_path):
     # 行高不超过 Excel 上限，且缩放 50% 约为整格高度的一半
     assert full_row <= ExcelHandler.EXCEL_MAX_ROW_HEIGHT_PT
     assert half_h <= ExcelHandler._EXCEL_MAX_CELL_PX * 0.6
+
+
+def test_log_image_max_lines_keeps_recent_output(tmp_path):
+    """「备注最大日志行数」对日志图片生效：只渲染末尾行，图片更矮。"""
+    from io import BytesIO
+
+    import app.core.log_image as log_image_module
+
+    path = _build_full_log_workbook(tmp_path / "cap.xlsx", lines=2000)
+    captured = {}
+
+    original = log_image_module.render_log_image
+
+    def spy(log_text, **kwargs):
+        buf = original(log_text, **kwargs)
+        if buf is not None:
+            captured.setdefault("sizes", []).append(
+                PILImage.open(BytesIO(buf.getvalue())).size)
+        return buf
+
+    log_image_module.render_log_image = spy
+    try:
+        handler = ExcelHandler()
+        handler.load(str(path))
+        handler.embed_log_images(
+            max_width=320, max_height=520, full_text=True, max_lines=50)
+    finally:
+        log_image_module.render_log_image = original
+
+    # 只保留末尾 50 行：渲染图片高度远小于 2000 行时的 10767px
+    assert captured["sizes"], "应当渲染日志图片"
+    _width, height = captured["sizes"][0]
+    assert height < 2000
+
+
+def test_log_image_max_lines_shifts_highlight_offset(tmp_path, monkeypatch):
+    """按行截取后，手动选择的行号仍指向正确的日志行（偏移随之平移）。"""
+    import app.core.log_image as log_image_module
+
+    path = _build_full_log_workbook(tmp_path / "cap.xlsx", lines=500)
+    captured = {}
+
+    def fake_render(log_text, **kwargs):
+        captured.setdefault("calls", []).append(
+            (log_text, kwargs.get("source_line_offset")))
+        return None  # 不真的渲染图片，只检查传入内容
+
+    monkeypatch.setattr(log_image_module, "render_log_image", fake_render)
+
+    handler = ExcelHandler()
+    handler.load(str(path))
+    # 日志有终端标题：选中终端A 的第 400 行
+    line_id = json.dumps(["终端A", 400], ensure_ascii=False)
+    handler.embed_log_images(
+        max_lines=100,
+        line_evidence_by_key={"功能测试:15:FT_001": [line_id]},
+    )
+
+    assert captured["calls"], "应当调用日志图片渲染"
+    log_text, offset = captured["calls"][0]
+    # 原日志：标题 1 行 + 500 行正文；只保留末尾 100 行 => 偏移 400
+    assert offset == 400
+    lines = log_text.split("\n")
+    assert len(lines) == 100
+    assert lines[-1].startswith("line 499 ")
+    assert lines[0].startswith("line 400 ")

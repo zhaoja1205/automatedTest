@@ -189,6 +189,49 @@ def _match_terminal_header(line: str) -> str:
     return label
 
 
+def cap_log_lines(text: str, max_lines: int) -> Tuple[str, int]:
+    """只保留日志末尾 ``max_lines`` 行，返回 ``(截取后的文本, 丢弃的行数)``。
+
+    ``max_lines <= 0`` 表示不限制，原样返回。截取在**行**边界上进行、
+    从后往前保留最近输出；被丢弃的行数用于提示（调用方可自行拼接说明）。
+    结尾的空行会被去掉，避免截取后剩下大片空白。
+    """
+    if max_lines <= 0:
+        return text, 0
+    lines = (text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    # 末尾的空行不算日志行，避免把有限的预算浪费在空白上
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if len(lines) <= max_lines:
+        return "\n".join(lines), 0
+    dropped = len(lines) - max_lines
+    return "\n".join(lines[-max_lines:]), dropped
+
+
+def cap_remark_log_lines(text: str, max_lines: int) -> Tuple[str, int]:
+    """按「总行数」预算截取备注日志，返回 ``(文本, 丢弃的行数)``。
+
+    ``max_lines <= 0`` 表示不限制。多终端日志（``===== 终端 =====`` 分段）
+    把行数预算**平均分给各终端**、每段保留标题与末尾输出：直接对整份日志
+    做尾部截取会把靠前终端的标题连同内容一起丢掉，备注/图片只剩最后一个
+    终端。没有终端标题时退化为整份日志的尾部截取。
+    """
+    if max_lines <= 0:
+        return text, 0
+    terminals = parse_terminal_log(text or "")
+    if not terminals:
+        return cap_log_lines(text, max_lines)
+
+    budget = max(1, max_lines // len(terminals))
+    blocks: List[str] = []
+    dropped = 0
+    for label, body in terminals:
+        capped, lost = cap_log_lines(body, budget)
+        dropped += lost
+        blocks.append(f"===== {label} =====\n{capped}")
+    return "\n\n".join(blocks), dropped
+
+
 def format_terminal_log(terminals: Iterable[TerminalEntry]) -> str:
     """把各终端日志拼成统一文本格式；空日志会被跳过。"""
     blocks: List[str] = []

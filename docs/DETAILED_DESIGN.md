@@ -334,6 +334,7 @@ ws://host:port/ws?session_id=<32位hex>
 | `log_image_full_text` | bool | `False` | 是否渲染完整日志文本（不省略任何行） |
 | `log_image_full_text_scale` | int | `100` | 完整日志图片在 Excel 中的缩放比例（%），100 为填满单元格行高上限 |
 | `log_text_box_width` | int | `360` | 文字版日志文本框宽度（px）；日志全文放入「备注」单元格文本框，字号按宽度与行数自适应，超出框体范围的部分由 `vertOverflow="clip"` 隐藏（拖动放大文本框即可查看） |
+| `log_remark_max_lines` | int | `0` | 「备注」列日志最多显示的行数，超出时从后往前截取（只保留最近输出，开头标注省略行数）；多终端按终端均分预算。`0` 表示不限制。作用于日志图片与日志文本框，不影响执行日志文件本身 |
 | `syslog_capture_enabled` | bool | `False` | 板端系统日志采集开关 |
 | `syslog_capture_mode` | str | `"auto"` | 采集模式：`auto` / `journalctl` / `slog2info` |
 | `syslog_capture_extra_args` | str | `""` | 追加参数 |
