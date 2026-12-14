@@ -53,6 +53,14 @@ class ExpectedResultParser:
         '错误', '失败', '异常', '超时', '崩溃',
     ]
 
+    def __init__(self, keyword_threshold: float = 0.80):
+        """keyword_threshold：关键字匹配判定为 Pass 的最低匹配率，可由项目 Profile 覆盖。"""
+        try:
+            threshold = float(keyword_threshold)
+        except (TypeError, ValueError):
+            threshold = 0.80
+        self.keyword_threshold = min(max(threshold, 0.0), 1.0)
+
     def parse(self, expected_text: str) -> ExpectedCriteria:
         if not expected_text:
             return ExpectedCriteria(
@@ -523,7 +531,7 @@ class ExpectedResultParser:
                 if unmatched_keywords:
                     reasons.append(f"未匹配的关键字: {unmatched_keywords}")
 
-                MATCH_THRESHOLD = 0.80
+                MATCH_THRESHOLD = self.keyword_threshold
                 if match_ratio >= MATCH_THRESHOLD:
                     keyword_passed = True
                     if unmatched_keywords:

@@ -335,13 +335,22 @@ def _select_yuv_annotation(
 
 class ExecutorAdapter:
     def __init__(self, ssh_manager, ws_manager, workspace=None, log_dir="logs",
-                 ai_service=None, ai_parsed_steps=None):
+                 ai_service=None, ai_parsed_steps=None, profile=""):
         self.ssh = ssh_manager
         self.ws = ws_manager
         self.workspace = workspace
         self.log_dir = log_dir
         self._stop = False
-        self.parser = ExpectedResultParser()
+        self.profile_path = profile
+        self.profile = {}
+        try:
+            from app.core import test_profile
+            self.profile = test_profile.load_profile(profile)
+            threshold = test_profile.keyword_threshold(self.profile)
+        except Exception:
+            # Profile 只是调参手段，加载失败不能影响执行
+            threshold = 0.80
+        self.parser = ExpectedResultParser(keyword_threshold=threshold)
         self._image_path_checked = False
         self._ai_service = ai_service  # AI 判定服务（可选）
         self._ai_parsed_steps = ai_parsed_steps or {}  # AI 预解析步骤缓存

@@ -873,6 +873,9 @@ class ExportCasesRequest(BaseModel):
     platform_name: str = ""
     basic_info: dict = {}
     cases: list[dict] = []
+    # 项目外壳（可选）：给定后生成结果会同时存入项目 test_cases/<version>/
+    project_id: str = ""
+    version: str = ""
 
 
 def _partition_cases(cases: list[dict]) -> tuple[list[dict], list[dict], list[dict], list[dict]]:
@@ -986,7 +989,33 @@ async def export_generated_cases(req: ExportCasesRequest):
     if fault_cases:
         parts.append(f"故障测试 {len(fault_cases)} 条")
 
-    return {
+    # 按 Profile 自检预期结果的可判定性（不阻断导出，仅作为附加信息返回）
+    self_check = None
+    try:
+        from app.core.case_oracle_check import check_cases
+        from app.core import test_profile
+        prof = test_profile.load_profile("")
+        if req.project_id:
+            from app.core import creator_store
+            proj = creator_store.get_project(req.project_id) or {}
+            prof = test_profile.load_profile((proj.get("test") or {}).get("profile", "") or "")
+        self_check = check_cases(req.cases, profile=prof)
+    except Exception as exc:
+        print(f"[WARN] 用例 Oracle 自检失败: {exc}")
+
+    # 带项目外壳时，把生成结果存为项目的一个用例版本
+    saved = None
+    if req.project_id:
+        from app.core import creator_store
+        try:
+            version = req.version or (
+                f"v{len(creator_store.list_case_versions(req.project_id)) + 1}")
+            saved = creator_store.save_generated_cases(
+                req.project_id, req.cases, version=version)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+
+    result = {
         "message": (
             f"已生成 {len(req.cases)} 条用例（{' / '.join(parts)}）"
             if parts
@@ -1000,6 +1029,18 @@ async def export_generated_cases(req: ExportCasesRequest):
         "stability_count": len(stability_cases),
         "fault_count": len(fault_cases),
     }
+    if saved:
+        result.update({
+            "project_id": req.project_id,
+            "version": saved["version"],
+        })
+        result["message"] += f"，已存入项目版本 {saved['version']}"
+    if self_check:
+        result["self_check"] = self_check
+        if self_check["manual_count"]:
+            result["message"] += (
+                f"；{self_check['manual_count']} 条预期结果需人工判定")
+    return result
 
 
 # ============================================================================
