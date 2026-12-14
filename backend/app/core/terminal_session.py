@@ -17,6 +17,8 @@ import shlex
 import time
 from typing import Awaitable, Callable, Optional
 
+from app.core.terminal_log import strip_ansi_sequences
+
 # 命令结束标记：``cmd; echo "__RC7__=$?"``
 _MARKER_TEMPLATE = "__RC{token}__"
 
@@ -26,11 +28,19 @@ def _clean_echo(out: str, marker: str) -> str:
 
     PTY 会把 ``cmd; echo "__RC7__=$?"`` 原样回显，并额外打印 ``__RC7__=0``。
     这些内容对日志与 AI 判定都是噪声：包装行保留原命令（去掉 RC 部分）。
+
+    必须先统一换行并剥掉控制序列再逐行判断：命令没有标准输出时，bash 结束
+    该命令时打印的 ``ESC[?2004l``（括号粘贴模式）会直接粘在标记行行首，变成
+    ``\\x1b[?2004l\\r__RC7__=0``，整行匹配失败，标记就会漏进执行日志。
     """
     if not out:
         return out
+    text = strip_ansi_sequences(out)
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    # 标记行在极端情况下可能与提示符粘在同一行，额外按 token 兜底剔除
+    value_re = re.compile(re.escape(marker) + r"=-?\d+;?")
     cleaned = []
-    for line in out.split("\n"):
+    for line in text.split("\n"):
         stripped = line.strip()
         # 去掉纯标记行
         if re.fullmatch(re.escape(marker) + r"=-?\d+;?", stripped):
@@ -39,6 +49,9 @@ def _clean_echo(out: str, marker: str) -> str:
         if marker in line:
             line = line.split(f'; echo "{marker}')[0]
             line = re.sub(r'\s*;?\s*echo\s+"?\s*$', '', line)
+        # 兜底：标记与后续提示符粘在同一行时，只去掉标记本身
+        if value_re.search(line):
+            line = value_re.sub("", line)
         cleaned.append(line)
     return "\n".join(cleaned).strip("\n")
 
