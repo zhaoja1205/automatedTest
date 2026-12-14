@@ -12,11 +12,12 @@
 ### 变更 — 备注列「文字」日志模式：在单元格里创建文本框放全文
 
 - **`backend/app/core/excel_textbox.py`** — 新增模块负责文本框（DrawingML 形状）的生成与读写：openpyxl 3.1.2 的形状序列化有缺陷（`cNvSpPr` 抛 `AttributeError: 'Bool' object has no attribute 'to_tree'`），且读盘时会丢弃所有形状，因此改在 openpyxl 保存后直接改写 xlsx 包（补 `xl/drawings/drawingN.xml`、工作表关系与内容类型）。对外提供 `plan_text_box`（按日志行数与宽度自适应字号，返回字号/宽/高）、`inject_text_boxes`（写入，先清掉旧的日志文本框，重复下载不叠加）、`read_text_boxes`（读回文本与原始片段）、`remove_text_boxes`（按单元格移除）
-- **`backend/app/core/excel_handler.py`** — 新增 `embed_log_text_boxes`：把每条用例完整执行日志（多终端按 `===== 终端 =====` 分段）写入备注单元格的文本框，同时清掉该单元格里的日志文字与旧图片，并按文本框尺寸放大行高 / 列宽；`clear_log_text_boxes` 在切回图片模式或备注被改写时移除旧文本框；`save()` 统一在保存后注入文本框（原 7 处直接 `workbook.save(...)` 也改走 `save()`），保证其它写回路径不会丢形状；`_restore_log_text_boxes` 在 `load()` 时把文本框日志读回 `TestCase.remarks`，重新上传后再下载仍能取到完整日志
+- **`backend/app/core/excel_textbox.py`** — 文本框的 `<a:bodyPr>` 带 `vertOverflow="clip" horzOverflow="clip"`：日志全文整份写进文本框，超出框体范围的部分由阅读器裁剪隐藏，不再溢出到单元格或打印到别的页。日志行不会被代码删减或截断，拖动放大文本框即可看到后面的内容
+- **`backend/app/core/excel_handler.py`** — 新增 `embed_log_text_boxes`：把每条用例执行日志（多终端按 `===== 终端 =====` 分段）全文写入备注单元格的文本框，同时清掉该单元格里的日志文字与旧图片，并按文本框尺寸放大行高 / 列宽；`clear_log_text_boxes` 在切回图片模式或备注被改写时移除旧文本框；`save()` 统一在保存后注入文本框（原 7 处直接 `workbook.save(...)` 也改走 `save()`），保证其它写回路径不会丢形状；`_restore_log_text_boxes` 在 `load()` 时把文本框日志读回 `TestCase.remarks`，重新上传后再下载仍能取到完整日志
 - **`backend/app/api/routes.py`** — 下载结果时 `log_remark_mode="text"` 改为调用 `embed_log_text_boxes`（先清旧图片与旧文本框），并把日志阶段纳入两种模式的进度总量
 - **`backend/app/core/test_case.py`** — 工作区配置新增 `log_text_box_width`（默认 `360`，文本框宽度 px）
 - **`frontend/src/pages/WorkspaceConfigPage.tsx`** — 文字模式下新增「文本框宽度 (px)」配置与说明；**`frontend/src/types/index.ts`** / **`docs/DETAILED_DESIGN.md`** 同步字段
-- **`backend/tests/test_log_text_box.py`** — 新增回归用例：每条用例一个文本框、1500 行日志全文保留且字号自动缩小、重复下载不叠加、切回图片模式移除文本框、部分导出保留其它用例文本框、文本框排在用例截图上方、下载接口文字模式完整链路；并用 LibreOffice 渲染验证文本框内容可见
+- **`backend/tests/test_log_text_box.py`** — 新增回归用例：每条用例一个文本框、日志全文（含最后一行）都在文本框段落里、框体带 `clip` 属性、超过 32767 字符的日志不被截断、1500 行字号自动缩小、重复下载不叠加、切回图片模式移除文本框、部分导出保留其它用例文本框、文本框排在用例截图上方、下载接口文字模式完整链路
 
 ---
 

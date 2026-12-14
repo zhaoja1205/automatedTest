@@ -333,7 +333,7 @@ ws://host:port/ws?session_id=<32位hex>
 | `log_image_max_height` | int | `520` | 图片最大高度 |
 | `log_image_full_text` | bool | `False` | 是否渲染完整日志文本（不省略任何行） |
 | `log_image_full_text_scale` | int | `100` | 完整日志图片在 Excel 中的缩放比例（%），100 为填满单元格行高上限 |
-| `log_text_box_width` | int | `360` | 文字版日志文本框宽度（px）；日志全文放入「备注」单元格文本框，字号按宽度与行数自适应 |
+| `log_text_box_width` | int | `360` | 文字版日志文本框宽度（px）；日志全文放入「备注」单元格文本框，字号按宽度与行数自适应，超出框体范围的部分由 `vertOverflow="clip"` 隐藏（拖动放大文本框即可查看） |
 | `syslog_capture_enabled` | bool | `False` | 板端系统日志采集开关 |
 | `syslog_capture_mode` | str | `"auto"` | 采集模式：`auto` / `journalctl` / `slog2info` |
 | `syslog_capture_extra_args` | str | `""` | 追加参数 |
@@ -622,7 +622,7 @@ AI 配置方案管理（多套配置快照）：
 | `frame_sync_checker.py` | 帧同步检查器 |
 | `id_chain.py` | ID 链管理 |
 | `log_image.py` | 日志图片处理 |
-| `excel_textbox.py` | 备注列日志文本框（DrawingML 注入与回读） |
+| `excel_textbox.py` | 备注列日志文本框（DrawingML 注入与回读；`clip` 裁剪溢出文本） |
 | `remarks.py` | 备注信息构建 |
 | `report_generator.py` | 测试报告生成器 |
 | `req_generator.py` | 需求生成器 |

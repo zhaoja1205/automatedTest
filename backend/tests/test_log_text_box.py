@@ -1,5 +1,6 @@
 """文字版日志：在「备注」单元格里建文本框，把日志全文放进去。"""
 import os
+import re
 import sys
 import zipfile
 
@@ -67,7 +68,8 @@ def test_text_mode_writes_one_textbox_per_case(tmp_path):
     assert (ws.column_dimensions["M"].width or 0) > 8
 
 
-def test_text_mode_preserves_full_log(tmp_path):
+def test_text_mode_keeps_full_log_in_box(tmp_path):
+    """日志全文都写进文本框，靠 vertOverflow="clip" 隐藏超出框体的部分。"""
     path = _build_workbook(tmp_path / "case.xlsx", rows=(15,))
     long_log = "\n".join("第 %04d 行输出 500ms ok" % i for i in range(1, 1501))
     handler = ExcelHandler()
@@ -77,12 +79,71 @@ def test_text_mode_preserves_full_log(tmp_path):
     assert handler.embed_log_text_boxes(width=320) == 1
     handler.save(str(path))
 
-    boxes = excel_textbox.read_text_boxes(str(path))
-    text = boxes[("功能测试", 15, 13)]
-    assert "第 0001 行输出" in text and "第 1500 行输出" in text
-    # 1500 行日志挤在 409 磅行高里：字号自动缩小
     html = "".join(xml for _n, xml in _drawing_xml(path))
+    # 全文（含最后一行）都在文本框段落里，没有「已隐藏」之类的替代文字
+    assert "第 0001 行输出" in html
+    assert "第 1500 行输出" in html
+    assert "已隐藏" not in html
+    # 溢出由 DrawingML 属性裁剪
+    assert 'vertOverflow="clip"' in html
+    assert 'horzOverflow="clip"' in html
+    # 1500 行日志挤在 409 磅行高里：字号自动缩小
     assert 'sz="600"' in html or 'sz="700"' in html or 'sz="800"' in html
+
+
+def test_long_log_is_not_truncated_at_char_limit(tmp_path):
+    """超过 32767 字符的日志不再被截断：全文写进文本框。"""
+    path = _build_workbook(tmp_path / "case.xlsx", rows=(15,))
+    long_log = "\n".join("第 %05d 行输出 500ms ok" % i for i in range(1, 4001))
+    assert len(long_log) > 32767
+    log_file = tmp_path / "case.log"
+    log_file.write_text(long_log, encoding="utf-8")
+
+    handler = ExcelHandler()
+    handler.load(path)
+    # 生产环境日志来自执行日志文件（不受单元格 32000 字符上限影响）；
+    # 备注里没有日志段时才会回退读日志文件，这里清掉模板里的占位日志
+    handler.test_cases[0].log_file = str(log_file)
+    handler.test_cases[0].remarks = ""
+    handler.embed_log_text_boxes(width=320)
+    handler.save(str(path))
+
+    html = "".join(xml for _n, xml in _drawing_xml(path))
+    assert "日志共" not in html and "单框上限" not in html
+    # 首行与末行都在框里
+    assert "第 00001 行输出" in html
+    stored = excel_textbox.read_text_boxes(str(path))[("功能测试", 15, 13)]
+    assert len(stored) > 32767
+    assert "第 04000 行输出" in stored
+
+
+def test_hidden_lines_are_restored_on_reload(tmp_path):
+    """重新上传时整个日志都能读回备注。"""
+    path = _build_workbook(tmp_path / "case.xlsx", rows=(15,))
+    long_log = "\n".join("第 %04d 行输出" % i for i in range(1, 1501))
+    handler = ExcelHandler()
+    handler.load(path)
+    handler.update_remarks(f"功能测试:15:FT_001",
+                           LOG_MARKER + "\n" + long_log, save=False)
+    handler.embed_log_text_boxes(width=320)
+    handler.save(str(path))
+
+    handler = ExcelHandler()
+    handler.load(str(path))
+    remarks = handler.test_cases[0].remarks
+    assert "第 0001 行输出" in remarks
+    assert "第 1500 行输出" in remarks
+    assert "已隐藏" not in remarks
+
+
+def test_plain_long_text_is_not_clipped_by_code():
+    """文本框内容由代码原样写入，不再按框体尺寸删行。"""
+    text = "\n".join("line %03d" % i for i in range(400))
+    font_pt, width_px, height_px = excel_textbox.plan_text_box(text, 320, 400)
+    anchor = excel_textbox.build_anchor_xml(
+        0, 0, 0, 0, width_px, height_px, text, font_pt, 3)
+    assert "line 000" in anchor and "line 399" in anchor
+    assert "已隐藏" not in anchor
 
 
 def test_text_mode_does_not_stack_on_redownload(tmp_path):

@@ -1829,13 +1829,14 @@ class ExcelHandler:
             Callable[[int, int, str], None]
         ] = None,
     ) -> int:
-        """把每条用例的执行日志完整放进「备注」列的文本框，返回文本框数量。
+        """把每条用例的执行日志放进「备注」列的文本框，返回文本框数量。
 
         文字版日志不再占用单元格文本（Excel 单元格上限 32767 字符，且行高
         有限看不了几行），而是在备注单元格里创建一个浮动文本框，把完整日志
         （多终端时按 ``===== 终端 =====`` 分段）全部写入；字号按日志行数与
-        ``width`` 自适应缩小，文本框高度不超过 Excel 行高上限，超出时日志
-        仍完整保存在文件里，放大文本框即可查看。
+        ``width`` 自适应缩小，文本框高度不超过 Excel 行高上限。超出文本框
+        范围的行由 ``vertOverflow="clip"`` 隐藏，日志全文仍整份写在框里，
+        拖动放大文本框即可查看。
 
         openpyxl 无法生成形状，文本框在 ``save()`` 之后写入 xlsx 包（见
         ``app.core.excel_textbox``）；同一单元格的旧文本框会被替换。
@@ -1848,11 +1849,7 @@ class ExcelHandler:
         try:
             from openpyxl.utils import get_column_letter
 
-            from app.core.excel_textbox import (
-                plan_text_box,
-                sanitize_text,
-                truncate_text,
-            )
+            from app.core.excel_textbox import plan_text_box, sanitize_text
             from app.core.log_image import read_terminal_logs
             from app.core.remarks import strip_log_section
             from app.core.terminal_log import format_terminal_log
@@ -1901,9 +1898,9 @@ class ExcelHandler:
                 text = read_log_content(tc.log_file)
             if not text.strip():
                 continue
-            # Excel 文本框单框最多 32767 个字符：先截断再排版字号，
-            # 免得按完整长度算出的字号在截断后显得过小
-            text = truncate_text(sanitize_text(text))
+            # 超长日志不截断：全文写进文本框，超出行高上限的部分由
+            # vertOverflow="clip" 隐藏（放大文本框即可看到）
+            text = sanitize_text(text)
 
             # 备注单元格里的日志文字移进文本框，避免同一份日志显示两遍
             cell = ws.cell(row=row, column=col)
@@ -2548,7 +2545,8 @@ class ExcelHandler:
 
             # 0) 文字版日志的文本框占单元格顶部：截图改排在文本框下方。
             #    两者合计超过行高上限时先压缩文本框（字号随之缩小），
-            #    尽量保住截图的显示尺寸。
+            #    尽量保住截图的显示尺寸；日志全文仍在框里，超出部分由
+            #    vertOverflow="clip" 隐藏。
             box = self._log_text_boxes.get((tc.source_sheet or "", row, col))
             y_base = pad
             if box and float(box.get("height_px") or 0) > 0:

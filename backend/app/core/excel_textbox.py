@@ -41,11 +41,6 @@ _TEXT_INSET_PT = 3.6
 # 文本框名称前缀：用于「重新下载」时识别并替换上一次注入的形状
 _TEXTBOX_NAME_PREFIX = "LogBox"
 
-# 单个文本框的字符上限。Excel 的形状文本与单元格文本一样受 32767 字符
-# 限制，超出后 Excel 打开时可能提示「内容有问题」甚至修复文件；日志本身
-# 也受工作区 ``case_log_max_kb`` 约束。截断时在末尾追加提示，不会静默丢内容。
-_TEXT_BOX_MAX_CHARS = 32767
-
 # 估算自动换行时最多采样的行数：超长日志按样本行宽 × 总行数外推，
 # 避免逐字扫描几百万字符拖慢导出。
 _SIZE_SAMPLE_LINES = 300
@@ -85,27 +80,6 @@ def sanitize_text(text: str) -> str:
     # 制表符在文本框里没有制表位，按 4 个空格展开，保持缩进层次
     cleaned = cleaned.replace("\t", "    ")
     return cleaned
-
-
-def truncate_text(text: str, limit: int = _TEXT_BOX_MAX_CHARS) -> str:
-    """超过 ``limit`` 个字符时保留开头并追加省略提示。
-
-    Excel 的文本框最多容纳 32767 个字符（与单元格一致），因此超长日志必须
-    截断；提示里说明原始长度，用户可到执行日志文件里看完整内容。
-    返回文本（含提示）总长度不超过 ``limit``。
-    """
-    if limit <= 0 or len(text) <= limit:
-        return text
-    suffix = (
-        "\n… 日志共 %d 个字符，超出文本框单框上限（%d），"
-        "已保留前 %%d 个字符；完整内容见该用例的执行日志文件 …"
-    ) % (len(text), limit)
-    keep = max(1, limit - len(suffix))
-    kept = text[:keep]
-    cut = kept.rfind("\n")
-    if cut > keep // 2:
-        kept = kept[:cut]
-    return kept + (suffix % len(kept))
 
 
 def _is_wide(ch: str) -> bool:
@@ -172,8 +146,8 @@ def plan_text_box(text: str, max_width_px: int, max_height_px: int,
 
     宽度取 ``max_width_px``；高度不超过 ``max_height_px``（单元格行高上限）。
     字号在 ``font_min`` ~ ``font_max`` 之间自适应：优先用大字号，放不下时
-    逐级缩小；缩到最小字号仍放不下就按 ``max_height_px`` 截断——日志文本
-    仍然完整写在文本框里，用户可拖大文本框查看。
+    逐级缩小；缩到最小字号仍有放不下的行时按 ``max_height_px`` 返回，日志
+    全文照样写进文本框，超出的部分由 ``vertOverflow="clip"`` 隐藏。
     """
     text = text or ""
     width_px = max(80, int(max_width_px or 0))
@@ -230,7 +204,8 @@ def build_anchor_xml(col: int, row: int, x_px: float, y_px: float,
         '<a:ln w="9525"><a:solidFill><a:srgbClr val="%s"/></a:solidFill></a:ln>'
         '</spPr>'
         '<txBody>'
-        '<a:bodyPr wrap="square" lIns="%d" tIns="%d" rIns="%d" bIns="%d" anchor="t">'
+        '<a:bodyPr wrap="square" lIns="%d" tIns="%d" rIns="%d" bIns="%d" '
+        'anchor="t" vertOverflow="clip" horzOverflow="clip">'
         '<a:noAutofit/></a:bodyPr>'
         '<a:lstStyle/>'
         '%s'
@@ -759,8 +734,9 @@ def inject_text_boxes(xlsx_path: str, specs: Iterable[Mapping]) -> int:
                 # 原样写回上一次下载留下的文本框（保留原有位置与字号）
                 anchors.append(_renumber_anchor(raw, next_id))
                 next_id += 1
+                written += 1
                 continue
-            text = truncate_text(sanitize_text(str(spec.get("text") or "")))
+            text = sanitize_text(str(spec.get("text") or ""))
             if not text.strip():
                 continue
             anchors.append(build_anchor_xml(
