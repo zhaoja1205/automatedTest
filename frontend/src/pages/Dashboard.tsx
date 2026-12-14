@@ -39,6 +39,7 @@ import {
   selectCases,
   sessionId,
   startExecution,
+  dryRunExecution,
   uploadExcel,
   analyzeAllFailures,
   aiJudgeResult,
@@ -52,7 +53,7 @@ import {
   setWorkspace as apiSetWorkspace,
 } from '../api/axios'
 import { uploadProjectExcel, getCurrentProject } from '../api/testProjectApi'
-import type { ManualEvidencePayload } from '../api/axios'
+import type { ManualEvidencePayload, DryRunResponse } from '../api/axios'
 import { generateSelectedCasesReport } from '../api/historyApi'
 import {
   isWorkspaceConfigChanged,
@@ -333,6 +334,9 @@ export default function Dashboard() {
   })
   // 命令预览弹窗（为空表示关闭）
   const [previewCommandKeys, setPreviewCommandKeys] = useState<string[] | null>(null)
+  // dry-run 契约检查（不连板跑完整判定链）
+  const [dryRunning, setDryRunning] = useState(false)
+  const [dryRunResult, setDryRunResult] = useState<DryRunResponse | null>(null)
   // 测试步骤编写规则弹窗
   const [stepRulesOpen, setStepRulesOpen] = useState(false)
   // 测试步骤编辑弹窗
@@ -848,6 +852,29 @@ export default function Dashboard() {
       message.error(getErrorMessage(error, '生成摘要报告失败'))
     } finally {
       setGeneratingSummaryReport(false)
+    }
+  }
+
+  /** Phase 5：不连板，用假 SSH 验证判定链与状态映射 */
+  const handleDryRun = async () => {
+    if (selectedCount === 0) {
+      message.warning('请先勾选要验证的用例')
+      return
+    }
+    setDryRunning(true)
+    try {
+      const selectedKeys = store.testCases.filter((c) => c.selected).map((c) => c.case_key)
+      const { data } = await dryRunExecution(selectedKeys, store.projectId)
+      setDryRunResult(data)
+      if (data.ok) {
+        message.success(`dry-run 通过：${data.auto} 条可自动判定`)
+      } else {
+        message.warning(data.problems.join('；') || 'dry-run 发现问题')
+      }
+    } catch (error) {
+      message.error(getErrorMessage(error, 'dry-run 失败'))
+    } finally {
+      setDryRunning(false)
     }
   }
 
@@ -1909,6 +1936,16 @@ export default function Dashboard() {
             >
               停止
             </Button>
+            <Tooltip title="不连板，用假 SSH 跑一遍判定链，检查 profile 加载、硬件匹配、判据解析与状态映射">
+              <Button
+                icon={dryRunning ? <LoadingOutlined /> : <ExperimentOutlined />}
+                onClick={handleDryRun}
+                loading={dryRunning}
+                disabled={store.isRunning || selectedCount === 0}
+              >
+                dry-run 验证
+              </Button>
+            </Tooltip>
             <Tooltip title="预览选中用例将要下发到板端的命令">
               <Button
                 icon={<CodeOutlined />}
@@ -2304,6 +2341,95 @@ export default function Dashboard() {
           </Button>
         </Space>
       </div>
+
+      {/* ===== dry-run 契约检查报告 ===== */}
+      <Modal
+        open={!!dryRunResult}
+        onCancel={() => setDryRunResult(null)}
+        footer={<Button onClick={() => setDryRunResult(null)}>关闭</Button>}
+        width={1000}
+        title="dry-run 契约检查"
+        destroyOnClose
+      >
+        {dryRunResult && (
+          <Space direction="vertical" size={12} style={{ width: '100%' }}>
+            <Space size={16} wrap>
+              <Statistic title="用例总数" value={dryRunResult.total} />
+              <Statistic title="可自动判定" value={dryRunResult.auto} valueStyle={{ color: '#3f8600' }} />
+              <Statistic title="Unresolved" value={dryRunResult.unresolved}
+                valueStyle={{ color: dryRunResult.unresolved ? '#faad14' : undefined }} />
+              <Statistic title="HwMismatch" value={dryRunResult.hw_mismatch}
+                valueStyle={{ color: dryRunResult.hw_mismatch ? '#cf1322' : undefined }} />
+            </Space>
+            <Space size={8} wrap>
+              <Tag color={dryRunResult.ok ? 'green' : 'orange'}>
+                {dryRunResult.ok ? '判定链跑通' : '存在问题'}
+              </Tag>
+              <Tag>profile: {dryRunResult.profile || 'defaults'}</Tag>
+              <Tag>board: {dryRunResult.board || '未配置'}</Tag>
+              <Tag>关键字阈值 {dryRunResult.keyword_threshold}</Tag>
+              {dryRunResult.profile_layers.length > 0 && (
+                <Tag>层：{dryRunResult.profile_layers.join(' → ')}</Tag>
+              )}
+            </Space>
+            {dryRunResult.problems.length > 0 && (
+              <Alert type="warning" showIcon
+                message="契约问题"
+                description={dryRunResult.problems.join('；')} />
+            )}
+            {dryRunResult.skipped.length > 0 && (
+              <Alert type="info" showIcon
+                message={`跳过 ${dryRunResult.skipped.length} 层`}
+                description={dryRunResult.skipped.map((s) => `${s.path}：${s.reason}`).join('；')} />
+            )}
+            <Table
+              size="small"
+              rowKey={(r) => r.case_key || r.case_id}
+              dataSource={dryRunResult.rows}
+              pagination={{ pageSize: 20, size: 'small' }}
+              columns={[
+                { title: '用例', dataIndex: 'case_id', width: 120 },
+                {
+                  title: '归类', dataIndex: 'bucket', width: 110,
+                  render: (b: string) => {
+                    const label: Record<string, [string, string]> = {
+                      auto: ['可自动判定', 'blue'],
+                      unresolved: ['Unresolved', 'orange'],
+                      hw_mismatch: ['HwMismatch', 'red'],
+                    }
+                    const [text, color] = label[b] || [b, 'default']
+                    return <Tag color={color}>{text}</Tag>
+                  },
+                },
+                { title: '判定', dataIndex: 'status', width: 100 },
+                {
+                  title: '出口状态', dataIndex: 'export_status', width: 100,
+                  render: (s: string) => (s ? <Text code>{s}</Text> : <Text type="secondary">—</Text>),
+                },
+                {
+                  title: '原因', dataIndex: 'reason',
+                  render: (s: string) => <Text style={{ fontSize: 12 }}>{s || '—'}</Text>,
+                },
+              ]}
+              expandable={{
+                expandedRowRender: (r) => (
+                  <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                    <div>
+                      抽取关键字：
+                      {r.keywords.length > 0
+                        ? r.keywords.map((k) => <Tag key={k}>{k}</Tag>)
+                        : <Text type="secondary">无（预期结果是反向描述，按原逻辑判）</Text>}
+                    </div>
+                    <pre style={{ margin: 0, fontSize: 12, whiteSpace: 'pre-wrap' }}>
+                      {r.simulated_output}
+                    </pre>
+                  </Space>
+                ),
+              }}
+            />
+          </Space>
+        )}
+      </Modal>
 
       {/* ===== AI 分析抽屉 ===== */}
       <AIAnalysisDrawer

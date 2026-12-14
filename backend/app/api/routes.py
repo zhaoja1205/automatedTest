@@ -5298,6 +5298,157 @@ async def probe_platform_board(payload: ProfileProbeRequest, request: Request):
     return report
 
 
+class DryRunRequest(BaseModel):
+    """dry-run 请求：不连板，用会话里已选中的用例跑完整判定链。"""
+    case_ids: List[str] = Field(default_factory=list, description="case_key；空则用已选用例")
+    project_id: str = Field("", description="项目外壳，用它引用的 profile / board")
+    profile: str = Field("", description="直接指定项目 profile；空则取项目 test.profile")
+    board: str = Field("", description="直接指定板卡 profile；空则取项目 test.board")
+
+    model_config = {"extra": "ignore"}
+
+
+def _dry_run_one(case: dict, parser, profile, board, board_name: str) -> dict:
+    """单条用例的 dry-run：预检 → 判据解析 → 造输出 → 匹配 → 状态映射。"""
+    from app.core import dry_run, hardware_match, unresolved_check
+
+    payload = {
+        "test_steps": case.get("test_steps", ""),
+        "expected_result": case.get("expected_result", ""),
+        "prerequisites": case.get("prerequisites", ""),
+        "description": case.get("description", ""),
+    }
+    row = {
+        "case_key": case.get("case_key") or case.get("case_id", ""),
+        "case_id": case.get("case_id", ""),
+        "keywords": [],
+        "simulated_output": "",
+        "hardware_match": "",
+        "hardware_reason": "",
+        "export_status": "",
+    }
+
+    try:
+        unresolved, reason = unresolved_check.check_unresolved(payload)
+    except Exception as exc:  # 预检异常不能打断整份报告
+        unresolved, reason = False, ""
+        row["match_reason"] = f"可执行性预检异常：{exc}"
+    if unresolved:
+        from app.core.excel_handler import ExcelHandler
+        row.update({"status": "Unresolved", "match_reason": reason,
+                    "export_status": ExcelHandler.export_status("Unresolved")})
+        return row
+
+    if board:
+        try:
+            verdict = hardware_match.check_hardware_match(payload, board)
+            row["hardware_match"] = verdict.get("hardware_match", "")
+            row["hardware_reason"] = verdict.get("reason", "")
+        except Exception as exc:
+            row["hardware_reason"] = f"硬件匹配校验异常：{exc}"
+
+    keywords = dry_run.extract_expected_keywords(payload["expected_result"])
+    simulated = dry_run.synthesize_output(case, keywords)
+    row["keywords"] = keywords
+    row["simulated_output"] = simulated
+
+    try:
+        criteria = parser.parse(payload["expected_result"])
+        matched = parser.match(criteria, simulated, 0)
+        passed = matched.passed
+        reason = matched.reason or ""
+        confidence = getattr(matched, "confidence", 0.0)
+    except Exception as exc:
+        row.update({"status": "Review", "match_reason": f"判据解析异常：{exc}"})
+        return row
+
+    if passed is None:
+        status = "Review"
+    elif passed:
+        status = "Pass"
+    else:
+        status = "Fail"
+    row["status"] = status
+    row["match_reason"] = reason
+    row["confidence"] = float(confidence or 0.0)
+
+    # 状态映射：走 Excel 出口的同一张表，确保转成 NT/BLOCK 后不破统计恒等式
+    from app.core.excel_handler import ExcelHandler
+    row["export_status"] = ExcelHandler.export_status(row["status"])
+    if row["hardware_match"] == "mismatch":
+        row["export_status"] = ExcelHandler.export_status("HwMismatch")
+    return row
+
+
+@router.post("/execute/dry-run")
+async def dry_run_execution(payload: DryRunRequest, request: Request):
+    """Phase 5：假 SSH 跑完整链路，板子不在线也能验证契约。
+
+    读用例 → 硬件匹配 → 判据解析 → 模拟输出 → 判定 → 状态映射。
+    只读，不改会话状态、不落执行记录。
+    """
+    from app.core import dry_run as dry_run_mod
+    from app.core import profile_schema, test_profile
+    from app.core.expected_parser import ExpectedResultParser
+
+    session = request.state.session
+    cases = list(session.test_cases or [])
+    if not cases:
+        raise HTTPException(status_code=400, detail="请先上传用例文件")
+
+    if payload.case_ids:
+        wanted = set(payload.case_ids)
+        cases = [c for c in cases
+                 if c.get("case_key") in wanted or c.get("case_id") in wanted]
+    else:
+        cases = [c for c in cases if c.get("selected", False)] or cases
+    if not cases:
+        raise HTTPException(status_code=400, detail="请至少选择一条要验证的测试用例")
+
+    project_id = payload.project_id or getattr(session, "project_id", "") or ""
+    profile_path = payload.profile
+    board_path = payload.board
+    if project_id and not (profile_path and board_path):
+        try:
+            from app.core import creator_store
+            test_block = (creator_store.get_project(project_id) or {}).get("test") or {}
+            profile_path = profile_path or test_block.get("profile", "") or ""
+            board_path = board_path or test_block.get("board", "") or ""
+        except Exception:
+            pass
+
+    board = {}
+    try:
+        board = test_profile.load_board(board_path) if board_path else {}
+        profile = test_profile.load_profile(profile_path)
+        threshold = test_profile.keyword_threshold(profile)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"profile 加载失败：{exc}")
+
+    layers: list[str] = []
+    skipped: list[dict] = []
+    try:
+        preview = profile_schema.resolve_preview(profile_path, board_path)
+        layers = preview.get("layers") or []
+        skipped = preview.get("skipped") or []
+    except Exception:
+        pass
+
+    parser = ExpectedResultParser(keyword_threshold=threshold)
+    rows = [_dry_run_one(c, parser, profile, board, board_path) for c in cases]
+    report = dry_run_mod.build_contract_report(
+        cases, rows, profile_layers=layers,
+        board_name=(board or {}).get("name") or board_path,
+        skipped=skipped,
+    )
+    report.update({
+        "profile": profile_path,
+        "board": (board or {}).get("name") or board_path,
+        "keyword_threshold": threshold,
+    })
+    return report
+
+
 class ProfileTuneRequest(BaseModel):
     run_ids: List[str] = Field(default_factory=list, description="只分析这些执行记录；空则取最近 N 次")
     limit: int = Field(10, ge=1, le=50, description="未指定 run_ids 时取最近多少次执行")

@@ -335,6 +335,45 @@ export const startExecution = (caseIds?: string[], projectId?: string) =>
     ...(projectId ? { project_id: projectId } : {}),
   })
 
+export interface DryRunCaseRow {
+  case_key: string
+  case_id: string
+  description: string
+  bucket: 'auto' | 'unresolved' | 'hw_mismatch'
+  status: string
+  hardware_match: string
+  reason: string
+  keywords: string[]
+  simulated_output: string
+  export_status: string
+  confidence: number
+}
+
+export interface DryRunResponse {
+  total: number
+  auto: number
+  unresolved: number
+  hw_mismatch: number
+  ok: boolean
+  problems: string[]
+  profile_layers: string[]
+  board: string
+  skipped: Array<{ path: string; reason: string }>
+  rows: DryRunCaseRow[]
+  profile: string
+  keyword_threshold: number
+}
+
+/**
+ * Phase 5：dry-run。不连板，用假 SSH 跑完整判定链，
+ * 返回契约检查报告（多少条可自动 / unresolved / hw mismatch）。
+ */
+export const dryRunExecution = (caseIds?: string[], projectId?: string) =>
+  api.post<DryRunResponse>('/execute/dry-run', {
+    case_ids: caseIds || [],
+    ...(projectId ? { project_id: projectId } : {}),
+  }, { timeout: 60000 })
+
 /**
  * 下载结果 Excel（备注列始终附带实际执行日志）。
  * regenerateStats=true 时由 AI 重新生成「数据统计」页内容，耗时较长；
