@@ -6,6 +6,9 @@
 export interface TestRun {
   run_id: string
   session_id: string
+  project_id?: string
+  /** 本次执行所用用例版本（项目版本目录名，如 v1） */
+  case_version?: string
   status: 'finished' | 'stopped' | 'failed'
   started_at: string
   ended_at: string | null
