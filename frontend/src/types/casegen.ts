@@ -777,3 +777,30 @@ export interface GeneratedCase {
   /** 导出目标 Sheet（故障测试用例显式标记为「故障测试」） */
   sheet_name?: string
 }
+
+/** 集成测试用例：所选源文件视为一个集成测试套件，直接生成到测试目录根 */
+export interface IntegrationTestScaffoldResult {
+  test_directory: string
+  /** 测试目录根下的 AI 提示词，相对测试目录根 */
+  prompt_file: string
+  source_directory: string
+  suite_name: string
+  directory_count: number
+  /** 参与集成的源文件总数 */
+  file_count: number
+  /** 参与集成的源文件（相对源码目录） */
+  files: string[]
+  /** mirror 下已复制的源文件 / 头文件（相对测试目录根，保留源码相对路径） */
+  mirror_files: string[]
+  test_file: string
+  makefile: string
+  stubs_directory: string
+  /** 测试输出产物目录（gtest XML / 日志 / 覆盖率报告），相对测试目录根 */
+  doc_directory: string
+  script: string
+  tools_directory: string
+  tools_copied: boolean
+  tools_file_count: number
+  created_files: string[]
+  skipped_files: string[]
+}

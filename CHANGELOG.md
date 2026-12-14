@@ -7,6 +7,25 @@
 
 ---
 
+## [未发布] — 2026-12-14 — 新增集成测试用例生成与执行模块
+
+### 新增 — 集成测试用例：所选源文件作为一个测试套件生成到测试目录根
+
+- **`backend/app/api/integration_routes.py`** — 新增 `/api/casegen/integration-test` 路由：`source-scan`（复用单元测试的源码扫描规则）、`generate-scaffold`（所选源文件视为一个集成测试套件，不划分 Module，直接生成到测试目录根）、`scan`（兼容旧的 类别/器件/用例 目录结构）、`run` / `clear` / `report`（执行 run.sh、清理产物、解析 gtest XML 与覆盖率）
+- **`backend/app/templates/integration_test/`** — 新增 `Makefile.template` 与 `run.sh.template`：生成 `mirror/`（保留源码相对路径的源文件与同主文件名头文件）、测试源文件、`stubs/`、`doc/`、`AI_PROMPT.md`，并复用单元测试模块的 gtest / lcov 工具链；测试目录不允许与源码目录相同或位于其内部
+- **`backend/app/api/unit_run_routes.py`** — `_scan_test_root` / `_resolve_case_directory` 增加 `kind_label` 参数，错误提示区分「单元测试 / 集成测试」；集成测试直接复用扫描、执行与报告解析逻辑
+- **`backend/app/main.py`** — 注册集成测试路由（`/api/casegen/integration-test`）
+- **`frontend/src/pages/casegen/IntegrationTestGenPage.tsx`** — 新增三步向导：源码目录 → 勾选参与集成的源文件 → 指定测试目录并生成；编辑状态自动保存到 sessionStorage，草稿箱独立于单元测试模块
+- **`frontend/src/pages/integrationtest/IntegrationTestRunPage.tsx`** — 新增集成测试执行页：识别单个集成测试套件，支持运行、清除产物，展示用例文件是否仍为空、运行结果与覆盖率摘要
+- **`frontend/src/components/Layout.tsx`** — 「单元测试」侧边栏改为单元测试 + 集成测试分区，新增「集成测试用例」「集成测试执行」入口；路由按 `/casegen/integration`、`/integrationtest/run` 高亮
+- **`backend/tests/test_integration_test_scaffold.py`** — 新增集成测试脚手架回归用例
+
+### 改进 — 单元测试用例页说明与 AI 提示词工作流对齐
+
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 去掉「开发中」标签，说明改为：生成的 `test_源文件名.cpp` 为空白占位，将同目录 `AI_PROMPT.md` 交给 AI 编程工具补充 gtest 用例，完成后在「单元测试报告」页查看结果
+
+---
+
 ## [未发布] — 2026-12-04 — 修复部分执行时未选用例备注被写入日志文字
 
 ### 修复 — 只执行 / 只下载部分用例时未选用例「备注」被上一轮日志覆盖

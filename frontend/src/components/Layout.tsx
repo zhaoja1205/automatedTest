@@ -63,11 +63,15 @@ const REPORT_SIDER_MENUS = [
   { key: '/records/reports', icon: <BarChartOutlined />, label: '测试报告' },
 ]
 
-/** 「单元测试」模块侧边菜单：用例生成 / 执行 / 报告 / 工作区配置 */
+/** 「单元测试」模块侧边菜单：单元测试 + 集成测试 的用例生成 / 执行 / 报告 */
 const UNIT_SIDER_MENUS = [
   { key: '/casegen/unit', icon: <CodeSandboxOutlined />, label: '单元测试用例' },
   { key: '/unittest/run', icon: <PlayCircleOutlined />, label: '单元测试执行' },
   { key: '/unittest/report', icon: <FileDoneOutlined />, label: '单元测试报告' },
+  { key: 'divider-integration', type: 'divider' as const },
+  { key: '/casegen/integration', icon: <ApartmentOutlined />, label: '集成测试用例' },
+  { key: '/integrationtest/run', icon: <PlayCircleOutlined />, label: '集成测试执行' },
+  { key: 'divider-unit-config', type: 'divider' as const },
   { key: '/unittest/config', icon: <SettingOutlined />, label: '单元测试配置' },
 ]
 
@@ -102,6 +106,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     : location.pathname.startsWith('/records')
       ? 'report'
       : location.pathname.startsWith('/casegen/unit') ||
+          location.pathname.startsWith('/casegen/integration') ||
+          location.pathname.startsWith('/integrationtest') ||
           location.pathname.startsWith('/unittest')
         ? 'unit'
         : location.pathname.startsWith('/casegen')
@@ -153,6 +159,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/unittest/config')) return '/unittest/config'
     if (path.startsWith('/unittest/run')) return '/unittest/run'
     if (path.startsWith('/casegen/unit')) return '/casegen/unit'
+    // 集成测试模块
+    if (path.startsWith('/integrationtest/run')) return '/integrationtest/run'
+    if (path.startsWith('/casegen/integration')) return '/casegen/integration'
     // 软件测试模块（用例生成）
     if (path.startsWith('/casegen/merge')) return '/casegen/merge'
     if (path.startsWith('/casegen')) return '/casegen'

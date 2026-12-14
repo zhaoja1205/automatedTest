@@ -694,8 +694,11 @@ def _collect_cases(
     return cases
 
 
-def _scan_test_root(root: str) -> dict:
-    """扫描测试目录根，返回三级 Module 分层与每个用例的产物摘要。"""
+def _scan_test_root(root: str, kind_label: str = "单元") -> dict:
+    """扫描测试目录根，返回三级 Module 分层与每个用例的产物摘要。
+
+    ``kind_label`` 用于错误提示中的「单元测试 / 集成测试」区分。
+    """
     token = _register_root(root)
     cases_total = 0
 
@@ -753,7 +756,7 @@ def _scan_test_root(root: str) -> dict:
         raise HTTPException(
             status_code=400,
             detail=(
-                "未在测试目录中识别到单元测试用例："
+                f"未在测试目录中识别到{kind_label}测试用例："
                 "用例目录应包含 run.sh / Makefile / mirror"
             ),
         )
@@ -850,8 +853,11 @@ def _parse_case_report(case_path: str, root: str, token: str) -> dict:
 # ---------------------------------------------------------------------------
 # 脚本执行
 # ---------------------------------------------------------------------------
-def _resolve_case_directory(raw: str) -> tuple[str, str]:
-    """解析用例目录，并校验其位于已扫描登记的测试目录根下。"""
+def _resolve_case_directory(raw: str, kind_label: str = "单元") -> tuple[str, str]:
+    """解析用例目录，并校验其位于已扫描登记的测试目录根下。
+
+    ``kind_label`` 只用于错误提示，便于区分单元测试 / 集成测试。
+    """
     case_path = _resolve_existing_dir(raw, "用例目录")
     root = _find_registered_root(case_path)
     if root is None:
@@ -862,7 +868,7 @@ def _resolve_case_directory(raw: str) -> tuple[str, str]:
     if not _looks_like_case_dir(case_path):
         raise HTTPException(
             status_code=400,
-            detail=f"该目录不是单元测试用例目录: {case_path}",
+            detail=f"该目录不是{kind_label}测试用例目录: {case_path}",
         )
     return root, case_path
 

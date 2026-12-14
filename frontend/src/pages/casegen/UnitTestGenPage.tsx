@@ -4,7 +4,8 @@
  * 流程：源码目录 → 被测文件 → Module 划分（AI 三级划分 + 手动调整）
  *      → 生成测试目录（按划分给每个源文件生成固定模板）。
  * 当前编辑状态与草稿箱均保存在 sessionStorage，刷新页面不会丢失。
- * 待实现：补充 gtest 用例代码、预览与导出。
+ * gtest 用例由各测试目录的 AI_PROMPT.md 指导 AI 工具补充，
+ * 完成后可在「单元测试报告」页面查看用例与覆盖率结果。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Key } from 'react'
@@ -634,7 +635,7 @@ export default function UnitTestGenPage() {
       // 立即写入最新快照，避免防抖窗口内的最后修改丢失
       autosaveUnitState(buildSnapshot())
       flushUnitAutoSave()
-      message.success('当前流程已完成并自动保存；gtest 用例补充与导出待后续版本实现')
+      message.success('当前流程已完成并自动保存；请将各测试目录的 AI_PROMPT.md 交给 AI 工具补充 gtest 用例')
       return
     }
     handleStepChange(current + 1)
@@ -937,15 +938,14 @@ export default function UnitTestGenPage() {
       <Card style={{ marginBottom: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
-            <Space align="center" size={8}>
-              <Title level={4} style={{ margin: 0 }}>单元测试用例</Title>
-              <Tag color="processing">开发中</Tag>
-            </Space>
+            <Title level={4} style={{ margin: 0 }}>单元测试用例</Title>
             <Paragraph type="secondary" style={{ margin: '8px 0 0' }}>
               按向导分阶段完成：输入被测源码目录 → 勾选被测文件 → AI 三级划分 Module 并手动调整 →
               指定测试目录并按划分生成每个源文件的固定测试模板。
+              生成后每个测试目录内的 test_源文件名.cpp 为空白占位，补充 gtest 用例的方法：将同目录的 AI_PROMPT.md
+              作为提示词交给 AI 编程工具，按提示词完成用例编写。
+              随后可在「单元测试报告」页面输入测试目录查看结果。
               当前编辑内容自动保存在 sessionStorage，刷新页面不会丢失；也可在草稿箱中保存命名快照。
-              gtest 用例代码补充与导出待后续版本实现。
             </Paragraph>
           </div>
           <Space>
@@ -1443,7 +1443,7 @@ export default function UnitTestGenPage() {
                 按当前 Module 划分，为每个源文件生成一个测试目录，包含：
                 <Text code>mirror/</Text>（源文件与同目录同主文件名的头文件）、
                 <Text code>Makefile</Text>、
-                <Text code>test_源文件名.cpp</Text>（空白占位，后续补充 gtest 代码）、
+                <Text code>test_源文件名.cpp</Text>（空白占位，按 AI_PROMPT.md 补充 gtest 用例）、
                 <Text code>AI_PROMPT.md</Text>（给 AI 工具的单文件提示词：源码项目路径、头文件拷贝、static direct-call wrappers、桩、固定 Case 注释格式和未覆盖部分报告格式）、
                 <Text code>stubs/</Text>（空目录，供后续按源文件依赖补充）、
                 <Text code>doc/</Text>（测试输出产物：gtest XML、日志与覆盖率报告）、
