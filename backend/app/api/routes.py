@@ -5298,6 +5298,78 @@ async def probe_platform_board(payload: ProfileProbeRequest, request: Request):
     return report
 
 
+class ProfileTuneRequest(BaseModel):
+    run_ids: List[str] = Field(default_factory=list, description="只分析这些执行记录；空则取最近 N 次")
+    limit: int = Field(10, ge=1, le=50, description="未指定 run_ids 时取最近多少次执行")
+    chapter: str = Field("", description="限定某个项目，避免跨项目混样本")
+    criterion_mapping: Optional[dict] = Field(None, description="当前判据配置；空则用 defaults")
+    use_ai: bool = Field(True, description="是否请求 LLM 解释；false 或 AI 不可用时只用本地统计")
+    name: str = Field("")
+    save: bool = Field(True, description="是否把建议写入 _drafts/")
+
+    model_config = {"extra": "ignore"}
+
+
+@router.post("/profiles/tune")
+async def tune_platform_thresholds(payload: ProfileTuneRequest, request: Request):
+    """Phase 3.6：从历史执行记录里筛环境噪音 Fail，给出 threshold/tolerance 建议。
+
+    建议只写进 `_drafts/`，不改正式 profile。AI 不可用时回退为本地统计。
+    """
+    from app.core import profile_gen, test_profile, threshold_tuning
+    from app.core.history_store import get_history_store
+
+    loop = asyncio.get_event_loop()
+    store = get_history_store()
+
+    run_ids = [r for r in (payload.run_ids or []) if r]
+    if not run_ids:
+        runs, _ = await loop.run_in_executor(
+            None, lambda: store.list_runs(limit=payload.limit, project_id=payload.chapter))
+        run_ids = [r.get("run_id", "") for r in runs if r.get("run_id")]
+
+    results: list[dict] = []
+    for run_id in run_ids:
+        results.extend(await loop.run_in_executor(None, store.get_run_results, run_id))
+
+    defaults = test_profile.load_profile("") or {}
+    mapping = payload.criterion_mapping
+    if not isinstance(mapping, dict):
+        mapping = defaults.get("criterion_mapping") or {}
+
+    samples = threshold_tuning.collect_samples(results)
+    ai_advice = None
+    if payload.use_ai and samples:
+        try:
+            service = _get_ai_service(request.state.session)
+            advice = await service.suggest_threshold_tuning(mapping, samples)
+            if isinstance(advice, dict) and not advice.get("_error"):
+                ai_advice = advice
+        except Exception as exc:  # AI 失败不影响统计结论
+            logger.warning("阈值调优 AI 调用失败，回退本地统计: %s", exc)
+
+    report = threshold_tuning.build_tuning_report(
+        results, mapping, defaults.get("criterion_mapping") or {}, ai_advice)
+    report.update({
+        "run_ids": run_ids,
+        "result_count": len(results),
+        "criterion_mapping": mapping,
+    })
+    if isinstance(ai_advice, dict):
+        report["ai_model"] = ai_advice.get("_model", "")
+
+    if payload.save and report["suggestions"]:
+        try:
+            report["draft"] = profile_gen.save_draft(
+                {"name": payload.name or "threshold-tuning",
+                 "criterion_mapping": mapping,
+                 "threshold_suggestions": report["suggestions"]},
+                layer="projects", name=payload.name or "threshold-tuning")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    return report
+
+
 @router.delete("/reports/{report_id}")
 async def delete_report_endpoint(report_id: str):
     """删除一个报告。"""

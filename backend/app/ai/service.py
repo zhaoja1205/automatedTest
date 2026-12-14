@@ -24,6 +24,7 @@ from .prompts import req_parse as req_parse_prompt
 from .prompts import arch_design as arch_design_prompt
 from .prompts import bug_description as bug_description_prompt
 from .prompts import statistics as statistics_prompt
+from .prompts import threshold_tuning as threshold_tuning_prompt
 from .prompts import func_brief as func_brief_prompt
 from .prompts import unit_module_division as unit_module_division_prompt
 from app.core.unit_modules import normalize_division
@@ -877,6 +878,53 @@ class AIService:
             "_tokens": resp.input_tokens + resp.output_tokens,
         }
         return result
+
+    # ------------------------------------------------------------------
+    # 判据阈值调优建议
+    # ------------------------------------------------------------------
+    async def suggest_threshold_tuning(
+        self, criterion_mapping: dict, samples: list[dict]
+    ) -> Optional[dict]:
+        """分析环境噪音 Fail 样本，给出 threshold / tolerance 调整建议。
+
+        返回 ``{"suggestions": [...], "note": ..., "_model", "_tokens"}``；
+        AI 不可用或调用失败时返回 ``{"_error": "原因"}``，调用方回退到本地统计。
+        建议只用于生成草稿，绝不直接改正式 profile。
+        """
+        if not self.enabled:
+            return {"_error": "AI 功能未启用"}
+        if self.provider is None:
+            return {"_error": "Provider 未就绪（缺少 API Key？）"}
+
+        system_prompt = self._system_prompt(
+            "threshold_tuning", threshold_tuning_prompt.SYSTEM_PROMPT
+        )
+        user_msg = threshold_tuning_prompt.build_tuning_prompt(
+            criterion_mapping or {}, samples or []
+        )
+        resp = await self.provider.complete(
+            system_prompt=system_prompt,
+            user_prompt=user_msg,
+            temperature=0.2,
+            max_tokens=1500,
+        )
+        if not resp.ok:
+            return {"_error": f"API 调用失败: {resp.error}"}
+
+        parsed = self._parse_json_response(resp.content)
+        if not parsed:
+            return {"_error": f"JSON 解析失败，原始内容: {resp.content[:200]}"}
+
+        suggestions = parsed.get("suggestions")
+        if not isinstance(suggestions, list):
+            suggestions = []
+
+        return {
+            "suggestions": suggestions,
+            "note": str(parsed.get("note") or "").strip(),
+            "_model": resp.model,
+            "_tokens": resp.input_tokens + resp.output_tokens,
+        }
 
     # ------------------------------------------------------------------
     # 数据统计页文案生成

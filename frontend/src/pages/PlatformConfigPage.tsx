@@ -16,15 +16,15 @@ import {
 } from 'antd'
 import {
   CheckCircleOutlined, CloseCircleOutlined, ExperimentOutlined, FileAddOutlined, ImportOutlined,
-  ReloadOutlined, SettingOutlined, WarningOutlined,
+  ReloadOutlined, SettingOutlined, SlidersOutlined, WarningOutlined,
 } from '@ant-design/icons'
 import {
   listProfiles, getProfile, resolveProfile, importBoardProfile, resolveCredentials,
-  generateProfileDraft, probeProfileBoard,
+  generateProfileDraft, probeProfileBoard, tuneProfileThresholds,
 } from '../api/profileApi'
 import type {
   BoardCredentials, CredentialSource, ProfileGenerateResponse, ProfileIssue, ProfileListResponse,
-  ProfileProbeResponse, ProfileValidation, ProfileResolveResponse,
+  ProfileProbeResponse, ProfileTuneResponse, ProfileValidation, ProfileResolveResponse,
 } from '../api/profileApi'
 import { listTestProjects, type TestProjectSummary } from '../api/testProjectApi'
 
@@ -88,6 +88,8 @@ export default function PlatformConfigPage() {
   const [probing, setProbing] = useState(false)
   const [generateResult, setGenerateResult] = useState<ProfileGenerateResponse>()
   const [probeResult, setProbeResult] = useState<ProfileProbeResponse>()
+  const [tuning, setTuning] = useState(false)
+  const [tuneResult, setTuneResult] = useState<ProfileTuneResponse>()
 
   const fileOptions = useMemo(() => {
     const opts: Array<{ value: string; label: string }> = []
@@ -234,6 +236,31 @@ export default function PlatformConfigPage() {
       message.error(detail || '探测失败')
     } finally {
       setProbing(false)
+    }
+  }
+
+  /** 从历史执行记录筛环境噪音 Fail，给出 threshold / tolerance 建议（只落草稿） */
+  const handleTune = async () => {
+    setTuning(true)
+    try {
+      const res = await tuneProfileThresholds({
+        limit: 10,
+        chapter: projectId || undefined,
+        use_ai: true,
+        name: draftName.trim() || undefined,
+        save: true,
+      })
+      setTuneResult(res.data)
+      if (res.data.suggestions.length > 0) {
+        message.success(`建议调整 ${res.data.suggestions.length} 项`)
+      } else {
+        message.info('没有筛到可调的环境噪音样本')
+      }
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '阈值调优失败')
+    } finally {
+      setTuning(false)
     }
   }
 
@@ -568,6 +595,13 @@ export default function PlatformConfigPage() {
             >
               探测回填
             </Button>
+            <Button
+              icon={<SlidersOutlined />}
+              loading={tuning}
+              onClick={handleTune}
+            >
+              阈值调优
+            </Button>
           </Space>
         }
       >
@@ -649,6 +683,40 @@ export default function PlatformConfigPage() {
                     ))}
                   </span>
                   {probeResult.draft && <Text code>{probeResult.draft.path}</Text>}
+                </Space>
+              }
+            />
+          )}
+
+          {tuneResult && (
+            <Alert
+              type={tuneResult.suggestions.length > 0 ? 'info' : 'success'}
+              showIcon
+              message={
+                tuneResult.suggestions.length > 0
+                  ? `阈值调优：${tuneResult.suggestions.length} 条建议（来源：${tuneResult.source === 'ai' ? 'AI' : '本地统计'}，样本 ${tuneResult.sample_count} 条）`
+                  : `阈值调优：未发现可调的环境噪音样本（样本 ${tuneResult.sample_count} 条）`
+              }
+              description={
+                <Space direction="vertical" size={6} style={{ width: '100%' }}>
+                  {tuneResult.note && <Text type="secondary">{tuneResult.note}</Text>}
+                  {tuneResult.suggestions.map((s, i) => (
+                    <div key={`${s.criterion}-${s.key}-${i}`}>
+                      <Text code>{s.criterion}</Text>{' '}
+                      <Text>{s.key}</Text>{' '}
+                      <Text delete={s.current !== undefined}>{s.current ?? '—'}</Text>
+                      {' → '}
+                      <Text strong>{s.proposed}</Text>{' '}
+                      <Tag color={s.confidence === 'high' ? 'green' : s.confidence === 'low' ? 'orange' : 'blue'}>
+                        {s.confidence}
+                      </Tag>
+                      <Text type="secondary">（样本 {s.sample_count}）</Text>
+                      <div>
+                        <Text type="secondary">{s.reason}</Text>
+                      </div>
+                    </div>
+                  ))}
+                  {tuneResult.draft && <Text code>{tuneResult.draft.path}</Text>}
                 </Space>
               }
             />

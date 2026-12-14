@@ -197,3 +197,51 @@ export interface ProfileProbeResponse {
 /** 连板逐位探测 mask 可用性，回填 ★ 字段（采集，非生成） */
 export const probeProfileBoard = (payload: ProfileProbeRequest) =>
   api.post<ProfileProbeResponse>('/profiles/probe', payload, { timeout: 180000 })
+
+export interface ThresholdSuggestion {
+  criterion: string
+  key: string
+  current?: number
+  proposed: number
+  sample_count: number
+  reason: string
+  confidence: string
+  source?: 'ai' | 'heuristic'
+}
+
+export interface ProfileTuneRequest {
+  run_ids?: string[]
+  limit?: number
+  chapter?: string
+  criterion_mapping?: Record<string, unknown>
+  use_ai?: boolean
+  name?: string
+  save?: boolean
+}
+
+export interface ProfileTuneResponse {
+  source: 'ai' | 'heuristic'
+  note: string
+  sample_count: number
+  result_count: number
+  samples: Array<{
+    case_id: string
+    status: string
+    expected_result: string
+    actual_result: string
+    noise_reason: string
+    match_reason: string
+  }>
+  suggestions: ThresholdSuggestion[]
+  needs_review: boolean
+  run_ids: string[]
+  ai_model?: string
+  draft?: DraftRef
+}
+
+/**
+ * 从历史执行记录筛环境噪音 Fail，给出 threshold / tolerance 建议。
+ * AI 不可用时后端自动回退为本地统计（source = heuristic）。
+ */
+export const tuneProfileThresholds = (payload: ProfileTuneRequest) =>
+  api.post<ProfileTuneResponse>('/profiles/tune', payload, { timeout: 120000 })
