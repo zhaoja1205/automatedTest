@@ -5037,6 +5037,140 @@ async def get_report_detail(report_id: str):
     return report
 
 
+@router.get("/profiles")
+async def list_platform_profiles():
+    """列出 runtime/profiles 下三层 profile（只读，Phase 0）。"""
+    from app.core import profile_schema
+
+    data = profile_schema.list_profiles()
+    data["known_oracles"] = profile_schema.known_oracles()
+    return data
+
+
+# 注意：必须放在 /profiles/{layer}/{name} 之前
+@router.get("/profiles/resolve")
+async def resolve_platform_profile(project_id: str = Query("", description="空 = 仅 defaults")):
+    """按项目合并 defaults → board → project，返回生效配置与每个键的来源。"""
+    from app.core import creator_store, profile_schema
+
+    if not project_id:
+        return profile_schema.resolve_preview("")
+
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    profile_ref = profile_schema.project_profile_ref(project)
+    board_ref = ((project.get("test") or {}).get("board") or "").strip()
+    try:
+        preview = profile_schema.resolve_preview(profile_ref, board=board_ref)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    preview["project_id"] = project_id
+    preview["profile"] = profile_ref
+    preview["board"] = board_ref
+    return preview
+
+
+@router.post("/profiles/{layer}/{name}/import-board-profile")
+async def import_platform_board_profile(
+    layer: str,
+    name: str,
+    overwrite: bool = Query(False, description="目标已存在时是否覆盖"),
+    file: UploadFile = File(..., description="参考格式的板卡 yaml"),
+):
+    """导入参考 skill 格式的板卡 profile，规范化后写入 boards/<name>.yaml。"""
+    from app.core import profile_schema
+
+    flag = file if isinstance(file, UploadFile) else None
+    if flag is not None:
+        raw = await flag.read()
+    else:
+        # 依赖注入默认值（python-multipart 未安装等场景）下按原始值兜底
+        raw = getattr(file, "file", file)
+        if hasattr(raw, "read"):
+            raw = await raw.read() if asyncio.iscoroutinefunction(raw.read) else raw.read()
+    try:
+        content = raw.decode("utf-8") if isinstance(raw, bytes) else str(raw)
+    except UnicodeDecodeError:
+        raise HTTPException(status_code=400, detail="板卡 profile 必须是 UTF-8 文本")
+
+    rel = f"{layer}/{name}"
+    if not rel.endswith(".yaml"):
+        rel += ".yaml"
+    try:
+        return profile_schema.import_board_profile(rel, content, overwrite=overwrite)
+    except FileExistsError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@router.get("/profiles/credentials")
+async def resolve_platform_credentials(request: Request, project_id: str = Query(..., min_length=1)):
+    """预览项目的生效连接凭据：板卡 profile 优先，空则回落当前会话 SSH 配置。"""
+    from app.core import creator_store, profile_schema, test_profile
+
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+
+    profile_ref = profile_schema.project_profile_ref(project)
+    board_ref = ((project.get("test") or {}).get("board") or "").strip()
+    board = test_profile.load_board(board_ref)
+    if not board and profile_ref:
+        # 项目 profile 没单独写 board 时，沿用 profile 里内嵌的 board 段
+        board = {"board": (test_profile.load_profile(profile_ref) or {}).get("board") or {}}
+
+    session = request.state.session
+    result = profile_schema.resolve_board_credentials(board, session.ssh_config)
+    result.update({"project_id": project_id, "profile": profile_ref, "board_profile": board_ref})
+    return result
+
+
+@router.get("/profiles/{layer}/{name}")
+async def get_platform_profile(layer: str, name: str):
+    """读单个 profile：原文 + 校验结果。"""
+    from app.core import profile_schema
+
+    rel = f"{layer}/{name}"
+    if not rel.endswith(".yaml"):
+        rel += ".yaml"
+    try:
+        with open(profile_schema._abs_path(rel), encoding="utf-8") as f:
+            content = f.read()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except OSError:
+        raise HTTPException(status_code=404, detail=f"profile 不存在: {rel}")
+    try:
+        validation = profile_schema.validate_file(rel)
+    except FileNotFoundError:
+        raise HTTPException(status_code=404, detail=f"profile 不存在: {rel}")
+    return {
+        "path": rel,
+        "layer": validation["layer"],
+        "name": validation["name"],
+        "content": content,
+        "validation": validation,
+    }
+
+
+@router.post("/profiles/{layer}/{name}/validate")
+async def validate_platform_profile(layer: str, name: str):
+    """重新校验单个 profile（只读）。"""
+    from app.core import profile_schema
+
+    rel = f"{layer}/{name}"
+    if not rel.endswith(".yaml"):
+        rel += ".yaml"
+    try:
+        return profile_schema.validate_file(rel)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+
+
 @router.delete("/reports/{report_id}")
 async def delete_report_endpoint(report_id: str):
     """删除一个报告。"""

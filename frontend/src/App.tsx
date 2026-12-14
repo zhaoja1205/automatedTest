@@ -17,6 +17,7 @@ import ReportsPage from './pages/ReportsPage'
 import ReportViewPage from './pages/ReportViewPage'
 import CaseGenPage from './pages/casegen/CaseGenPage'
 import TestProjectsPage from './pages/TestProjectsPage'
+import PlatformConfigPage from './pages/PlatformConfigPage'
 import UnitTestGenPage from './pages/casegen/UnitTestGenPage'
 import MergeCasesPage from './pages/casegen/MergeCasesPage'
 import UnitTestRunPage from './pages/unittest/UnitTestRunPage'
@@ -61,6 +62,7 @@ function App() {
           <Route path="/casegen" element={<CaseGenPage />} />
           {/* 测试项目外壳 */}
           <Route path="/projects" element={<TestProjectsPage />} />
+          <Route path="/platform/profiles" element={<PlatformConfigPage />} />
           <Route path="/casegen/merge" element={<MergeCasesPage />} />
           {/* 单元测试模块 */}
           <Route path="/casegen/unit" element={<UnitTestGenPage />} />

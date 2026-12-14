@@ -43,6 +43,7 @@ const HEADER_TABS = [
 const SWTEST_SIDER_MENUS = [
   { key: '/', icon: <ExperimentOutlined />, label: '测试执行' },
   { key: '/projects', icon: <FolderOpenOutlined />, label: '测试项目' },
+  { key: '/platform/profiles', icon: <SettingOutlined />, label: '平台配置' },
   { key: '/logs', icon: <FileTextOutlined />, label: '执行日志' },
   { key: '/logs/board', icon: <CodeOutlined />, label: '板端实时日志' },
   { key: 'divider-report', type: 'divider' as const },
@@ -135,6 +136,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const selectedKey = (() => {
     const path = location.pathname
     if (path === '/' || path === '') return '/'
+    if (path.startsWith('/platform/profiles')) return '/platform/profiles'
     if (path.startsWith('/projects')) return '/projects'
     if (path === '/logs') return '/logs'
     if (path.startsWith('/logs/board')) return '/logs/board'

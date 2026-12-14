@@ -65,11 +65,34 @@ def _default_profile() -> dict:
     return _deep_merge(_DEFAULT_PROFILE, disk)
 
 
+def load_board(board_profile: str = "") -> dict:
+    """加载板卡 profile（相对 PROFILES_DIR）。为空/缺失/非法返回空 dict。
+
+    只做语法与类型校验，切面校验交给 profile_schema.validate_file。
+    路径越界（``..``、绝对路径）一律视为非法。
+    """
+    ref = (board_profile or "").strip()
+    if not ref:
+        return {}
+    if os.path.isabs(ref) or os.pardir in ref.replace("\\", "/").split("/"):
+        return {}
+    if not ref.startswith("boards/"):
+        ref = f"boards/{ref}"
+    if not ref.endswith(".yaml"):
+        ref += ".yaml"
+    data = _read_yaml(os.path.join(PROFILES_DIR, *ref.split("/")))
+    return data or {}
+
+
 def load_profile(project_profile: str = "") -> dict:
     """加载最终生效的 profile。
 
     project_profile 可写相对路径（"projects/chery.yaml"）或绝对路径；
     为空、不存在或非法时返回 defaults。
+
+    项目 profile 写了 ``board:`` 时按 defaults → 板卡 → 项目 的顺序合并，
+    板卡层用来放置硬件能力（fps 上限、工作目录、跳板机等），
+    项目层仍然最后生效。
     """
     base = _default_profile()
     if not project_profile:
@@ -87,6 +110,19 @@ def load_profile(project_profile: str = "") -> dict:
     # 项目文件未显式写 name 时，用文件名兜底（避免被 defaults 的 name 覆盖）
     stem = os.path.splitext(os.path.basename(path))[0]
     override.setdefault("name", stem)
+
+    board_ref = override.get("board")
+    if isinstance(board_ref, str) and board_ref.strip():
+        # 项目文件里的 board 只是一条引用（"boards/imx728.yaml"），
+        # 不能把它合并进结果覆盖板卡的 board 段
+        override.pop("board", None)
+        board = load_board(board_ref)
+        if board:
+            merged_board = _deep_merge(base, board)
+            # 板卡文件自己的 name 用于追溯，不要覆盖项目名
+            if "name" in board:
+                merged_board["board_name"] = board["name"]
+            return _deep_merge(merged_board, override)
     return _deep_merge(base, override)
 
 

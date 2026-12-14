@@ -267,6 +267,20 @@ def set_active_case_version(project_id: str, version: str) -> dict:
     return {"version": version}
 
 
+def set_project_profile(project_id: str, profile: str = "", board: str = "") -> dict:
+    """更新测试项目的 profile / board 引用（不校验文件是否存在，由调用方决定）。"""
+    project = get_project(project_id)
+    if not project:
+        raise ValueError(f"项目不存在: {project_id}")
+    if _project_type(project) != "test":
+        raise ValueError(f"项目不是测试类型: {project_id}")
+    test_block = project.setdefault("test", _default_test())
+    test_block["profile"] = (profile or "").strip()
+    test_block["board"] = (board or "").strip()
+    save_project(project)
+    return {"profile": test_block["profile"], "board": test_block["board"]}
+
+
 def load_test_cases(project_id: str, version: str = "") -> list[dict]:
     if not version:
         project = get_project(project_id) or {}

@@ -22,16 +22,36 @@ import {
   listProjectCaseVersions,
   loadCasesFromProject,
   updateTestProjectProfile,
+  getTestProject,
   type TestProjectSummary,
 } from '../api/testProjectApi'
+import { listProfiles, type ProfileListResponse } from '../api/profileApi'
 
 const { Title, Paragraph } = Typography
 
-/** 内置可选 profile（相对 backend/runtime/profiles/），允许手填 */
-const PROFILE_OPTIONS = [
-  { value: '', label: '默认（defaults）' },
-  { value: 'projects/chery.yaml', label: 'chery（奇瑞）' },
-]
+export interface ProfileOption {
+  value: string
+  label: string
+}
+
+/** 由 /api/profiles 生成下拉选项：默认 + 各项目 profile，板卡单列 */
+export function buildProfileOptions(list?: ProfileListResponse): ProfileOption[] {
+  const options: ProfileOption[] = [{ value: '', label: '默认（defaults）' }]
+  for (const p of list?.projects || []) {
+    const name = p.replace(/^projects\//, '').replace(/\.yaml$/, '')
+    options.push({ value: p, label: `${name}（项目 profile）` })
+  }
+  return options
+}
+
+export function buildBoardOptions(list?: ProfileListResponse): ProfileOption[] {
+  const options: ProfileOption[] = [{ value: '', label: '默认（不指定板卡）' }]
+  for (const b of list?.boards || []) {
+    const name = b.replace(/^boards\//, '').replace(/\.yaml$/, '')
+    options.push({ value: b, label: `${name}（板卡 profile）` })
+  }
+  return options
+}
 
 export default function TestProjectsPage() {
   const navigate = useNavigate()
@@ -42,14 +62,44 @@ export default function TestProjectsPage() {
   const [createOpen, setCreateOpen] = useState(false)
   const [newName, setNewName] = useState('')
   const [newProfile, setNewProfile] = useState('')
+  const [newBoard, setNewBoard] = useState('')
   const [creating, setCreating] = useState(false)
   const [busyId, setBusyId] = useState('')
+  const [projectMeta, setProjectMeta] = useState<Record<string, { profile: string; board: string }>>({})
+  const [profileList, setProfileList] = useState<ProfileListResponse | undefined>()
+
+  const profileOptions = buildProfileOptions(profileList)
+  const boardOptions = buildBoardOptions(profileList)
+
+  const fetchProfileList = useCallback(async () => {
+    try {
+      setProfileList((await listProfiles()).data)
+    } catch {
+      // 平台配置目录不可读时只保留"默认"，不影响项目操作
+      setProfileList(undefined)
+    }
+  }, [])
+
+  useEffect(() => { fetchProfileList() }, [fetchProfileList])
 
   const fetchProjects = useCallback(async () => {
     setLoading(true)
     try {
       const res = await listTestProjects()
       setProjects(res.data)
+      // 列表接口只返回项目外壳，profile / board 引用在 test 块里，逐项目取（项目数少）
+      const metaEntries: Array<[string, { profile: string; board: string }]> = []
+      for (const p of res.data) {
+        try {
+          const info = await getTestProject(p.project_id)
+          metaEntries.push([p.project_id, {
+            profile: info.data.test?.profile || '', board: info.data.test?.board || '',
+          }])
+        } catch {
+          metaEntries.push([p.project_id, { profile: '', board: '' }])
+        }
+      }
+      setProjectMeta(Object.fromEntries(metaEntries))
       // 逐个拉版本信息（项目数量少，串行请求可接受；失败不影响列表）
       const entries: Array<[string, { versions: string[]; active: string }]> = []
       for (const p of res.data) {
@@ -77,11 +127,14 @@ export default function TestProjectsPage() {
     }
     setCreating(true)
     try {
-      const res = await createTestProject({ name: newName.trim(), profile: newProfile })
+      const res = await createTestProject({
+        name: newName.trim(), profile: newProfile, board: newBoard,
+      })
       message.success('项目已创建')
       setCreateOpen(false)
       setNewName('')
       setNewProfile('')
+      setNewBoard('')
       // 新建后直接绑定到当前会话，进入执行页即可上传用例
       store.setProject(res.data.project_id, res.data.name)
       fetchProjects()
@@ -144,14 +197,18 @@ export default function TestProjectsPage() {
     }
   }
 
-  const handleProfileChange = async (id: string, profile: string) => {
+  const handleProjectMetaChange = async (
+    id: string,
+    patch: { profile?: string; board?: string },
+  ) => {
     setBusyId(id)
     try {
-      const res = await updateTestProjectProfile(id, { profile })
-      message.success(`已切换到 profile：${res.data.resolved_profile.name}`)
+      const res = await updateTestProjectProfile(id, patch)
+      if (patch.board !== undefined) message.success('已切换板卡 profile')
+      else message.success(`已切换到 profile：${res.data.resolved_profile.name}`)
       fetchProjects()
     } catch {
-      message.error('保存 profile 失败')
+      message.error(patch.board !== undefined ? '保存板卡 profile 失败' : '保存 profile 失败')
     } finally {
       setBusyId('')
     }
@@ -237,11 +294,27 @@ export default function TestProjectsPage() {
         <Select
           size="small"
           style={{ width: 200 }}
-          value={''}
+          value={projectMeta[r.project_id]?.profile ?? ''}
           placeholder="切换 profile…"
           loading={busyId === r.project_id}
-          onChange={(v) => handleProfileChange(r.project_id, v)}
-          options={PROFILE_OPTIONS}
+          onChange={(v) => handleProjectMetaChange(r.project_id, { profile: v })}
+          options={profileOptions}
+        />
+      ),
+    },
+    {
+      title: '板卡',
+      key: 'board',
+      width: 220,
+      render: (_: unknown, r: TestProjectSummary) => (
+        <Select
+          size="small"
+          style={{ width: 200 }}
+          value={projectMeta[r.project_id]?.board ?? ''}
+          placeholder="选择板卡 profile…"
+          loading={busyId === r.project_id}
+          onChange={(v) => handleProjectMetaChange(r.project_id, { board: v })}
+          options={boardOptions}
         />
       ),
     },
@@ -303,7 +376,7 @@ export default function TestProjectsPage() {
         title="新建测试项目"
         open={createOpen}
         confirmLoading={creating}
-        onCancel={() => { setCreateOpen(false); setNewName(''); setNewProfile('') }}
+        onCancel={() => { setCreateOpen(false); setNewName(''); setNewProfile(''); setNewBoard('') }}
         onOk={handleCreate}
         okText="创建"
       >
@@ -321,7 +394,13 @@ export default function TestProjectsPage() {
             style={{ width: '100%' }}
             value={newProfile}
             onChange={setNewProfile}
-            options={PROFILE_OPTIONS}
+            options={profileOptions}
+          />
+          <Select
+            style={{ width: '100%' }}
+            value={newBoard}
+            onChange={setNewBoard}
+            options={boardOptions}
           />
         </Space>
       </Modal>
