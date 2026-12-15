@@ -508,18 +508,12 @@ export function TestStepRulesContent() {
             （程序默认发给终端A）；只有涉及两个及以上终端时，AI 才会在每一步标注
             <Text code>终端A：</Text> <Text code>终端B：</Text> 等标签。
           </Item>
-          <Item>
-            • 改写完成后会以 GitHub 风格差异视图（红色为原文删除、绿色为重写新增）
-            展示前后步骤，人工确认无误后再点击「替换测试步骤」。
-          </Item>
+
           <Item>
             • 重写后会立即用规则解析器校验，并提示仍无法识别的步骤；
             此时可保留原步骤手动调整。
           </Item>
-          <Item>
-            • 上传用例后的后台解析仍采用「规则先行 + AI 兜底」；
-            这里的 AI 按钮只针对单条用例重写文本。
-          </Item>
+
         </>
       ),
     },
@@ -554,11 +548,6 @@ export function TestStepRulesContent() {
             <br />
             可以用 <Text code>;</Text> 连接，但它会被当作一条 shell 命令行执行，出错时难以定位。
             建议拆成多个编号步骤，或写成同一步骤下的多行命令。
-          </Item>
-          <Item>
-            <Text strong>Q：sudo 命令的密码在哪里配置？</Text>
-            <br />
-            在工作区配置中设置 sudo 密码，执行时自动注入；命令预览中不会显示密码。
           </Item>
           <Item>
             <Text strong>Q：命令末尾的中文标点有影响吗？</Text>
