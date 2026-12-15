@@ -47,6 +47,7 @@ import {
   updateCaseSteps,
   updateCaseExpected,
   updateCaseResultLog,
+  updateCaseStatus,
   updateCaseManualEvidence,
   setWorkspace as apiSetWorkspace,
 } from '../api/axios'
@@ -103,6 +104,19 @@ const getFilenameFromDisposition = (
 /** 状态统一按大写比较；空状态视为 NT */
 const normalizeCaseStatus = (status?: string) => (status || 'NT').toUpperCase()
 
+/**
+ * 「全部页签」的选中值：显示所有用例表（功能测试 / 故障测试等）的内容。
+ * Excel 工作表名不允许包含冒号，因此不会与真实页签名冲突。
+ */
+const ALL_SHEETS_TAB = ':all-sheets:'
+
+/** 按页签过滤用例；选中「全部页签」或页签为空时返回全部用例 */
+const casesForSheet = (cases: TestCase[], sheet: string): TestCase[] => (
+  !sheet || sheet === ALL_SHEETS_TAB
+    ? cases
+    : cases.filter((c) => c.source_sheet === sheet)
+)
+
 /** 状态筛选下拉的展示文案（与状态列标签保持一致） */
 const STATUS_FILTER_LABELS: Record<string, string> = {
   NT: 'NT', PASS: 'Pass', FAIL: 'Fail', BLOCK: 'Block',
@@ -111,6 +125,28 @@ const STATUS_FILTER_LABELS: Record<string, string> = {
 
 /** 状态筛选选项的展示顺序，未列出的状态追加在后面 */
 const STATUS_FILTER_ORDER = ['NT', 'PASS', 'FAIL', 'BLOCK', 'REVIEW', 'NA', 'RUNNING']
+
+/** 手动编辑测试状态的可选值；value 为写回工作簿 / 后端使用的标准写法 */
+const STATUS_EDIT_OPTIONS = [
+  { value: 'Pass', label: 'Pass', color: 'green' },
+  { value: 'Fail', label: 'Fail', color: 'red' },
+  { value: 'NT', label: 'NT', color: 'default' },
+  { value: 'NA', label: 'NA', color: 'default' },
+  { value: 'BLOCK', label: 'BLOCK', color: 'orange' },
+  { value: 'Review', label: '待确认', color: 'blue' },
+]
+
+const STATUS_EDIT_LABELS: Record<string, string> = Object.fromEntries(
+  STATUS_EDIT_OPTIONS.map((option) => [option.value, option.label]),
+)
+
+/** 把界面上的状态统一成下拉菜单的可选值（RUNNING 等非手动状态原样返回） */
+const canonicalCaseStatus = (status?: string): string => {
+  const normalized = normalizeCaseStatus(status)
+  return STATUS_EDIT_OPTIONS.find(
+    (option) => option.value.toUpperCase() === normalized,
+  )?.value || normalized
+}
 
 /** 选择栏快捷选项：按执行状态批量选中当前表页的用例 */
 const QUICK_SELECT_STATUSES = [
@@ -281,9 +317,7 @@ export default function Dashboard() {
   const [statusFilterCaseKeys, setStatusFilterCaseKeys] = useState<Set<string> | null>(() => {
     if (initialViewState.statusFilter.length === 0) return null
     // 刷新后没有事件触发「筛选」，按恢复的筛选条件重建快照，表格才仍是筛选结果
-    const sheetCasesForInit = store.currentSheet
-      ? store.testCases.filter((c) => c.source_sheet === store.currentSheet)
-      : store.testCases
+    const sheetCasesForInit = casesForSheet(store.testCases, store.currentSheet)
     return buildStatusFilterCaseKeys(
       sheetCasesForInit,
       initialViewState.typeFilter,
@@ -303,6 +337,8 @@ export default function Dashboard() {
   // 实际结果 + 执行日志编辑弹窗
   const [resultLogEditCase, setResultLogEditCase] = useState<TestCase | null>(null)
   const [savingResultLog, setSavingResultLog] = useState(false)
+  // 手动修改测试状态：正在保存的用例 key
+  const [savingStatusCaseKey, setSavingStatusCaseKey] = useState('')
   // 执行日志草稿箱
   const [draftBoxOpen, setDraftBoxOpen] = useState(false)
   const [draftCount, setDraftCount] = useState(() => getAllExecutionDrafts().length)
@@ -476,6 +512,36 @@ export default function Dashboard() {
       setSavingExpected(false)
     }
   }, [expectedEditCase, store])
+
+  /** 手动修改单条用例的测试状态，并同步到后端会话与日志草稿 */
+  const handleCaseStatusChange = useCallback(async (record: TestCase, status: string) => {
+    const caseKey = record.case_key
+      || `${record.source_sheet}:${record.row_number}:${record.case_id}`
+    const current = canonicalCaseStatus(record.status)
+    const target = canonicalCaseStatus(status)
+    if (!target || target === current || savingStatusCaseKey) return
+    if (store.isRunning) {
+      message.warning('执行进行中，暂不能修改测试状态')
+      return
+    }
+    setSavingStatusCaseKey(caseKey)
+    try {
+      const res = await updateCaseStatus(caseKey, target)
+      const updated = res.data.case
+      const nextStatus = updated?.status || target
+      // 状态只影响状态列；实际结果 / BUG 判定与日志保持原内容
+      store.updateCaseFields(caseKey, { status: nextStatus })
+      const latestCase: TestCase = { ...record, ...updated, status: nextStatus }
+      await syncCaseEditToDrafts(latestCase, useStore.getState().sourceFileName)
+      message.success(
+        `测试状态已更新为 ${STATUS_EDIT_LABELS[nextStatus] || nextStatus}`,
+      )
+    } catch (error) {
+      message.error(getErrorMessage(error, '更新测试状态失败'))
+    } finally {
+      setSavingStatusCaseKey((prev) => (prev === caseKey ? '' : prev))
+    }
+  }, [savingStatusCaseKey, store])
 
   const handleSaveResultLog = useCallback(async (resultText: string, logText: string) => {
     if (!resultLogEditCase) return
@@ -987,7 +1053,7 @@ export default function Dashboard() {
   }
 
   const handleSelectAll = async (selected: boolean) => {
-    const currentCases = store.testCases.filter((c) => c.source_sheet === store.currentSheet)
+    const currentCases = casesForSheet(store.testCases, store.currentSheet)
     const caseKeys = currentCases.map((c) => c.case_key)
     store.updateCasesSelected(caseKeys, selected)
     try {
@@ -1022,25 +1088,66 @@ export default function Dashboard() {
     setCurrentPage(1)
   }
 
-  const applyStatusFilter = () => {
-    if (statusFilterDraft.length === 0) {
+  /** 应用一组状态筛选值：更新下拉框、行快照并回到第一页 */
+  const applyStatusFilterValues = (values: string[]) => {
+    if (values.length === 0) {
       setStatusFilterCaseKeys(null)
     } else {
       // 按点击时的状态生成行快照：之后执行导致状态变化（如 Fail → NT）
-      // 也不会把行从当前筛选结果里移除，直到再次点击「筛选」。
+      // 也不会把行从当前筛选结果里移除，直到再次筛选。
       setStatusFilterCaseKeys(new Set(
         typeFilteredCases
-          .filter((c) => statusFilterDraft.includes(normalizeCaseStatus(c.status)))
+          .filter((c) => values.includes(normalizeCaseStatus(c.status)))
           .map((c) => c.case_key),
       ))
     }
-    setStatusFilter(statusFilterDraft)
+    setStatusFilter(values)
+    setStatusFilterDraft(values)
     setCurrentPage(1)
   }
 
-  const sheetCases = store.currentSheet
-    ? store.testCases.filter((c) => c.source_sheet === store.currentSheet)
-    : store.testCases
+  const applyStatusFilter = () => applyStatusFilterValues(statusFilterDraft)
+
+  /** 点击统计卡片筛选对应状态；再次点击当前筛选卡片则取消筛选 */
+  const toggleStatusCardFilter = (status: string) => {
+    const active = statusFilter.length === 1 && statusFilter[0] === status
+    applyStatusFilterValues(active ? [] : [status])
+  }
+
+  /** 统计卡片是否正在按该状态筛选 */
+  const isStatusCardActive = (status: string) =>
+    statusFilter.length === 1 && statusFilter[0] === status
+
+  /** 统计卡片：可点击筛选，当前生效时高亮边框与浅蓝底色 */
+  const statusCardStyle = (status: string) => ({
+    cursor: 'pointer',
+    transition: 'all 0.2s',
+    ...(isStatusCardActive(status)
+      ? { borderColor: '#2f54eb', background: '#f0f5ff' }
+      : {}),
+  })
+
+  /** 可点击筛选的状态统计卡片（再次点击当前状态会取消筛选） */
+  const statusStatCard = (
+    status: string, title: string, value: number, color: string,
+  ) => (
+    <Col flex="1">
+      <Tooltip title={`只显示“${title}”用例，再次点击取消筛选`}>
+        <div style={{ height: '100%' }}>
+          <Card
+            className="stat-card"
+            hoverable
+            style={statusCardStyle(status)}
+            onClick={() => toggleStatusCardFilter(status)}
+          >
+            <Statistic title={title} value={value} valueStyle={{ color }} />
+          </Card>
+        </div>
+      </Tooltip>
+    </Col>
+  )
+
+  const sheetCases = casesForSheet(store.testCases, store.currentSheet)
 
   // 当前表页可选的测试类型（用于表头筛选下拉框）
   const availableTypes = Array.from(
@@ -1251,10 +1358,60 @@ export default function Dashboard() {
         const confMatch = record.actual_result?.match(/\[规则置信度=([\d.]+)\]/)
         const confidence = confMatch ? parseFloat(confMatch[1]) : null
         const caseKey = record.case_key || record.case_id
+        const editKey = record.case_key
+          || `${record.source_sheet}:${record.row_number}:${record.case_id}`
         const hasAnalysis = !!aiAnalysisCache[caseKey]
+        const currentStatus = canonicalCaseStatus(s)
+        const savingStatus = savingStatusCaseKey === editKey
         return (
           <Space direction="vertical" size={2}>
-            <Tag color={colors[s] || 'default'} style={{ fontSize: 14, padding: '2px 12px', lineHeight: '24px', borderRadius: 12, fontWeight: 600 }}>{labels[s] || s}</Tag>
+            <Dropdown
+              trigger={['click']}
+              disabled={store.isRunning || savingStatus}
+              menu={{
+                selectable: true,
+                selectedKeys: [currentStatus],
+                items: STATUS_EDIT_OPTIONS.map((option) => ({
+                  key: option.value,
+                  label: (
+                    <Tag color={option.color} style={{ marginInlineEnd: 0 }}>
+                      {option.label}
+                    </Tag>
+                  ),
+                })),
+                onClick: ({ key }) => void handleCaseStatusChange(record, String(key)),
+              }}
+            >
+              <span
+                title={
+                  store.isRunning
+                    ? '执行进行中，暂不能修改测试状态'
+                    : '点击手动修改测试状态'
+                }
+                style={{
+                  display: 'inline-flex',
+                  cursor: store.isRunning || savingStatus ? 'not-allowed' : 'pointer',
+                }}
+              >
+                <Tag
+                  color={colors[s || 'NT'] || 'default'}
+                  style={{
+                    fontSize: 14,
+                    padding: '2px 12px',
+                    lineHeight: '24px',
+                    borderRadius: 12,
+                    fontWeight: 600,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                  }}
+                >
+                  {labels[s] || s || 'NT'}
+                  {savingStatus
+                    ? <LoadingOutlined style={{ marginLeft: 4 }} />
+                    : <DownOutlined style={{ marginLeft: 4, fontSize: 10, opacity: 0.55 }} />}
+                </Tag>
+              </span>
+            </Dropdown>
             {isAIJudged && (
               <Tag color="purple" style={{ fontSize: 11, padding: '0 6px', lineHeight: '20px', borderRadius: 10 }}>
                 <RobotOutlined style={{ marginRight: 2 }} />AI
@@ -1516,9 +1673,15 @@ export default function Dashboard() {
   const visibleTableWidth = visibleColumns.reduce((total, column) => total + Number(column.width || 0), 0)
 
   // ===== 统计数据（统计全部用例，不随当前页签 / 类型筛选变化） =====
-  const passCount = store.testCases.filter(c => c.status === 'Pass').length
-  const failCount = store.testCases.filter(c => c.status === 'Fail').length
-  const ntCount = store.testCases.filter(c => !c.status || c.status === 'NT').length
+  // 状态统一按大写比较，兼容旧数据中的大小写差异与空状态（空状态视为 NT）
+  const countByStatus = (status: string) =>
+    store.testCases.filter(c => normalizeCaseStatus(c.status) === status).length
+  const passCount = countByStatus('PASS')
+  const failCount = countByStatus('FAIL')
+  const ntCount = countByStatus('NT')
+  const naCount = countByStatus('NA')
+  const blockCount = countByStatus('BLOCK')
+  const reviewCount = countByStatus('REVIEW')
   const total = store.testCases.length
   const selectedCount = store.testCases.filter(c => c.selected).length
   const allSelectedCount = store.testCases.filter(c => c.selected).length
@@ -1665,7 +1828,7 @@ export default function Dashboard() {
                 disabled={!hasExecutedResults}
                 onClick={openDownloadDialog}
               >
-                下载结果
+                下载测试报告
               </Button>
             </Tooltip>
             <Tooltip title="下载一份测试用例 Excel：只包含测试步骤、预期结果等用例定义信息，不含执行状态、实际结果、BUG 判定、执行日志、测试人员/日期等执行信息；直接下载，不检查是否有修改">
@@ -1748,6 +1911,9 @@ export default function Dashboard() {
           <Space wrap>
             <Text strong>页签：</Text>
             <Radio.Group value={store.currentSheet} onChange={(e) => handleSheetChange(e.target.value)}>
+              <Radio.Button key={ALL_SHEETS_TAB} value={ALL_SHEETS_TAB}>
+                全部页签
+              </Radio.Button>
               {sheetTabs.map((sheet) => (
                 <Radio.Button key={sheet} value={sheet}>
                   {sheet === store.bugSheet ? <><BugOutlined /> {sheet}</> : sheet}
@@ -1757,7 +1923,7 @@ export default function Dashboard() {
             <Text type="secondary">
               {isBugListTab
                 ? `共 ${store.bugList.length} 条 Bug`
-                : `已选 ${allSelectedCount} / ${store.testCases.length}`}
+                : `${store.currentSheet === ALL_SHEETS_TAB ? '全部页签 · ' : ''}已选 ${allSelectedCount} / ${store.testCases.length}`}
             </Text>
           </Space>
         </Card>
@@ -1852,9 +2018,12 @@ export default function Dashboard() {
       <Row gutter={12} style={{ marginBottom: 12 }}>
         <Col flex="1"><Card className="stat-card"><Statistic title="总计" value={total} /></Card></Col>
         <Col flex="1"><Card className="stat-card"><Statistic title="已选" value={selectedCount} valueStyle={{ color: '#2f54eb' }} /></Card></Col>
-        <Col flex="1"><Card className="stat-card"><Statistic title="通过" value={passCount} valueStyle={{ color: '#36b37e' }} /></Card></Col>
-        <Col flex="1"><Card className="stat-card"><Statistic title="失败" value={failCount} valueStyle={{ color: '#de350b' }} /></Card></Col>
-        <Col flex="1"><Card className="stat-card"><Statistic title="NT" value={ntCount} valueStyle={{ color: '#999' }} /></Card></Col>
+        {statusStatCard('PASS', '通过', passCount, '#36b37e')}
+        {statusStatCard('FAIL', '失败', failCount, '#de350b')}
+        {statusStatCard('NT', 'NT（未测试）', ntCount, '#999')}
+        {statusStatCard('NA', 'NA（不适用）', naCount, '#999')}
+        {statusStatCard('BLOCK', 'Block', blockCount, '#ff8b00')}
+        {statusStatCard('REVIEW', '待确认', reviewCount, '#2f54eb')}
         <Col flex="1"><Card className="stat-card"><Statistic title="通过率" value={rate} suffix="%" valueStyle={{ color: rate >= 80 ? '#36b37e' : rate >= 50 ? '#ff8b00' : '#de350b' }} /></Card></Col>
         {aiParsedCount > 0 && (
           <Col flex="1">

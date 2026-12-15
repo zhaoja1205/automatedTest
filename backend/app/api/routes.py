@@ -72,9 +72,12 @@ class TestCaseExportRequest(BaseModel):
 
 
 class CaseUpdateRequest(BaseModel):
-    """更新单条用例字段；支持测试步骤、预期结果、实际结果、执行日志与手动高亮行。"""
+    """更新单条用例字段；支持测试状态、测试步骤、预期结果、实际结果、
+    执行日志与手动高亮行。"""
     case_key: str = ""
     case_id: str = ""
+    # 手动编辑的测试状态（Pass / Fail / NT / NA / BLOCK / Review）
+    status: Optional[str] = None
     test_steps: Optional[str] = None
     expected_result: Optional[str] = None
     # 「实际结果」表格单元格中展示的判定文本（写回 BUG 列内容）
@@ -86,6 +89,36 @@ class CaseUpdateRequest(BaseModel):
     manual_evidence: Optional[List[str]] = None
     manual_evidence_lines: Optional[List[str]] = None
     manual_evidence_mode: Optional[str] = None
+
+
+# 手动编辑测试状态时接受的输入 → 工作簿 / 前端统一使用的标准写法。
+# 字母状态不区分大小写，同时兼容中文输入与「待确认」。
+CASE_STATUS_ALIASES: Dict[str, str] = {
+    "pass": "Pass",
+    "通过": "Pass",
+    "fail": "Fail",
+    "失败": "Fail",
+    "nt": "NT",
+    "未测试": "NT",
+    "na": "NA",
+    "不适用": "NA",
+    "block": "BLOCK",
+    "阻塞": "BLOCK",
+    "review": "Review",
+    "need_review": "Review",
+    "待确认": "Review",
+}
+
+
+def normalize_case_status(value: Optional[str]) -> str:
+    """把手动编辑的状态输入归一化为工作簿使用的标准写法。
+
+    无效值返回空串，由调用方转成 400，避免把任意文本写进结果列。
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return ""
+    return CASE_STATUS_ALIASES.get(raw.lower(), "")
 
 
 class RestoreCaseTerminalLog(BaseModel):
@@ -964,7 +997,8 @@ async def update_case(request: Request, payload: CaseUpdateRequest):
         raise HTTPException(status_code=400, detail="执行进行中，暂不能编辑用例内容")
 
     if (
-        payload.test_steps is None
+        payload.status is None
+        and payload.test_steps is None
         and payload.expected_result is None
         and payload.result_text is None
         and payload.log_text is None
@@ -998,6 +1032,19 @@ async def update_case(request: Request, payload: CaseUpdateRequest):
         raise HTTPException(status_code=404, detail="未找到对应用例")
 
     updated_fields = []
+    if payload.status is not None:
+        # 手动修改测试状态：只改状态列，不覆盖实际结果 / BUG 判定内容。
+        # 下载结果时 ``_apply_edits_to_handler`` 会把这个状态写回工作簿。
+        status = normalize_case_status(payload.status)
+        if not status:
+            allowed = "、".join(["Pass", "Fail", "NT", "NA", "BLOCK", "Review"])
+            raise HTTPException(
+                status_code=400,
+                detail=f"无效的测试状态，可选值：{allowed}",
+            )
+        if matched_case.get("status") != status:
+            matched_case["status"] = status
+            updated_fields.append("测试状态")
     if payload.test_steps is not None:
         matched_case["test_steps"] = payload.test_steps
         updated_fields.append("测试步骤")

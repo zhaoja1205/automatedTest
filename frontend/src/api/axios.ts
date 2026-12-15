@@ -184,6 +184,13 @@ export const updateCaseSteps = (caseKey: string, testSteps: string) =>
     test_steps: testSteps,
   })
 
+/** 手动更新单条用例的测试状态（Pass / Fail / NT / NA / BLOCK / Review） */
+export const updateCaseStatus = (caseKey: string, status: string) =>
+  api.post<{ message: string; case_key: string; case: TestCase }>('/cases/update', {
+    case_key: caseKey,
+    status,
+  })
+
 /** 更新单条用例的预期结果（写回后端当前会话） */
 export const updateCaseExpected = (caseKey: string, expectedResult: string) =>
   api.post<{ message: string; case_key: string; case: TestCase }>('/cases/update', {

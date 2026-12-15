@@ -113,7 +113,7 @@ ws://host:port/ws?session_id=<32位hex>
 | `/api/excel/upload` | POST | 上传 Excel 用例文件，解析 TestCase 列表，异步触发 AI 步骤预解析 |
 | `/api/cases` | GET | 获取当前 session 的测试用例列表（可按 sheet 过滤） |
 | `/api/cases/select` | POST | 批量选择/取消选择用例 |
-| `/api/cases/update` | POST | 更新单条用例字段（test_steps / expected_result） |
+| `/api/cases/update` | POST | 更新单条用例字段（status / test_steps / expected_result / result_text / log_text / manual_evidence） |
 | `/api/cases/preview-commands` | POST | 预览用例将要下发的命令序列 |
 | `/api/cases/remark` | GET | 获取单条用例的备注信息（AI 判定 + 执行日志） |
 | `/api/cases/images` | GET | 列出某条用例已下载的 PNG 图片 |

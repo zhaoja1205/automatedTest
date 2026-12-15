@@ -7,6 +7,22 @@
 
 ---
 
+## [未发布] — 2026-12-15 — 测试执行页支持手动编辑用例测试状态
+
+### 新增 — 用例表格「状态」列可直接修改状态
+
+- **`backend/app/api/routes.py`** — `/api/cases/update` 新增 `status` 字段：把手动选择的状态归一化为工作簿标准写法（`Pass` / `Fail` / `NT` / `NA` / `BLOCK` / `Review`，兼容大小写、中文「通过/失败/未测试/不适用/阻塞/待确认」与 `NEED_REVIEW`）；只改状态列，不覆盖实际结果、BUG 判定与执行日志；执行进行中仍拒绝编辑；非法状态返回 400。下载结果时沿用会话状态覆盖工作簿，手动状态会写进结果文件
+- **`frontend/src/api/axios.ts`** — 新增 `updateCaseStatus(caseKey, status)` 调用 `/cases/update`
+- **`frontend/src/pages/Dashboard.tsx`** — 用例表格「状态」列的 Tag 变为可点击下拉菜单，列出 Pass / Fail / NT / NA / BLOCK / 待确认 六个状态；保存后立即刷新状态、统计卡片与通过率，并同步到执行日志草稿；执行进行中禁用编辑，保存中的 Tag 显示加载图标
+- **`frontend/src/pages/Dashboard.tsx`** — 统计卡片新增「NA」「Block」「待确认」三项计数，状态统一按大写匹配，兼容空状态与旧数据的大小写差异；NT / NA 卡片补充中文备注「未测试 / 不适用」
+- **`frontend/src/pages/Dashboard.tsx`** — 通过 / 失败 / NT / NA / Block / 待确认 统计卡片支持点击直接筛选对应状态的用例，筛选结果同步到状态下拉框并回到第一页；再次点击当前卡片取消筛选，生效中的卡片以蓝色边框与浅蓝底色高亮
+- **`frontend/src/pages/Dashboard.tsx`** — 页签栏新增「全部页签」选项：选中后用例表格同时展示功能测试、故障测试等所有用例表的内容，类型筛选、状态筛选、统计卡片点击筛选、批量选择与分页均按全部页签生效；切回单个页签仍只看该表
+- **`backend/tests/test_manual_case_status.py`** — 新增回归用例：状态别名归一化、仅修改状态且不动实际结果 / BUG / 日志、拒绝非法状态、执行中拒绝编辑、下载副本写入手动状态
+- **`scripts/user_manual_content.py`** / **`docs/测试执行管理系统_使用说明.docx`** — 「用例表格与行内编辑」补充「点击状态标签手动修改状态」「点击统计卡片筛选状态」与「全部页签合并展示」的操作说明
+- **`docs/DETAILED_DESIGN.md`** — `/api/cases/update` 职责补充可更新字段
+
+---
+
 ## [未发布] — 2026-12-14 — 说明书新增「热插拔自动化」测试方案
 
 ### 新增 — 用 I2C 上下电替代人工拔插的自动化测试条目
