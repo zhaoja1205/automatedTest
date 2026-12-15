@@ -1730,6 +1730,15 @@ async def _run_execution(session):
 
         current_task.completed_count = len(results)
 
+        # 先确定结束态（写入 ended_at），再保存历史记录。
+        # 若先保存再标记结束，保存时 ended_at 为空、status 仍是 running，
+        # 会导致执行记录里的耗时恒为 0、状态显示为 running。
+        stopped = bool(executor._stop or session._stop_requested)
+        if stopped:
+            current_task.mark_stopped("执行已被用户停止")
+        else:
+            current_task.mark_finished("执行完成", session.excel_path)
+
         # ---- 自动保存执行记录到 SQLite ----
         try:
             _save_run_to_history(session, current_task, cases, results)
@@ -1738,13 +1747,11 @@ async def _run_execution(session):
         except Exception as history_err:
             await manager.send_log(f"保存执行记录失败（不影响执行结果）: {history_err}", "warning")
 
-        # 判定结束态：被停止则 mark_stopped，否则 mark_finished
-        if executor._stop or session._stop_requested:
-            current_task.mark_stopped("执行已被用户停止")
+        # 广播结束事件
+        if stopped:
             await manager.send_log("执行已被用户停止", "warning")
             await manager.broadcast({"type": "execution_stopped", "message": "执行已被用户停止"})
         else:
-            current_task.mark_finished("执行完成", session.excel_path)
             await manager.send_execution_finished([r.model_dump() for r in results])
 
     except asyncio.CancelledError:
@@ -2634,22 +2641,30 @@ def _save_run_to_history(session, task, cases, results):
 
     sheets = list(dict.fromkeys(c.source_sheet for c in executed_cases if c.source_sheet))
 
-    # 计算耗时
+    # 计算耗时；ended_at 缺失时用当前时间兜底，避免历史记录出现 0 耗时
+    started_at = task.started_at or datetime.now().isoformat()
+    ended_at = task.ended_at
+    if not ended_at:
+        ended_at = datetime.now().isoformat()
     duration = 0.0
-    if task.started_at and task.ended_at:
-        try:
-            t_start = datetime.fromisoformat(task.started_at)
-            t_end = datetime.fromisoformat(task.ended_at)
-            duration = (t_end - t_start).total_seconds()
-        except Exception:
-            pass
+    try:
+        t_start = datetime.fromisoformat(started_at)
+        t_end = datetime.fromisoformat(ended_at)
+        duration = max((t_end - t_start).total_seconds(), 0.0)
+    except Exception:
+        pass
+
+    # 只有终态才写库；非终态（starting/running 等）按是否请求停止兜底映射
+    status = task.status or "finished"
+    if status not in ("finished", "stopped", "failed"):
+        status = "stopped" if getattr(session, "_stop_requested", False) else "finished"
 
     run_data = {
         "run_id": task.task_id,
         "session_id": session.session_id,
-        "status": task.status or "finished",
-        "started_at": task.started_at or datetime.now().isoformat(),
-        "ended_at": task.ended_at,
+        "status": status,
+        "started_at": started_at,
+        "ended_at": ended_at,
         "duration_seconds": duration,
         "excel_filename": excel_filename,
         "excel_path": session.excel_path or "",

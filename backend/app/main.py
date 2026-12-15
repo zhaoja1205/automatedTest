@@ -86,6 +86,16 @@ async def lifespan(app: FastAPI):
     os.makedirs("runtime/seqdiag_projects", exist_ok=True)
     os.makedirs("uploads/merge", exist_ok=True)
 
+    # 修复旧版本遗留的执行记录（保存时 ended_at 为空导致耗时恒为 0）
+    try:
+        from app.core.history_store import get_history_store
+
+        repaired = get_history_store().backfill_durations_from_execution_logs()
+        if repaired:
+            print(f"[History] 修复 {repaired} 条执行记录的耗时/状态")
+    except Exception as exc:  # 修复失败不影响启动
+        print(f"[History] 修复执行记录失败: {exc}")
+
     cleanup_task = asyncio.create_task(_cleanup_loop())
     file_cleanup_task = asyncio.create_task(_file_cleanup_loop())
     yield

@@ -350,6 +350,88 @@ class HistoryStore:
             )
             return cur.rowcount > 0
 
+    # ------------------------------------------------------------------
+    # Maintenance
+    # ------------------------------------------------------------------
+
+    def backfill_durations_from_execution_logs(
+        self, root_dir: str = "logs/execution"
+    ) -> int:
+        """用执行日志元数据回填历史记录的 ended_at / status / duration。
+
+        旧版本在任务结束前就保存执行记录，导致 ``ended_at`` 为空、
+        ``status`` 停留在 ``running``、``duration_seconds`` 恒为 0。
+        执行日志旁的同名 ``.json`` 元数据记录了真实的结束时间与状态，
+        可用它修复旧记录。返回修复条数。
+        """
+        from datetime import datetime
+
+        try:
+            from app.core.execution_log import list_execution_logs
+
+            logs = list_execution_logs(limit=100000, root_dir=root_dir)
+        except Exception:
+            logs = []
+
+        by_run = {
+            item.get("run_id"): item
+            for item in logs
+            if item.get("run_id") and item.get("ended_at")
+        }
+
+        repaired = 0
+        with self._get_conn() as conn:
+            rows = conn.execute(
+                "SELECT run_id, started_at, ended_at, status, duration_seconds "
+                "FROM test_runs"
+            ).fetchall()
+            for row in rows:
+                run_id = row["run_id"]
+                meta = by_run.get(run_id) or {}
+                started_at = row["started_at"]
+                ended_at = row["ended_at"] or meta.get("ended_at") or ""
+                status = row["status"] or ""
+                duration = row["duration_seconds"] or 0.0
+
+                if status not in ("finished", "stopped", "failed"):
+                    status = meta.get("status") or "finished"
+                    if status not in ("finished", "stopped", "failed"):
+                        status = "finished"
+
+                if ended_at:
+                    try:
+                        t_start = datetime.fromisoformat(
+                            str(started_at).replace("Z", "+00:00")
+                        )
+                        t_end = datetime.fromisoformat(
+                            str(ended_at).replace("Z", "+00:00")
+                        )
+                        if t_end.tzinfo is None and t_start.tzinfo is not None:
+                            t_end = t_end.replace(tzinfo=t_start.tzinfo)
+                        elif t_end.tzinfo is not None and t_start.tzinfo is None:
+                            t_start = t_start.replace(tzinfo=t_end.tzinfo)
+                        computed = max((t_end - t_start).total_seconds(), 0.0)
+                        if computed > 0:
+                            duration = computed
+                    except Exception:
+                        pass
+
+                if (
+                    ended_at == (row["ended_at"] or "")
+                    and status == (row["status"] or "")
+                    and abs(duration - (row["duration_seconds"] or 0.0)) < 0.01
+                ):
+                    continue
+
+                conn.execute(
+                    "UPDATE test_runs SET ended_at = ?, status = ?, "
+                    "duration_seconds = ? WHERE run_id = ?",
+                    (ended_at or None, status, duration, run_id),
+                )
+                repaired += 1
+            conn.commit()
+        return repaired
+
 
 # ------------------------------------------------------------------
 # Singleton

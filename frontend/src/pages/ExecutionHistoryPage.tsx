@@ -27,7 +27,11 @@ import { TestRun } from '../types/history';
 
 const { Title } = Typography;
 
-function formatDuration(seconds: number): string {
+function formatDuration(seconds: number | null | undefined): string {
+  // 旧记录可能缺少耗时数据（0 / 空），显示为占位符而非 “< 1s”
+  if (seconds == null || !Number.isFinite(seconds) || seconds <= 0) {
+    return '-';
+  }
   if (seconds < 1) {
     return '< 1s';
   }
@@ -161,7 +165,7 @@ const ExecutionHistoryPage: React.FC = () => {
       dataIndex: 'duration_seconds',
       key: 'duration_seconds',
       width: 90,
-      render: (seconds: number) => formatDuration(seconds),
+      render: (seconds: number | null | undefined) => formatDuration(seconds),
     },
     {
       title: '测试人',
