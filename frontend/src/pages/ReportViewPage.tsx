@@ -51,6 +51,16 @@ export default function ReportViewPage() {
   }
 
   const handlePrint = () => {
+    // HTML 报告用 iframe 隔离渲染，直接打印 iframe 内容，避免外层样式干扰
+    if (report?.format === 'html') {
+      const frame = document.querySelector<HTMLIFrameElement>('.report-frame')
+      const win = frame?.contentWindow
+      if (win) {
+        win.focus()
+        win.print()
+        return
+      }
+    }
     window.print()
   }
 
@@ -83,7 +93,7 @@ export default function ReportViewPage() {
         @media print {
           .app-header, .app-sider, .ant-layout-sider, .toolbar-card { display: none !important; }
           .page-content { padding: 0 !important; margin: 0 !important; }
-          .report-content { max-height: none !important; overflow: visible !important; }
+          .report-frame { height: auto !important; min-height: 100vh !important; }
         }
       `}</style>
 
@@ -116,10 +126,20 @@ export default function ReportViewPage() {
         {/* Report content area */}
         <Card style={{ marginTop: 12 }}>
           {report.format === 'html' ? (
-            <div
-              className="report-content"
-              dangerouslySetInnerHTML={{ __html: report.content || '' }}
-              style={{ maxHeight: 'calc(100vh - 280px)', overflow: 'auto' }}
+            // 用 iframe 渲染完整 HTML 报告，隔离报告自带的 body/全局样式，
+            // 否则会污染整个应用的布局（页面会被压成 900px 宽）
+            <iframe
+              className="report-frame"
+              title="测试报告"
+              srcDoc={report.content || ''}
+              style={{
+                width: '100%',
+                height: 'calc(100vh - 280px)',
+                border: '1px solid #f0f0f0',
+                borderRadius: 4,
+                background: '#fff',
+                display: 'block',
+              }}
             />
           ) : (
             <pre
