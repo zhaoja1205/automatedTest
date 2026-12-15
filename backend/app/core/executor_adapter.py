@@ -735,6 +735,7 @@ class ExecutorAdapter:
                 case.case_id, result.status, result.match_reason,
                 case.case_key, case.actual_result, result.log_file or case.log_file,
                 build_remark_from_case(case),
+                duration_seconds=result.duration,
             )
 
         return results
@@ -750,6 +751,7 @@ class ExecutorAdapter:
             result.status = "NA"
             result.match_reason = na_reason
             result.end_time = datetime.now()
+            case.duration_seconds = result.duration
             case.status = "NA"
             case.actual_result = na_reason
             self._write_case_log(
@@ -1011,6 +1013,7 @@ class ExecutorAdapter:
             )
 
         result.end_time = datetime.now()
+        case.duration_seconds = result.duration
         case.status = result.status
         case.ai_judged = getattr(result, "ai_judged", False)
         case.ai_status = getattr(result, "ai_status", "") or ""

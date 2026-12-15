@@ -81,6 +81,8 @@ class TestCase:
     # --- 执行结果 ---
     actual_result: str = ""
     status: str = "NT"
+    # 本次执行耗时（秒）；未执行 / 旧会话数据为 0
+    duration_seconds: float = 0.0
     judgment: str = ""  # Excel「BUG」列（AI 判定信息）
     bug_id: str = ""
     log_file: str = ""
@@ -134,6 +136,7 @@ class TestCase:
             "source_sheet": self.source_sheet,
             "actual_result": self.actual_result,
             "status": self.status,
+            "duration_seconds": float(self.duration_seconds or 0.0),
             "judgment": self.judgment,
             "bug_id": self.bug_id,
             "log_file": self.log_file,

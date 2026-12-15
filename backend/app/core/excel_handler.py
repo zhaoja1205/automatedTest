@@ -1431,6 +1431,7 @@ class ExcelHandler:
             # 同步内存中的用例对象，保证后续操作看到的是空执行信息
             tc.actual_result = ""
             tc.status = "NT"
+            tc.duration_seconds = 0.0
             tc.judgment = ""
             tc.bug_id = ""
             tc.log_file = ""

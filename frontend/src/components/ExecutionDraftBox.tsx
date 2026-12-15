@@ -22,6 +22,7 @@ import {
   saveExecutionDraft, setExecutionDraftAutoSaveEnabled, type ExecutionDraft,
 } from '../utils/executionDraft'
 import { terminalLogChars, toTerminalSections } from '../utils/terminalLogFormat'
+import { formatDurationSeconds, sumCaseDuration } from '../utils/duration'
 
 const { Text } = Typography
 
@@ -208,6 +209,11 @@ export default function ExecutionDraftBox({
                 <Text strong>{item.case_id || `用例 ${index + 1}`}</Text>
                 {item.status && <Tag color={item.status.toLowerCase() === 'pass' ? 'green' : item.status.toLowerCase() === 'fail' ? 'red' : 'default'}>{item.status}</Tag>}
                 {item.description && <Text type="secondary" style={{ fontSize: 12 }}>{item.description}</Text>}
+                {item.duration_seconds > 0 && (
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    耗时 {formatDurationSeconds(item.duration_seconds)}
+                  </Text>
+                )}
                 {terminals.length > 1 && (
                   <Text type="secondary" style={{ fontSize: 12 }}>{terminals.length} 个终端</Text>
                 )}
@@ -340,6 +346,9 @@ export default function ExecutionDraftBox({
                           : ''}
                         {item.logs.length > 0 ? ` · ${item.logs.length} 条运行日志` : ''}
                         {draftLogChars(item) > 0 ? ` · ${(draftLogChars(item) / 1024).toFixed(1)} KB` : ''}
+                        {sumCaseDuration(item.cases) > 0
+                          ? ` · 总耗时 ${formatDurationSeconds(sumCaseDuration(item.cases))}`
+                          : ''}
                       </Text>
                       {item.workbookName && (
                         <Text type="secondary" style={{ fontSize: 12 }}>工作簿：{item.workbookName}</Text>

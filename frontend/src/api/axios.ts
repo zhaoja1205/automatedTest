@@ -274,6 +274,8 @@ export interface RestoreCaseLogItem {
   log_text?: string
   remarks?: string
   status?: string
+  /** 本次执行耗时（秒） */
+  duration_seconds?: number
   actual_result?: string
   judgment?: string
   /** AI 判定证据行，用于下载日志图片时高亮 */

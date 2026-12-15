@@ -61,6 +61,7 @@ import {
 } from '../utils/workspaceStorage'
 import { extractAiEvidence, extractLogText, parseRemark } from '../utils/remarkDisplay'
 import { formatWaitCountdown } from '../utils/countdown'
+import { formatDurationSeconds } from '../utils/duration'
 import { useWaitCountdown } from '../hooks/useWaitCountdown'
 import { canShowCaseImages, isYuvCase } from '../utils/caseImages'
 import {
@@ -971,6 +972,7 @@ export default function Dashboard() {
         log_text: item.log_text,
         remarks: item.remarks,
         status: item.status,
+        duration_seconds: item.duration_seconds,
         actual_result: item.actual_result,
         judgment: item.judgment,
         ai_evidence: item.ai_evidence,
@@ -1460,6 +1462,12 @@ export default function Dashboard() {
           </Space>
         )
       },
+    },
+    {
+      title: '执行耗时', key: 'duration_seconds', dataIndex: 'duration_seconds', width: 100,
+      sorter: (a: TestCase, b: TestCase) =>
+        (a.duration_seconds ?? 0) - (b.duration_seconds ?? 0),
+      render: (seconds: number | undefined) => formatDurationSeconds(seconds),
     },
     { title: '前置条件', key: 'prerequisites', dataIndex: 'prerequisites', width: 200,
       render: (text: string) => (

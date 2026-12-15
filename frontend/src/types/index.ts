@@ -14,6 +14,8 @@ export interface TestCase {
   source_sheet: string
   actual_result: string
   status: string
+  /** 本次执行耗时（秒）；未执行或旧会话数据为 0 / 空 */
+  duration_seconds?: number
   /** Excel「BUG」列（AI 判定状态、理由与证据） */
   judgment?: string
   bug_id: string
@@ -251,6 +253,8 @@ export interface WsCaseCompleteMessage extends WsBaseMessage {
   actual_result?: string
   log_file?: string
   remarks?: string
+  /** 本次执行耗时（秒） */
+  duration_seconds?: number
 }
 
 export interface WsExecutionFinishedMessage extends WsBaseMessage {

@@ -117,6 +117,7 @@ export function useWebSocket() {
           data.actual_result,
           data.log_file,
           data.remarks,
+          data.duration_seconds,
         )
         if (data.reason) {
           // 后端在判定时已经把 reason 逐行推送过日志（可能带缩进），

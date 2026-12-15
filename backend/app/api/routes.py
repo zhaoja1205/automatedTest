@@ -145,6 +145,8 @@ class RestoreCaseLogItem(BaseModel):
     manual_evidence_mode: Optional[str] = None
     # 按终端分开的日志（与板端日志系统同一存储格式）
     terminals: List[RestoreCaseTerminalLog] = Field(default_factory=list)
+    # 该用例本次执行耗时（秒）；旧草稿没有该字段时保留会话原值
+    duration_seconds: Optional[float] = None
 
 
 class RestoreCaseLogsRequest(BaseModel):
@@ -1309,6 +1311,10 @@ async def restore_case_logs(request: Request, payload: RestoreCaseLogsRequest):
 
         if (item.status or "").strip():
             matched_case["status"] = item.status.strip()
+        if item.duration_seconds is not None:
+            matched_case["duration_seconds"] = max(
+                float(item.duration_seconds or 0.0), 0.0
+            )
         if item.actual_result:
             matched_case["actual_result"] = item.actual_result
         if item.judgment:
@@ -1435,6 +1441,7 @@ def _reset_selected_case_results(cases: List[dict]) -> None:
             continue
         c["status"] = "NT"
         c["actual_result"] = ""
+        c["duration_seconds"] = 0.0
         c["log_file"] = ""
         c["remarks"] = ""
         c["judgment"] = ""
@@ -1536,6 +1543,7 @@ def _sync_cases_to_state(session, cases, executed_case_keys: Optional[set] = Non
         if key in executed_map:
             ec = executed_map[key]
             sc["status"] = ec.status or sc.get("status", "NT")
+            sc["duration_seconds"] = float(getattr(ec, "duration_seconds", 0.0) or 0.0)
             if ec.actual_result:
                 sc["actual_result"] = ec.actual_result
             if ec.log_file:

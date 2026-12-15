@@ -7,6 +7,23 @@
 
 ---
 
+## [未发布] — 2026-12-15 — 单条用例记录执行耗时并同步到日志草稿箱
+
+### 新增 — 每条用例的执行耗时字段
+
+- **`backend/app/core/test_case.py`** — `TestCase` 新增 `duration_seconds`（秒）：`model_dump` 一并返回，旧会话数据缺省为 0
+- **`backend/app/core/executor_adapter.py`** — 用例执行结束（含 NA）时按 `TestResult.duration` 回写 `case.duration_seconds`；`case_complete` 消息带上该值
+- **`backend/app/websocket/session_ws_manager.py`** / **`backend/app/websocket/manager.py`** — `send_case_complete` 新增 `duration_seconds` 字段
+- **`backend/app/api/routes.py`** — 执行结果同步回会话时带上耗时；新执行开始时清零；草稿恢复接口接受 `duration_seconds` 并写回会话用例
+- **`frontend/src/types/index.ts`** / **`frontend/src/hooks/useWebSocket.ts`** / **`frontend/src/stores/useStore.ts`** — 前端 `TestCase` 与 `case_complete` 增加耗时字段，实时执行时随用例完成一起落盘；重置用例时清零
+- **`frontend/src/pages/Dashboard.tsx`** — 用例表格新增「执行耗时」列（可在「显示列」中开关、支持排序）
+- **`frontend/src/stores/useStore.ts`** — 显示列配置增加版本迁移：旧配置首次读取时自动补上「执行耗时」列，之后用户隐藏该列不会被刷新重新加回
+- **`frontend/src/utils/executionDraft.ts`** — 日志草稿的每条用例新增 `duration_seconds`：自动/手动保存、编辑同步、草稿导出导入与恢复均保留耗时；草稿箱查看与列表展示单条耗时及总耗时
+- **`frontend/src/components/ExecutionDraftBox.tsx`** — 草稿详情展示每条用例耗时，草稿列表展示累计耗时
+- **`backend/tests/test_case_duration.py`** — 新增回归用例：`TestResult` 耗时计算与序列化、会话同步保留单条耗时、重新执行时清零
+
+---
+
 ## [未发布] — 2026-12-15 — 测试执行页支持手动编辑用例测试状态
 
 ### 新增 — 用例表格「状态」列可直接修改状态

@@ -39,6 +39,8 @@ export interface ExecutionDraftCaseLog {
   case_id: string
   description: string
   status: string
+  /** 本次执行耗时（秒）；旧草稿没有该字段时为 0 */
+  duration_seconds: number
   actual_result: string
   judgment: string
   remarks: string
@@ -87,8 +89,11 @@ function normalizeDraftCaseLog(item: ExecutionDraftCaseLog): ExecutionDraftCaseL
   const terminals = Array.isArray(item.terminals) && item.terminals.length
     ? item.terminals.filter((t) => t && (t.content || '').trim())
     : toTerminalSections(logText)
+  const duration = Number(item.duration_seconds)
   return {
     ...item,
+    // 旧草稿 / 手工编辑的草稿没有耗时字段，统一补 0
+    duration_seconds: Number.isFinite(duration) && duration > 0 ? duration : 0,
     terminals,
     // 统一按终端分段文本落盘，旧草稿的纯文本也在读取时完成迁移
     log_text: formatTerminalLog(terminals) || logText,
@@ -551,6 +556,7 @@ function buildDraftCaseLog(record: TestCase, logText: string): ExecutionDraftCas
     case_id: record.case_id || '',
     description: record.description || '',
     status: record.status || '',
+    duration_seconds: Math.max(Number(record.duration_seconds) || 0, 0),
     actual_result: record.actual_result || '',
     judgment: aiText,
     // 已提取出日志时不再重复保存完整备注，避免草稿体积翻倍
@@ -572,6 +578,7 @@ export function computeDraftSignature(caseLogs: ExecutionDraftCaseLog[]): string
       c.case_key,
       c.case_id,
       c.status,
+      (Number(c.duration_seconds) || 0).toFixed(3),
       terminalLogChars(c.terminals),
       formatTerminalLog(c.terminals).slice(0, 50),
       formatTerminalLog(c.terminals).slice(-50),
@@ -776,6 +783,9 @@ async function syncCaseEditToDraftsInternal(
         case_id: record.case_id || existing.case_id,
         description: record.description || existing.description,
         status: record.status || '',
+        duration_seconds: Math.max(
+          Number(record.duration_seconds ?? existing.duration_seconds) || 0, 0,
+        ),
         actual_result: record.actual_result || '',
         judgment: record.judgment?.trim() || '',
         ai_evidence: [...(record.ai_evidence || [])],
@@ -859,6 +869,8 @@ export function buildRestorePatch(
     patch.remarks = item.remarks
   }
   if (item.status) patch.status = item.status
+  const duration = Number(item.duration_seconds)
+  patch.duration_seconds = Number.isFinite(duration) && duration > 0 ? duration : 0
   if (item.actual_result) patch.actual_result = item.actual_result
   if (item.judgment) patch.judgment = item.judgment
   if (item.ai_evidence.length > 0) patch.ai_evidence = [...item.ai_evidence]
@@ -889,6 +901,9 @@ export function buildDraftPlainText(draft: ExecutionDraft): string {
     // 仅靠 case_id 在跨表 / 重复 ID 的工作簿中无法定位到正确行
     if (item.case_key) lines.push(`用例标识：${item.case_key}`)
     if (item.description) lines.push(`用例描述：${item.description}`)
+    if (Number(item.duration_seconds) > 0) {
+      lines.push(`执行耗时：${Number(item.duration_seconds).toFixed(2)} 秒`)
+    }
     // 实际结果 / AI 判定可能是多行文本，用 JSON 字符串单行保存，
     // 导入后「实际结果」栏才能恢复 AI 判定内容
     if (item.actual_result) {
@@ -969,6 +984,7 @@ export function parseDraftPlainText(text: string, fallbackName = ''): ExecutionD
     case_id: string
     status: string
     description: string
+    duration_seconds: number
     actual_result: string
     judgment: string
     ai_evidence: string[]
@@ -1018,6 +1034,7 @@ export function parseDraftPlainText(text: string, fallbackName = ''): ExecutionD
         case_id: current.case_id,
         description: current.description,
         status: current.status,
+        duration_seconds: current.duration_seconds,
         actual_result: current.actual_result,
         judgment: current.judgment,
         remarks: '',
@@ -1072,7 +1089,7 @@ export function parseDraftPlainText(text: string, fallbackName = ''): ExecutionD
       }
       current = {
         case_key: '', case_id: caseId, status, description: '',
-        actual_result: '', judgment: '', ai_evidence: [],
+        duration_seconds: 0, actual_result: '', judgment: '', ai_evidence: [],
         manual_evidence: [], manual_evidence_lines: [],
         manual_evidence_mode: 'line', terminals: [],
       }
@@ -1105,6 +1122,11 @@ export function parseDraftPlainText(text: string, fallbackName = ''): ExecutionD
         current.case_key = trimmed.slice('用例标识：'.length).trim()
       } else if (trimmed.startsWith('用例描述：')) {
         current.description = trimmed.slice('用例描述：'.length).trim()
+      } else if (trimmed.startsWith('执行耗时：')) {
+        const raw = trimmed.slice('执行耗时：'.length)
+        const match = /([\d.]+)/.exec(raw)
+        const value = match ? Number(match[1]) : 0
+        current.duration_seconds = Number.isFinite(value) && value > 0 ? value : 0
       } else if (trimmed.startsWith('实际结果：')) {
         current.actual_result = decodeText(
           trimmed.slice('实际结果：'.length),

@@ -14,12 +14,27 @@ import type {
 } from '../types'
 
 export const optionalCaseColumnKeys = [
-  'case_id', 'description', 'test_type', 'priority', 'status',
+  'case_id', 'description', 'test_type', 'priority', 'status', 'duration_seconds',
   'prerequisites', 'test_steps', 'expected_result', 'actual_result',
 ]
 
 /** 表格显示列配置的 localStorage key */
 const VISIBLE_COLUMNS_STORAGE_KEY = 'automatedTest.visibleCaseColumnKeys'
+/** 配置版本：新增列时升级，旧配置第一次读取会补齐新列（之后仍可手动隐藏） */
+const VISIBLE_COLUMNS_VERSION_KEY = 'automatedTest.visibleCaseColumnKeys.version'
+const VISIBLE_COLUMNS_VERSION = 2
+const COLUMNS_ADDED_IN_VERSION_2 = ['duration_seconds']
+
+/** 保存显示列配置到浏览器（失败不影响页面使用） */
+const saveVisibleColumnKeys = (keys: string[]) => {
+  try {
+    if (typeof localStorage === 'undefined') return
+    localStorage.setItem(VISIBLE_COLUMNS_STORAGE_KEY, JSON.stringify(keys))
+    localStorage.setItem(VISIBLE_COLUMNS_VERSION_KEY, String(VISIBLE_COLUMNS_VERSION))
+  } catch {
+    // 隐私模式/存储已满等场景下静默降级
+  }
+}
 
 /** 从浏览器读取显示列配置，无效或不存在时回退为全部显示 */
 const loadVisibleColumnKeys = (): string[] => {
@@ -31,21 +46,23 @@ const loadVisibleColumnKeys = (): string[] => {
     const parsed: unknown = JSON.parse(raw)
     if (!Array.isArray(parsed)) return all
     // 过滤掉已删除/非法的列名，避免旧配置导致表格列异常
-    return parsed.filter(
+    const stored = parsed.filter(
       (key): key is string => typeof key === 'string' && optionalCaseColumnKeys.includes(key),
     )
+    // 旧版本保存的配置没有「执行耗时」列：升级后默认补上，避免用户看不到
+    // 新字段；用户之后手动隐藏时会随版本号一起保存，不会每次刷新都被加回来。
+    const version = Number(localStorage.getItem(VISIBLE_COLUMNS_VERSION_KEY) || 0)
+    if (version < VISIBLE_COLUMNS_VERSION) {
+      const migrated = [
+        ...stored,
+        ...COLUMNS_ADDED_IN_VERSION_2.filter((key) => !stored.includes(key)),
+      ]
+      saveVisibleColumnKeys(migrated)
+      return migrated
+    }
+    return stored
   } catch {
     return all
-  }
-}
-
-/** 保存显示列配置到浏览器（失败不影响页面使用） */
-const saveVisibleColumnKeys = (keys: string[]) => {
-  try {
-    if (typeof localStorage === 'undefined') return
-    localStorage.setItem(VISIBLE_COLUMNS_STORAGE_KEY, JSON.stringify(keys))
-  } catch {
-    // 隐私模式/存储已满等场景下静默降级
   }
 }
 
@@ -231,7 +248,10 @@ interface AppState {
   setSSHConfig: (c: SSHConfig) => void
   setSSHStatus: (s: SSHStatus) => void
   setWorkspace: (w: WorkspaceConfig) => void
-  updateCaseStatus: (caseKey: string, status: string, actualResult?: string, logFile?: string, remarks?: string) => void
+  updateCaseStatus: (
+    caseKey: string, status: string, actualResult?: string, logFile?: string,
+    remarks?: string, durationSeconds?: number,
+  ) => void
   /** 更新用例的任意字段（例如就地编辑 test_steps） */
   updateCaseFields: (caseKey: string, patch: Partial<TestCase>) => void
   /** 批量更新多条用例（按 case_key 索引），用于恢复日志草稿 */
@@ -392,7 +412,7 @@ export const useStore = create<AppState>((set) => ({
   setSSHConfig: (c) => set({ sshConfig: c }),
   setSSHStatus: (s) => set({ sshStatus: s }),
   setWorkspace: (w) => set({ workspace: w }),
-  updateCaseStatus: (caseKey, status, actualResult?, logFile?, remarks?) => {
+  updateCaseStatus: (caseKey, status, actualResult?, logFile?, remarks?, durationSeconds?) => {
     set((state) => ({
       testCases: state.testCases.map((c) =>
         resolveCaseKey(c) === caseKey
@@ -400,6 +420,9 @@ export const useStore = create<AppState>((set) => ({
               ...c,
               status,
               ...(actualResult !== undefined ? { actual_result: actualResult } : {}),
+              ...(durationSeconds !== undefined
+                ? { duration_seconds: Math.max(durationSeconds, 0) }
+                : {}),
               ...(logFile ? { log_file: logFile } : {}),
               ...(remarks !== undefined ? { remarks } : {}),
             }
@@ -457,6 +480,7 @@ export const useStore = create<AppState>((set) => ({
               ...c,
               status: 'NT',
               actual_result: '',
+              duration_seconds: 0,
               log_file: '',
               remarks: '',
               // 「BUG」列的 AI 判定与证据也要清空：日志草稿恢复的旧结论
