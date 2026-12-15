@@ -10,7 +10,7 @@ import HotplugAutomationManual from '../components/manual/HotplugAutomationManua
 import LogDraftBoxManual from '../components/manual/LogDraftBoxManual'
 import { TestStepRulesContent } from '../components/TestStepRulesModal'
 
-const { Title, Paragraph, Text } = Typography
+const { Title } = Typography
 
 const ENTRY_ITEMS = [
   { key: 'yuv', label: 'YUV 抓图', children: <YuvCaptureManual /> },

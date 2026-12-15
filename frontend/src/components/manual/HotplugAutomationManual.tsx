@@ -5,7 +5,7 @@
  * 示例步骤按当前 CommandParser 规则编写，可直接在条目内预览下发命令。
  */
 import type { ColumnsType } from 'antd/es/table'
-import { Alert, Card, Table, Tag, Typography } from 'antd'
+import { Card, Table, Tag, Typography } from 'antd'
 import type { ReactNode } from 'react'
 import StepCommandPreview from '../StepCommandPreview'
 
