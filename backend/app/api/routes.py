@@ -17,7 +17,7 @@ from datetime import datetime
 from typing import Annotated, Dict, List, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Request, UploadFile, File, HTTPException, Query
+from fastapi import APIRouter, Body, Request, UploadFile, File, HTTPException, Query
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
@@ -4278,6 +4278,142 @@ async def generate_run_report(
         "pass_rate": run.get("pass_rate", 0),
         "tester_name": run.get("tester_name", ""),
         "test_version": run.get("test_version", ""),
+    }
+    await loop.run_in_executor(None, store.save_report, report_data)
+    return report_data
+
+
+@router.post("/reports/generate-batch")
+async def generate_batch_report(
+    run_ids: List[str] = Body(..., description="选中的执行记录 ID 列表"),
+):
+    """为选中的多条执行记录生成一份合并摘要报告。
+
+    同一用例（按 ``case_key`` 判定，回退 ``case_id``）若在多条记录中
+    都出现，则采用开始时间较晚的那次执行结果，即「后一次结果覆盖
+    前一次结果」。
+    """
+    from app.core.history_store import get_history_store
+    from app.core.report_generator import ReportGenerator
+
+    if not run_ids:
+        raise HTTPException(status_code=400, detail="请选择至少一条执行记录")
+
+    loop = asyncio.get_event_loop()
+    store = get_history_store()
+
+    loaded: List[tuple] = []
+    for rid in run_ids:
+        run = await loop.run_in_executor(None, store.get_run, rid)
+        if not run:
+            continue
+        results = await loop.run_in_executor(None, store.get_run_results, rid)
+        loaded.append((run, results))
+
+    if not loaded:
+        raise HTTPException(status_code=404, detail="执行记录不存在")
+
+    # 按开始时间升序，后执行的记录覆盖先执行的记录
+    loaded.sort(key=lambda item: item[0].get("started_at") or "")
+
+    merged: Dict[str, dict] = {}
+    for _run, results in loaded:
+        for result in results:
+            key = result.get("case_key") or result.get("case_id") or ""
+            if key:
+                merged[key] = result
+
+    merged_results = sorted(
+        merged.values(),
+        key=lambda r: (
+            str(r.get("source_sheet") or ""),
+            int(r.get("row_number") or 0),
+        ),
+    )
+
+    def count(status: str) -> int:
+        return sum(
+            1 for r in merged_results
+            if (r.get("status") or "").upper() == status
+        )
+
+    total = len(merged_results)
+    pass_count = count("PASS")
+    fail_count = count("FAIL")
+    block_count = count("BLOCK")
+    na_count = count("NA")
+    nt_count = count("NT")
+    review_count = count("REVIEW")
+    pass_rate = round(pass_count / total * 100, 1) if total else 0
+
+    def unique_run_values(key: str) -> List[str]:
+        values: List[str] = []
+        for run, _ in loaded:
+            value = str(run.get(key) or "").strip()
+            if value and value not in values:
+                values.append(value)
+        return values
+
+    versions = unique_run_values("test_version")
+    testers = unique_run_values("tester_name")
+    excel_files = unique_run_values("excel_filename")
+
+    sheets: List[str] = []
+    for _run, results in loaded:
+        for result in results:
+            sheet = str(result.get("source_sheet") or "").strip()
+            if sheet and sheet not in sheets:
+                sheets.append(sheet)
+
+    earliest_run = loaded[0][0]
+    ended_values = [str(run.get("ended_at") or "") for run, _ in loaded]
+    ended_at = max(ended_values) if any(ended_values) else None
+
+    merged_run = {
+        "run_id": ",".join(str(run.get("run_id") or "") for run, _ in loaded),
+        "started_at": earliest_run.get("started_at") or datetime.now().isoformat(),
+        "ended_at": ended_at,
+        # 合并报告耗时取各次执行实际耗时之和
+        "duration_seconds": sum(
+            float(run.get("duration_seconds") or 0) for run, _ in loaded
+        ),
+        "test_version": " / ".join(versions),
+        "tester_name": " / ".join(testers),
+        "excel_filename": " / ".join(excel_files),
+        "sheets_used": ", ".join(sheets),
+        "total_count": total,
+        "pass_count": pass_count,
+        "fail_count": fail_count,
+        "block_count": block_count,
+        "na_count": na_count,
+        "nt_count": nt_count,
+        "review_count": review_count,
+        "pass_rate": pass_rate,
+    }
+
+    generator = ReportGenerator()
+    content = generator.generate_summary_report(merged_run, merged_results)
+
+    report_id = uuid4().hex
+    started = str(merged_run["started_at"])[:10]
+    title = (
+        f"合并测试报告 — {' / '.join(versions) or '未知版本'} — {started}"
+        f"（{len(loaded)} 次执行）"
+    )
+    report_data = {
+        "report_id": report_id,
+        # 合并报告不对应单条执行记录，run_id 留空（NULL，不触发外键校验）
+        "run_id": None,
+        "title": title,
+        "report_type": "summary",
+        "format": "html",
+        "content": content,
+        "total_count": total,
+        "pass_count": pass_count,
+        "fail_count": fail_count,
+        "pass_rate": pass_rate,
+        "tester_name": " / ".join(testers),
+        "test_version": " / ".join(versions),
     }
     await loop.run_in_executor(None, store.save_report, report_data)
     return report_data

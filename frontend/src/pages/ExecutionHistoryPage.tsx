@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   Button,
   Card,
+  Checkbox,
+  Dropdown,
   Empty,
   message,
   Popconfirm,
@@ -12,17 +14,17 @@ import {
   Typography,
 } from 'antd';
 import {
+  BarChartOutlined,
   DeleteOutlined,
-  DownloadOutlined,
+  DownOutlined,
   EyeOutlined,
   HistoryOutlined,
   ReloadOutlined,
-  SwapOutlined,
   CloseOutlined,
 } from '@ant-design/icons';
 import { useNavigate } from 'react-router-dom';
 import { isAxiosError } from 'axios';
-import { listRuns, deleteRun, batchDeleteRuns, downloadRunResults } from '../api/historyApi';
+import { listRuns, deleteRun, batchDeleteRuns, generateBatchReport } from '../api/historyApi';
 import { TestRun } from '../types/history';
 
 const { Title } = Typography;
@@ -65,6 +67,8 @@ const ExecutionHistoryPage: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [page, setPage] = useState(1);
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
+  const [selectingAll, setSelectingAll] = useState(false);
+  const [generatingReport, setGeneratingReport] = useState(false);
 
   const loadRuns = useCallback(async (p: number) => {
     setLoading(true);
@@ -94,6 +98,49 @@ const ExecutionHistoryPage: React.FC = () => {
     await loadRuns(page);
   };
 
+  // ---- 全选：支持本页与全部记录 ----
+  const pageRunIds = runs.map((run) => run.run_id);
+  const pageAllSelected =
+    runs.length > 0 && runs.every((run) => selectedKeys.includes(run.run_id));
+  const pageSomeSelected =
+    runs.some((run) => selectedKeys.includes(run.run_id)) && !pageAllSelected;
+
+  const toggleSelectPage = (checked: boolean) => {
+    setSelectedKeys((prev) => {
+      if (checked) {
+        return Array.from(new Set([...prev, ...pageRunIds]));
+      }
+      return prev.filter((id) => !pageRunIds.includes(id));
+    });
+  };
+
+  const handleSelectAll = async () => {
+    setSelectingAll(true);
+    try {
+      const chunk = 200; // 后端单次查询上限
+      const pages = Math.max(1, Math.ceil(total / chunk));
+      const ids: string[] = [];
+      for (let i = 0; i < pages; i += 1) {
+        const res = await listRuns(chunk, i * chunk);
+        for (const run of res.data.runs ?? []) {
+          ids.push(run.run_id);
+        }
+      }
+      setSelectedKeys(ids);
+      void message.success(`已全选全部 ${ids.length} 条记录`);
+    } catch (error: unknown) {
+      if (isAxiosError(error)) {
+        void message.error(
+          error.response?.data?.detail || '全选全部失败，请稍后重试'
+        );
+      } else {
+        void message.error('全选全部失败，请稍后重试');
+      }
+    } finally {
+      setSelectingAll(false);
+    }
+  };
+
   const handleDelete = async (runId: string) => {
     try {
       await deleteRun(runId);
@@ -116,13 +163,6 @@ const ExecutionHistoryPage: React.FC = () => {
     }
   };
 
-  const handleCompare = () => {
-    if (selectedKeys.length !== 2) return;
-    navigate(
-      `/records/compare?run1=${selectedKeys[0]}&run2=${selectedKeys[1]}`
-    );
-  };
-
   const handleBatchDelete = async () => {
     try {
       const res = await batchDeleteRuns(selectedKeys);
@@ -137,6 +177,26 @@ const ExecutionHistoryPage: React.FC = () => {
       } else {
         void message.error('批量删除失败，请稍后重试');
       }
+    }
+  };
+
+  const handleGenerateReport = async () => {
+    if (selectedKeys.length === 0) return;
+    setGeneratingReport(true);
+    try {
+      const res = await generateBatchReport(selectedKeys);
+      void message.success('报告生成成功');
+      navigate(`/records/reports/${res.data.report_id}`);
+    } catch (error: unknown) {
+      if (isAxiosError(error)) {
+        void message.error(
+          error.response?.data?.detail || '生成报告失败，请稍后重试'
+        );
+      } else {
+        void message.error('生成报告失败，请稍后重试');
+      }
+    } finally {
+      setGeneratingReport(false);
     }
   };
 
@@ -241,30 +301,6 @@ const ExecutionHistoryPage: React.FC = () => {
           >
             查看
           </Button>
-          <Button
-            type="text"
-            size="small"
-            icon={<DownloadOutlined />}
-            onClick={async () => {
-              try {
-                const res = await downloadRunResults(record.run_id);
-                const url = URL.createObjectURL(res.data);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = record.excel_filename || 'test_results.xlsx';
-                a.click();
-                URL.revokeObjectURL(url);
-              } catch (err: unknown) {
-                if (isAxiosError(err) && err.response?.status === 404) {
-                  void message.warning('结果文件不存在（可能已被清理）');
-                } else {
-                  void message.error('下载失败');
-                }
-              }
-            }}
-          >
-            报告
-          </Button>
           <Popconfirm
             title="确定要删除这条记录吗？"
             okText="删除"
@@ -311,11 +347,11 @@ const ExecutionHistoryPage: React.FC = () => {
             <Space>
               <Button
                 type="primary"
-                icon={<SwapOutlined />}
-                disabled={selectedKeys.length !== 2}
-                onClick={handleCompare}
+                icon={<BarChartOutlined />}
+                loading={generatingReport}
+                onClick={() => void handleGenerateReport()}
               >
-                对比选中 ({selectedKeys.length}/2)
+                生成报告 ({selectedKeys.length})
               </Button>
               <Popconfirm
                 title={`确定删除选中的 ${selectedKeys.length} 条记录？`}
@@ -363,6 +399,40 @@ const ExecutionHistoryPage: React.FC = () => {
           rowSelection={{
             type: 'checkbox',
             selectedRowKeys: selectedKeys,
+            preserveSelectedRowKeys: true,
+            columnWidth: 48,
+            columnTitle: (
+              <Space size={0} align="center">
+                <Checkbox
+                  checked={pageAllSelected}
+                  indeterminate={pageSomeSelected}
+                  onChange={(e) => toggleSelectPage(e.target.checked)}
+                />
+                <Dropdown
+                  trigger={['click']}
+                  disabled={selectingAll}
+                  menu={{
+                    items: [
+                      { key: 'page', label: '全选本页' },
+                      { key: 'all', label: '全选全部' },
+                    ],
+                    onClick: ({ key }) => {
+                      if (key === 'page') toggleSelectPage(true);
+                      else if (key === 'all') void handleSelectAll();
+                    },
+                  }}
+                >
+                  <DownOutlined
+                    style={{
+                      fontSize: 10,
+                      cursor: 'pointer',
+                      marginLeft: 2,
+                      color: '#999',
+                    }}
+                  />
+                </Dropdown>
+              </Space>
+            ),
             onChange: (keys: React.Key[]) => {
               setSelectedKeys(keys as string[]);
             },

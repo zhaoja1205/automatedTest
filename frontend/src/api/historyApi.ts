@@ -40,6 +40,10 @@ export const generateRunReport = (runId: string, type: 'summary' | 'ai' = 'summa
     timeout: 120000,
   })
 
+/** 为选中的多条执行记录生成合并报告（相同用例以较晚执行结果为准） */
+export const generateBatchReport = (runIds: string[]) =>
+  api.post<TestReport>('/reports/generate-batch', runIds, { timeout: 120000 })
+
 export const listReports = (limit = 50, offset = 0) =>
   api.get<PaginatedReports>('/reports', { params: { limit, offset } })
 
