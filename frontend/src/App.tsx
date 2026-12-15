@@ -50,7 +50,7 @@ function App() {
           <Route path="/config/cleanup" element={<CleanupConfigPage />} />
           <Route path="/tools/push" element={<FilePushPage />} />
           <Route path="/docs/manual" element={<ManualPage />} />
-          {/* 记录报告模块 */}
+          {/* 记录报告（已并入软件测试模块，路由不变） */}
           <Route path="/records/runs" element={<ExecutionHistoryPage />} />
           <Route path="/records/runs/:runId" element={<RunDetailPage />} />
           <Route path="/records/compare" element={<RunComparePage />} />
