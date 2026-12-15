@@ -12,19 +12,24 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Alert, Button, Card, Empty, Input, Select, Space, Spin, Table, Tag, Tooltip, Typography, Upload, message,
+  Alert, Button, Card, Empty, Input, InputNumber, Modal, Select, Space, Spin, Table, Tag, Tooltip,
+  Typography, Upload, message,
 } from 'antd'
 import {
-  CheckCircleOutlined, CloseCircleOutlined, ExperimentOutlined, FileAddOutlined, ImportOutlined,
-  ReloadOutlined, SettingOutlined, SlidersOutlined, WarningOutlined,
+  CheckCircleOutlined, CloseCircleOutlined, CopyOutlined, DownloadOutlined, ExperimentOutlined,
+  FileAddOutlined, ImportOutlined, ReloadOutlined, SettingOutlined, SlidersOutlined,
+  ThunderboltOutlined, WarningOutlined,
 } from '@ant-design/icons'
 import {
   listProfiles, getProfile, resolveProfile, importBoardProfile, resolveCredentials,
   generateProfileDraft, probeProfileBoard, tuneProfileThresholds,
+  listProfileDiffFields, buildProfileDiffDraft, exportProfile, importProjectSkill,
 } from '../api/profileApi'
 import type {
-  BoardCredentials, CredentialSource, ProfileGenerateResponse, ProfileIssue, ProfileListResponse,
-  ProfileProbeResponse, ProfileTuneResponse, ProfileValidation, ProfileResolveResponse,
+  BoardCredentials, CredentialSource, ProfileDiffField, ProfileDiffDraftResponse,
+  ProfileExportResponse, ProfileGenerateResponse, ProfileIssue, ProfileListResponse,
+  ProfileProbeResponse, ProfileResolveResponse, ProfileSkillImportResponse,
+  ProfileTuneResponse, ProfileValidation,
 } from '../api/profileApi'
 import { listTestProjects, type TestProjectSummary } from '../api/testProjectApi'
 
@@ -33,10 +38,178 @@ const { Title, Paragraph, Text } = Typography
 /** 与 backend/app/core/profile_gen.py 的 PENDING_MARK 保持一致 */
 const PENDING_MARK = '<★需实测>'
 
+/** 极简 YAML 输出：只用于展示后端已合好的 dict，不做锚点/多行字符串等高级特性 */
+function dumpYaml(value: unknown, indent = 0): string {
+  const pad = '  '.repeat(indent)
+  const scalar = (v: unknown): string => {
+    if (v === null || v === undefined) return 'null'
+    if (typeof v === 'boolean' || typeof v === 'number') return String(v)
+    return JSON.stringify(String(v))
+  }
+  if (Array.isArray(value)) {
+    if (value.length === 0) return `${pad}[]`
+    return value
+      .map((item) => {
+        if (item !== null && typeof item === 'object') {
+          return `${pad}-\n${dumpYaml(item, indent + 1)}`
+        }
+        return `${pad}- ${scalar(item)}`
+      })
+      .join('\n')
+  }
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value as Record<string, unknown>)
+    if (entries.length === 0) return `${pad}{}`
+    return entries
+      .map(([k, v]) => {
+        if (v !== null && typeof v === 'object') {
+          const empty = Array.isArray(v) ? v.length === 0 : Object.keys(v).length === 0
+          return empty ? `${pad}${k}: ${Array.isArray(v) ? '[]' : '{}'}` : `${pad}${k}:\n${dumpYaml(v, indent + 1)}`
+        }
+        return `${pad}${k}: ${scalar(v)}`
+      })
+      .join('\n')
+  }
+  return `${pad}${scalar(value)}`
+}
+
 const LAYER_LABEL: Record<string, string> = {
   defaults: '默认层',
   projects: '项目层',
   boards: '板卡层',
+}
+
+/** 判据类型的口语化名字 */
+const CRITERION_LABEL: Record<string, string> = {
+  log_keyword_present: '日志关键字匹配判定',
+  log_keyword_absent: '日志关键字缺失判定',
+  return_code_zero: '命令返回码判定',
+  file_exists_yuv: 'YUV 文件产出判定',
+  long_run_no_error: '长时间运行无错误判定',
+  loop_no_error: '循环运行无错误判定',
+  numeric_fps: '帧率数值判定',
+}
+
+/** 判定方式（oracle）的口语化说明 */
+const ORACLE_LABEL: Record<string, string> = {
+  keyword: '匹配日志关键字',
+  absent: '检查日志里不出现关键字',
+  return_code: '看命令返回码是否为 0',
+  file: '看是否产出文件',
+  duration: '看能否持续运行到指定时长',
+  loop: '看循环若干轮是否都无错误',
+  numeric: '比对输出里的数值',
+}
+
+/** 阈值 / 容差这类数值在各自判据下的含义与展示方式 */
+type ValueHint = {
+  label: string
+  format: (value: string) => string
+  note?: string
+}
+
+const VALUE_HINT: Record<string, ValueHint> = {
+  'criterion_mapping.log_keyword_present.threshold': {
+    label: '通过阈值',
+    format: (v) => `${fmtPercent(v)}（日志里的关键字至少有 ${fmtPercent(v)} 对上才算通过）`,
+  },
+  'criterion_mapping.numeric_fps.tolerance': {
+    label: '允许偏差',
+    format: (v) => `±${fmtPercent(v)}（实测帧率与预期相差不超过这个比例就算通过）`,
+  },
+  'criterion_mapping.file_exists_yuv.min_count': {
+    label: '最少文件数',
+    format: (v) => `${v} 个（至少产出这么多个文件才算通过）`,
+  },
+  'oracles.duration.min_seconds': {
+    label: '最少运行时长',
+    format: (v) => `${v} 秒`,
+  },
+  'oracles.loop.min_rounds': {
+    label: '最少循环轮数',
+    format: (v) => `${v} 轮`,
+  },
+  'oracles.fps.tolerance': {
+    label: '允许偏差',
+    format: (v) => `±${fmtPercent(v)}`,
+  },
+  'oracles.fps.stable_min': {
+    label: '稳定帧率下限',
+    format: (v) => `${v} 帧/秒（低于此值视为帧率不稳定）`,
+  },
+}
+
+/** 0.7 → 70%；非数字原样返回 */
+function fmtPercent(value: string): string {
+  const num = Number(value)
+  if (!Number.isFinite(num)) return value
+  return `${parseFloat((num * 100).toFixed(2))}%`
+}
+
+/** 把叶子键路径翻译成「中文名 + 一句话说明」，认不出的保留技术路径 */
+function describePath(path: string): { label: string; tech: string; note?: string } {
+  if (path === 'name') return { label: '配置名称', tech: path }
+  if (path === 'inherit') return { label: '继承来源', tech: path, note: '本项目以哪个板卡 profile 打底' }
+  if (path === 'semantic_hints') {
+    return { label: '语义提示词', tech: path, note: '判据解析时用于理解写法上的变体' }
+  }
+
+  // criterion_mapping.<type>.<field>
+  const critMatch = path.match(/^criterion_mapping\.([^.[\]]+)\.([^.[\]]+)$/)
+  if (critMatch) {
+    const [, crit, field] = critMatch
+    const critName = CRITERION_LABEL[crit] || crit
+    const hint = VALUE_HINT[path]
+    if (field === 'oracle') {
+      return {
+        label: `${critName} — 判定方式`,
+        tech: path,
+        note: ORACLE_LABEL[crit] || undefined,
+      }
+    }
+    if (field === 'threshold' || field === 'tolerance' || field === 'min_count') {
+      return {
+        label: `${critName} — ${hint?.label || field}`,
+        tech: path,
+        note: hint?.note,
+      }
+    }
+    return { label: `${critName} — ${field}`, tech: path }
+  }
+
+  // oracles.<oracle>.<field>
+  const oracleMatch = path.match(/^oracles\.([^.[\]]+)\.([^.[\]]+)$/)
+  if (oracleMatch) {
+    const [, oracle, field] = oracleMatch
+    const hint = VALUE_HINT[path]
+    const oracleName: Record<string, string> = {
+      fps: '帧率判据', duration: '时长判据', loop: '循环判据', file: '文件判据',
+      keyword: '关键字判据', return_code: '返回码判据',
+    }
+    return {
+      label: `${oracleName[oracle] || oracle} — ${hint?.label || field}`,
+      tech: path,
+    }
+  }
+
+  return { label: path, tech: path }
+}
+
+/** 某个叶子键的「给用户看的生效值」 */
+function displayValue(path: string, raw: string): string {
+  const hint = VALUE_HINT[path]
+  if (hint) return hint.format(raw)
+  if (path.endsWith('.oracle')) return ORACLE_LABEL[raw] || raw
+  return raw
+}
+
+/** 来源层 → 用户说法 */
+function originLabel(origin: string): string {
+  if (!origin) return '—'
+  if (origin === 'defaults.yaml') return '全局默认'
+  if (origin.startsWith('projects/')) return '本项目覆盖'
+  if (origin.startsWith('boards/')) return '板卡覆盖'
+  return origin
 }
 
 function levelTag(level: ProfileIssue['level']) {
@@ -90,6 +263,23 @@ export default function PlatformConfigPage() {
   const [probeResult, setProbeResult] = useState<ProfileProbeResponse>()
   const [tuning, setTuning] = useState(false)
   const [tuneResult, setTuneResult] = useState<ProfileTuneResponse>()
+
+  // 差异表单：只问业务问题，后端翻译成 YAML
+  const [diffFields, setDiffFields] = useState<ProfileDiffField[]>([])
+  const [diffAnswers, setDiffAnswers] = useState<Record<string, number | string | null>>({})
+  const [diffName, setDiffName] = useState('')
+  const [diffBuilding, setDiffBuilding] = useState(false)
+  const [diffResult, setDiffResult] = useState<ProfileDiffDraftResponse>()
+
+  // 单文件导出
+  const [exporting, setExporting] = useState(false)
+  const [exportResult, setExportResult] = useState<ProfileExportResponse>()
+  const [exportOpen, setExportOpen] = useState(false)
+
+  // 项目 skill 包导入
+  const [skillPath, setSkillPath] = useState('')
+  const [skillImporting, setSkillImporting] = useState(false)
+  const [skillResult, setSkillResult] = useState<ProfileSkillImportResponse>()
 
   const fileOptions = useMemo(() => {
     const opts: Array<{ value: string; label: string }> = []
@@ -264,8 +454,70 @@ export default function PlatformConfigPage() {
     }
   }
 
+  /** 按差异表单答案生成项目草稿（只落 _drafts/projects/） */
+  const handleBuildDiffDraft = async () => {
+    setDiffBuilding(true)
+    try {
+      const res = await buildProfileDiffDraft({
+        answers: diffAnswers,
+        name: diffName.trim() || undefined,
+        save: true,
+      })
+      setDiffResult(res.data)
+      message.success(`草稿已生成：${res.data.draft?.path || '（未落盘）'}`)
+      await loadList()
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '生成差异草稿失败')
+    } finally {
+      setDiffBuilding(false)
+    }
+  }
+
+  /** 把当前项目的多层配置压成一份自包含 YAML */
+  const handleExport = async () => {
+    setExporting(true)
+    try {
+      const res = await exportProfile(projectId || '', false)
+      setExportResult(res.data)
+      setExportOpen(true)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '导出失败')
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  /** 从项目 skill 包目录导入配置 */
+  const handleImportSkill = async () => {
+    const path = skillPath.trim()
+    if (!path) {
+      message.warning('请先填写 skill 包目录路径')
+      return
+    }
+    setSkillImporting(true)
+    try {
+      const res = await importProjectSkill({ path, write_board: true, save: true })
+      setSkillResult(res.data)
+      message.success(`已导入项目 ${res.data.name}`)
+      await loadList()
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '导入 skill 包失败')
+    } finally {
+      setSkillImporting(false)
+    }
+  }
+
   useEffect(() => { loadList() }, [loadList])
   useEffect(() => { if (selected) loadFile(selected) }, [selected, loadFile])
+
+  useEffect(() => {
+    listProfileDiffFields()
+      .then((res) => setDiffFields(res.data.fields))
+      .catch(() => setDiffFields([]))
+  }, [])
 
   useEffect(() => {
     listTestProjects()
@@ -296,16 +548,29 @@ export default function PlatformConfigPage() {
   const mergedRows = useMemo(() => {
     const merged = preview?.merged || {}
     const origins = preview?.origins || {}
-    const rows: Array<{ key: string; path: string; value: string; origin: string }> = []
+    const rows: Array<{
+      key: string
+      path: string
+      label: string
+      note?: string
+      value: string
+      display: string
+      origin: string
+    }> = []
     const walk = (prefix: string, value: any) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
         for (const [k, v] of Object.entries(value)) walk(prefix ? `${prefix}.${k}` : k, v)
         return
       }
+      const raw = Array.isArray(value) ? JSON.stringify(value) : String(value)
+      const described = describePath(prefix)
       rows.push({
         key: prefix,
         path: prefix,
-        value: Array.isArray(value) ? JSON.stringify(value) : String(value),
+        label: described.label,
+        note: described.note,
+        value: raw,
+        display: displayValue(prefix, raw),
         origin: origins[prefix] || '',
       })
     }
@@ -324,6 +589,9 @@ export default function PlatformConfigPage() {
           平台配置
         </Title>
         <Space>
+          <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
+            导出为单份配置
+          </Button>
           <Upload
             accept=".yaml,.yml"
             showUploadList={false}
@@ -338,9 +606,10 @@ export default function PlatformConfigPage() {
       </div>
       <Paragraph type="secondary" style={{ marginBottom: 16 }}>
         平台差异只写在 YAML 里：默认层给所有项目兜底，板卡层描述硬件能力，项目层只覆盖差异项。
-        当前阶段为只读校验，修改配置请直接编辑
-        <Text code>backend/runtime/profiles/</Text>
-        下的文件，保存后点刷新。
+        不想手写 YAML 时可以用下面的「差异表单」按业务问题填，或者导入项目 skill 包；
+        产物一律落在
+        <Text code>backend/runtime/profiles/_drafts/</Text>
+        ，确认后再移入正式层。
       </Paragraph>
 
       <Spin spinning={loading}>
@@ -456,15 +725,42 @@ export default function PlatformConfigPage() {
                 scroll={{ y: 420 }}
                 dataSource={mergedRows}
                 columns={[
-                  { title: '配置项', dataIndex: 'path', width: 380, render: (p: string) => <Text code>{p}</Text> },
-                  { title: '生效值', dataIndex: 'value' },
+                  {
+                    title: '配置项',
+                    dataIndex: 'label',
+                    width: 320,
+                    render: (label: string, row) => (
+                      <div>
+                        <div>{label}</div>
+                        {row.note && (
+                          <Text type="secondary" style={{ fontSize: 12 }}>{row.note}</Text>
+                        )}
+                        <div>
+                          <Text type="secondary" style={{ fontSize: 11 }}>
+                            <code>{row.path}</code>
+                          </Text>
+                        </div>
+                      </div>
+                    ),
+                  },
+                  {
+                    title: '生效值',
+                    dataIndex: 'display',
+                    render: (display: string, row) => (
+                      <Tooltip title={row.display === row.value ? undefined : `原始值：${row.value}`}>
+                        <span>{display}</span>
+                      </Tooltip>
+                    ),
+                  },
                   {
                     title: '来源',
                     dataIndex: 'origin',
                     width: 220,
                     render: (o: string) => (
-                      <Tooltip title={o === 'defaults.yaml' ? '默认层兜底' : '被更具体的层覆盖'}>
-                        <Tag color={o === 'defaults.yaml' ? undefined : 'blue'}>{o || '—'}</Tag>
+                      <Tooltip title={o || '所有层都没有设置，使用内置默认'}>
+                        <Tag color={o === 'defaults.yaml' ? undefined : 'blue'}>
+                          {originLabel(o)}
+                        </Tag>
                       </Tooltip>
                     ),
                   },
@@ -572,6 +868,148 @@ export default function PlatformConfigPage() {
             </Space>
           )}
         </Spin>
+      </Card>
+
+      <Card
+        title="差异表单"
+        size="small"
+        style={{ marginTop: 16 }}
+        extra={
+          <Space>
+            <Input
+              style={{ width: 200 }}
+              placeholder="草稿名（可选）"
+              value={diffName}
+              onChange={(e) => setDiffName(e.target.value)}
+            />
+            <Button
+              type="primary"
+              icon={<ThunderboltOutlined />}
+              loading={diffBuilding}
+              onClick={handleBuildDiffDraft}
+            >
+              生成项目草稿
+            </Button>
+          </Space>
+        }
+      >
+        <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+          只回答业务问题，不用管 YAML 路径。留空的项表示沿用全局默认；填完点「生成项目草稿」，
+          后端会翻译成 <Text code>oracles</Text> / <Text code>criterion_mapping</Text> 的差异项，
+          写入 <Text code>_drafts/projects/</Text>，不会改动正式文件。
+          百分比按 0~100 填（填 70 即 0.7），时长按秒填。
+        </Paragraph>
+        <Space direction="vertical" style={{ width: '100%' }} size={10}>
+          {diffFields.map((f) => (
+            <div key={f.key} style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <div style={{ width: 260 }}>
+                <div>{f.label}</div>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  <code>{f.path}</code>
+                </Text>
+              </div>
+              <div style={{ width: 200 }}>
+                {f.kind === 'select' || f.kind === 'text' ? (
+                  <Input
+                    placeholder={f.help}
+                    value={(diffAnswers[f.key] as string) ?? ''}
+                    onChange={(e) => setDiffAnswers((cur) => ({ ...cur, [f.key]: e.target.value }))}
+                  />
+                ) : (
+                  <InputNumber
+                    style={{ width: '100%' }}
+                    min={0}
+                    max={f.kind === 'percent' ? 100 : undefined}
+                    placeholder={f.help}
+                    value={diffAnswers[f.key] as number | null}
+                    onChange={(v) => setDiffAnswers((cur) => ({ ...cur, [f.key]: v }))}
+                  />
+                )}
+              </div>
+              <Text type="secondary" style={{ fontSize: 12 }}>{f.unit || ''}</Text>
+              <Text type="secondary" style={{ fontSize: 12 }}>{f.help || ''}</Text>
+            </div>
+          ))}
+        </Space>
+
+        {diffResult && (
+          <Alert
+            style={{ marginTop: 12 }}
+            type={diffResult.issues.length > 0 ? 'warning' : 'success'}
+            showIcon
+            message={`已生成草稿：${diffResult.draft?.path || '（未落盘）'}`}
+            description={
+              <Space direction="vertical" size={4}>
+                <span>写入 {Object.keys(diffResult.overrides).length} 个顶层差异项</span>
+                {diffResult.issues.map((i) => (
+                  <Text key={`${i.code}-${i.path}`} type="warning">
+                    {i.message}（<code>{i.path}</code>）
+                  </Text>
+                ))}
+                {diffResult.pending_fields.length > 0 && (
+                  <span>
+                    仍需实测：
+                    {diffResult.pending_fields.map((p) => <Tag key={p}>{p}</Tag>)}
+                  </span>
+                )}
+              </Space>
+            }
+          />
+        )}
+      </Card>
+
+      <Card
+        title="项目 skill 包导入"
+        size="small"
+        style={{ marginTop: 16 }}
+        extra={
+          <Button
+            type="primary"
+            icon={<ImportOutlined />}
+            loading={skillImporting}
+            onClick={handleImportSkill}
+          >
+            导入
+          </Button>
+        }
+      >
+        <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+          一个项目一个目录，内含 <Text code>skill.yaml</Text>，可选
+          <Text code>board.yaml</Text> / <Text code>criteria.yaml</Text> /
+          <Text code>defaults.yaml</Text>。导入后项目 profile 落
+          <Text code>_drafts/projects/</Text>。包里没写的 mask 位只登记为待实测，不会编造。
+        </Paragraph>
+        <Input
+          style={{ width: 620 }}
+          placeholder="包目录绝对路径，例如 /home/me/skills/chery"
+          value={skillPath}
+          onChange={(e) => setSkillPath(e.target.value)}
+        />
+        {skillResult && (
+          <Alert
+            style={{ marginTop: 12 }}
+            type={skillResult.warnings.length > 0 ? 'warning' : 'success'}
+            showIcon
+            message={`已导入项目 ${skillResult.name}`}
+            description={
+              <Space direction="vertical" size={4}>
+                <span>项目草稿：<Text code>{skillResult.draft?.path || '（未落盘）'}</Text></span>
+                {skillResult.board_draft && (
+                  <span>板卡草稿：<Text code>{skillResult.board_draft.path}</Text></span>
+                )}
+                {skillResult.pending_fields.length > 0 && (
+                  <span>
+                    仍需实测：
+                    {skillResult.pending_fields.map((p) => <Tag key={p}>{p}</Tag>)}
+                  </span>
+                )}
+                {skillResult.warnings.map((w) => (
+                  <Text key={w} type="warning">{w}</Text>
+                ))}
+              </Space>
+            }
+          />
+        )}
       </Card>
 
       <Card
@@ -723,6 +1161,57 @@ export default function PlatformConfigPage() {
           )}
         </Space>
       </Card>
+
+      <Modal
+        open={exportOpen}
+        onCancel={() => setExportOpen(false)}
+        width={760}
+        title="单份配置导出"
+        footer={
+          <Space>
+            <Button
+              icon={<CopyOutlined />}
+              onClick={() => {
+                const text = exportResult ? dumpYaml(exportResult.profile) : ''
+                if (!text) return
+                navigator.clipboard?.writeText(text)
+                  .then(() => message.success('已复制到剪贴板'))
+                  .catch(() => message.error('复制失败，请手动选中'))
+              }}
+            >
+              复制
+            </Button>
+            <Button type="primary" onClick={() => setExportOpen(false)}>关闭</Button>
+          </Space>
+        }
+      >
+        {exportResult ? (
+          <Space direction="vertical" style={{ width: '100%' }} size={8}>
+            <Text type="secondary">
+              合并自 {exportResult.layers.join(' → ')}
+              {exportResult.skipped.length > 0 && (
+                <>
+                  ，跳过 {exportResult.skipped.length} 层：
+                  {exportResult.skipped.map((s) => (
+                    <Tag key={`${s.path}:${s.reason}`} color="orange">{s.path}</Tag>
+                  ))}
+                </>
+              )}
+              。这份 YAML 是自包含的，放到任意一处都能单独生效。
+            </Text>
+            <pre
+              style={{
+                maxHeight: 460, overflow: 'auto', margin: 0, padding: 12,
+                background: 'rgba(127,127,127,0.08)', borderRadius: 6, fontSize: 12,
+              }}
+            >
+              {dumpYaml(exportResult.profile)}
+            </pre>
+          </Space>
+        ) : (
+          <Empty description="还没有导出结果" />
+        )}
+      </Modal>
     </div>
   )
 }

@@ -73,6 +73,60 @@ profile 路径相对于 `backend/runtime/profiles/`：`defaults.yaml`、
 
 样本少于 3 条时结论不可靠，要如实告诉用户。
 
+## diff-draft — 按业务问题填差异，生成项目草稿
+
+```bash
+./venv/bin/python scripts/test_platform_cli.py diff-draft \
+  --answer criterion_mapping.log_keyword_present.threshold=65 \
+  --answer oracles.duration.min_seconds=3600 \
+  --answer oracles.fps.stable_min=25 \
+  --name chery-tuned --save --json
+```
+
+不写 YAML 路径也能改配置：`diff-fields` 那套键就是业务问题（`GET /profiles/diff-fields`），
+标签是「日志关键字匹配率下限」这种口语。`percent` 类按 0~100 填，内部存成 0.xx；
+`duration` / `number` 按秒、轮、帧填，负数拒绝。
+
+输出包含 `overrides`（翻成 profile 结构后的差异项）、`pending_fields`
+（物理事实缺失，仍是 `<★需实测>`）和 `issues`（越界、非数字、未知键）。
+`--save` 落 `_drafts/projects/`，可以直接给 `diff` 复核。
+
+## export — 多层合成一份自包含配置
+
+```bash
+./venv/bin/python scripts/test_platform_cli.py export \
+  --profile projects/chery.yaml --name chery-flat --save
+```
+
+走同一条 `resolve_preview` 合并链，把 `defaults → board → project` 压平成一份。
+导出会剔掉 `inherit` / `board_name` / `pending_fields`；若 `board` 只是层引用
+（字符串），也一并去掉——板卡内容已经内联展开，留着会导致再加载一次板卡文件。
+
+给不熟悉分层的人看配置、或者要拷到另一套环境时用这个。
+`--save` 落 `_drafts/projects/`，**不会**替换原分层文件。
+
+## import-skill — 从项目 skill 包导入配置
+
+```bash
+./venv/bin/python scripts/test_platform_cli.py import-skill \
+  --path /home/me/skills/chery --save --json
+```
+
+一个项目一个目录，`skill.yaml` 必需：
+
+```yaml
+name: chery              # 缺省取目录名
+board: imx728            # 可引用 boards/<name>.yaml，也可直接内联
+inherit: defaults
+criteria: criteria.yaml  # 可选，也可直接内联
+defaults: defaults.yaml  # 可选，项目自己的兜底
+```
+
+同目录下可选放 `board.yaml` / `criteria.yaml` / `defaults.yaml`。导入后
+项目草稿落 `_drafts/projects/`，板卡（`--save` 且包内带板卡定义时）落
+`_drafts/boards/`。包里没写或写成空值的 `usable_mask_positions` /
+`mask_positions` 只登记到 `pending_fields`，**不会编造取值**。
+
 ## 常用组合
 
 - 改完一个项目 profile 后：`check` → 有 error 就修 → `diff` 确认覆盖层符合预期

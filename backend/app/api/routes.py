@@ -5077,6 +5077,44 @@ async def resolve_platform_profile(project_id: str = Query("", description="空 
     return preview
 
 
+@router.get("/profiles/export")
+async def export_platform_profile(project_id: str = Query("", description="空 = 仅导出 defaults"),
+                                  write_draft: bool = Query(False, description="是否同时落 _drafts/projects/")):
+    """把三层合并结果导出成一份自包含的 profile（不再引用其他层）。"""
+    from app.core import creator_store, profile_diff, profile_gen, profile_schema
+
+    profile_ref = ""
+    board_ref = ""
+    if project_id:
+        project = creator_store.get_project(project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail="项目不存在")
+        profile_ref = profile_schema.project_profile_ref(project)
+        board_ref = ((project.get("test") or {}).get("board") or "").strip()
+
+    try:
+        preview = profile_schema.resolve_preview(profile_ref, board=board_ref)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    stem = ""
+    if profile_ref:
+        stem = os.path.splitext(os.path.basename(profile_ref))[0]
+    single = profile_diff.export_single_file(preview["merged"], name=stem or "defaults")
+    result = {
+        "profile": single,
+        "layers": preview["layers"],
+        "skipped": preview["skipped"],
+    }
+    if write_draft:
+        try:
+            result["draft"] = profile_gen.save_draft(
+                single, layer="projects", name=f"{stem or 'defaults'}-single")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    return result
+
+
 @router.post("/profiles/{layer}/{name}/import-board-profile")
 async def import_platform_board_profile(
     layer: str,
@@ -5109,6 +5147,97 @@ async def import_platform_board_profile(
         raise HTTPException(status_code=409, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
+
+
+class ProfileSkillImportRequest(BaseModel):
+    """项目 skill 包导入：目录 → profile 草稿。"""
+    path: str = Field(..., description="包目录的绝对路径，内含 skill.yaml")
+    name: str = Field("", description="草稿名，空则用包里的 name")
+    write_board: bool = Field(False, description="是否同时把板卡落 _drafts/boards/")
+    save: bool = Field(True, description="是否把项目草稿写入 _drafts/projects/")
+
+    model_config = {"extra": "ignore"}
+
+
+@router.post("/profiles/import-project-skill")
+async def import_project_skill(payload: ProfileSkillImportRequest):
+    """把一个项目的 skill 包目录导入成项目 profile 草稿。
+
+    包里的物理事实（mask 位）缺失时登记到 pending_fields，不编造。
+    """
+    from app.core import profile_gen, profile_skill
+
+    path = (payload.path or "").strip()
+    if not path:
+        raise HTTPException(status_code=400, detail="需要项目 skill 包目录 path")
+    try:
+        loaded = profile_skill.load_skill_dir(path)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    built = profile_skill.build_import(loaded)
+    stem = payload.name or built["project"].get("name") or "draft"
+    result = {
+        "name": stem,
+        "board": built["board"],
+        "project": built["project"],
+        "pending_fields": built["pending_fields"],
+        "warnings": built["warnings"],
+    }
+    try:
+        if payload.save:
+            result["draft"] = profile_gen.save_draft(
+                built["project"], layer="projects", name=stem)
+        if payload.write_board and built["board"] is not None:
+            result["board_draft"] = profile_gen.save_draft(
+                built["board"], layer="boards", name=stem)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return result
+
+
+@router.get("/profiles/diff-fields")
+async def list_profile_diff_fields():
+    """差异表单字段清单：把 profile 键路径翻译成业务问题，供前端渲染。"""
+    from app.core import profile_diff
+
+    return {"fields": profile_diff.diff_fields()}
+
+
+class ProfileDiffDraftRequest(BaseModel):
+    """业务问题答案 → 项目 profile 草稿。"""
+    answers: dict = Field(default_factory=dict, description="key → 界面值（百分比填 0~100）")
+    name: str = Field("", description="草稿名，空则用 draft")
+    team: str = Field("", description="项目名，仅用于草稿文件名")
+    save: bool = Field(True, description="是否写入 runtime/profiles/_drafts/projects/")
+
+    model_config = {"extra": "ignore"}
+
+
+@router.post("/profiles/diff-draft")
+async def build_profile_diff_draft(payload: ProfileDiffDraftRequest):
+    """把「老化多久、偏差多少」这类业务回答翻译成项目 profile 草稿。
+
+    只产出 `_drafts/projects/`，不碰正式文件；返回 issues 说明被拒绝的项。
+    """
+    from app.core import profile_diff, profile_gen
+
+    applied = profile_diff.apply_answers(payload.answers)
+    draft = profile_diff.build_project_file(
+        applied["overrides"], name=payload.name or payload.team or "draft")
+    result = {
+        "overrides": applied["overrides"],
+        "draft_data": draft,
+        "pending_fields": applied["pending_fields"],
+        "issues": applied["issues"],
+    }
+    if payload.save:
+        try:
+            result["draft"] = profile_gen.save_draft(
+                draft, layer="projects", name=payload.name or payload.team or "draft")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+    return result
 
 
 @router.get("/profiles/credentials")

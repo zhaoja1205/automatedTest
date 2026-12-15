@@ -6,6 +6,9 @@
     diff          合并预览 defaults → board → project，列出每个叶子键的来源层
     probe         连板逐位探测 mask，回填 ★ 字段（需要能 SSH 到板子）
     gen-criteria  从用例库统计判据类型，生成 criterion_mapping 草稿
+    diff-draft    把业务回答（老化时长/偏差/阈值）翻译成项目 profile 草稿
+    export        把三层合并结果导出成自包含的单文件 profile
+    import-skill  把一个项目的 skill 包目录导入成项目 profile 草稿
 
 都可加 ``--json`` 输出原始结构，供其它脚本消费。
 """
@@ -152,11 +155,122 @@ def cmd_gen_criteria(args) -> dict:
             "warnings": draft.get("warnings") or [], "draft_ref": draft_ref}
 
 
+# ---------- diff-draft ----------
+
+def _print_diff_draft(payload: dict) -> None:
+    print(f"生成草稿：{payload['draft'].get('path') if payload.get('draft') else '（未保存）'}")
+    for issue in payload.get("issues") or []:
+        print(f"  ✗ {issue['code']}: {issue['message']}")
+    for path in payload.get("pending_fields") or []:
+        print(f"  ★ {path} 仍需实测")
+
+
+def _parse_answer(text: str):
+    """``key=value`` → (key, raw)；布尔/数字保留原样，其余按字符串。"""
+    if "=" not in text:
+        raise ValueError(f"答案格式应为 key=value：{text!r}")
+    key, _, value = text.partition("=")
+    key = key.strip()
+    value = value.strip()
+    if not key:
+        raise ValueError(f"答案缺少键：{text!r}")
+    if value in ("true", "false"):
+        return key, value == "true"
+    return key, value
+
+
+def cmd_diff_draft(args) -> dict:
+    from app.core import profile_diff, profile_gen
+
+    answers = dict(_parse_answer(item) for item in args.answer)
+    applied = profile_diff.apply_answers(answers)
+    name = args.name or "diff-draft"
+    draft = profile_diff.build_project_file(applied["overrides"], name=name)
+    result = {
+        "_cmd": "diff-draft",
+        "overrides": applied["overrides"],
+        "pending_fields": applied["pending_fields"],
+        "issues": applied["issues"],
+        "draft_data": draft,
+        "draft": None,
+    }
+    if args.save:
+        result["draft"] = profile_gen.save_draft(draft, layer="projects", name=name)
+    return result
+
+
+# ---------- export ----------
+
+def _print_export(payload: dict) -> None:
+    import yaml
+
+    print(yaml.safe_dump(payload["profile"], allow_unicode=True, sort_keys=False).rstrip())
+    print(f"\n层：{' → '.join(payload['layers']) or '（无）'}")
+    if payload.get("draft"):
+        print(f"草稿：{payload['draft'].get('path')}")
+
+
+def cmd_export(args) -> dict:
+    from app.core import profile_diff, profile_gen, profile_schema
+
+    preview = profile_schema.resolve_preview(args.profile, args.board or "")
+    name = os.path.splitext(os.path.basename(args.profile))[0] if args.profile else "defaults"
+    single = profile_diff.export_single_file(preview["merged"], name=name)
+    result = {"_cmd": "export", "profile": single,
+              "layers": preview["layers"], "skipped": preview["skipped"], "draft": None}
+    if args.save:
+        result["draft"] = profile_gen.save_draft(single, layer="projects",
+                                                 name=args.name or f"{name}-single")
+    return result
+
+
+# ---------- import-skill ----------
+
+def _print_import_skill(payload: dict) -> None:
+    print(f"项目：{payload.get('name')}")
+    if payload.get("draft"):
+        print(f"草稿：{payload['draft'].get('path')}")
+    if payload.get("board_draft"):
+        print(f"板卡草稿：{payload['board_draft'].get('path')}")
+    for path in payload.get("pending_fields") or []:
+        print(f"  ★ {path} 仍需实测")
+    for warn in payload.get("warnings") or []:
+        print(f"  ! {warn}")
+
+
+def cmd_import_skill(args) -> dict:
+    from app.core import profile_gen, profile_skill
+
+    loaded = profile_skill.load_skill_dir(args.path)
+    built = profile_skill.build_import(loaded)
+    name = args.name or built["project"].get("name") or "draft"
+    result = {
+        "_cmd": "import-skill",
+        "name": name,
+        "board": built["board"],
+        "project": built["project"],
+        "pending_fields": built["pending_fields"],
+        "warnings": built["warnings"],
+        "issues": built["issues"],
+        "draft": None,
+        "board_draft": None,
+    }
+    if args.save:
+        result["draft"] = profile_gen.save_draft(built["project"], layer="projects", name=name)
+        if built["board"] is not None:
+            result["board_draft"] = profile_gen.save_draft(
+                built["board"], layer="boards", name=name)
+    return result
+
+
 _PRINTERS = {
     "check": _print_check,
     "diff": _print_diff,
     "probe": _print_probe,
     "gen-criteria": _print_gen_criteria,
+    "diff-draft": _print_diff_draft,
+    "export": _print_export,
+    "import-skill": _print_import_skill,
 }
 
 
@@ -193,6 +307,29 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--save", action="store_true")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_gen_criteria)
+
+    p = sub.add_parser("diff-draft", help="业务回答 → 项目 profile 草稿")
+    p.add_argument("--answer", action="append", default=[],
+                   help="key=value，可重复；百分比填 0~100，时长填秒")
+    p.add_argument("--name", default="")
+    p.add_argument("--save", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_diff_draft)
+
+    p = sub.add_parser("export", help="导出自包含的单文件 profile")
+    p.add_argument("--profile", default="")
+    p.add_argument("--board", default="")
+    p.add_argument("--name", default="")
+    p.add_argument("--save", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_export)
+
+    p = sub.add_parser("import-skill", help="项目 skill 包目录 → profile 草稿")
+    p.add_argument("--path", required=True, help="含 skill.yaml 的包目录")
+    p.add_argument("--name", default="")
+    p.add_argument("--save", action="store_true")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=cmd_import_skill)
 
     return parser
 

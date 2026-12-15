@@ -245,3 +245,84 @@ export interface ProfileTuneResponse {
  */
 export const tuneProfileThresholds = (payload: ProfileTuneRequest) =>
   api.post<ProfileTuneResponse>('/profiles/tune', payload, { timeout: 120000 })
+
+// ---------------------------------------------------------------------------
+// Phase 6：差异表单 / 单文件导出 / 项目 skill 包导入
+// ---------------------------------------------------------------------------
+
+/** 一个差异项 = 一个业务问题 + 它写到哪 */
+export interface ProfileDiffField {
+  key: string
+  path: string
+  label: string
+  /** percent 界面填 0~100，写盘 /100；duration 填秒；number 原样 */
+  kind: 'number' | 'duration' | 'percent' | 'select' | 'text'
+  group: string
+  unit?: string
+  help?: string
+}
+
+export interface ProfileDiffIssue {
+  code: string
+  path: string
+  message: string
+}
+
+export interface ProfileDiffDraftRequest {
+  answers: Record<string, string | number | null>
+  name?: string
+  team?: string
+  save?: boolean
+}
+
+export interface ProfileDiffDraftResponse {
+  overrides: Record<string, any>
+  draft_data: Record<string, any>
+  pending_fields: string[]
+  issues: ProfileDiffIssue[]
+  draft?: DraftRef
+}
+
+/** 差异表单字段：把 profile 键路径翻译成业务问题 */
+export const listProfileDiffFields = () =>
+  api.get<{ fields: ProfileDiffField[] }>('/profiles/diff-fields', { timeout: 15000 })
+
+/** 业务回答 → 项目 profile 草稿（只落 _drafts/） */
+export const buildProfileDiffDraft = (payload: ProfileDiffDraftRequest) =>
+  api.post<ProfileDiffDraftResponse>('/profiles/diff-draft', payload, { timeout: 30000 })
+
+export interface ProfileExportResponse {
+  profile: Record<string, any>
+  layers: string[]
+  skipped: Array<{ path: string; reason: string }>
+  draft?: DraftRef
+}
+
+/** 三层合并结果 → 自包含单文件 profile */
+export const exportProfile = (projectId = '', writeDraft = false) =>
+  api.get<ProfileExportResponse>('/profiles/export', {
+    params: { project_id: projectId, write_draft: writeDraft },
+    timeout: 30000,
+  })
+
+export interface ProfileSkillImportRequest {
+  path: string
+  name?: string
+  write_board?: boolean
+  save?: boolean
+}
+
+export interface ProfileSkillImportResponse {
+  name: string
+  board: Record<string, any> | null
+  project: Record<string, any>
+  pending_fields: string[]
+  warnings: string[]
+  draft?: DraftRef
+  board_draft?: DraftRef
+}
+
+/** 项目 skill 包目录 → 项目 profile 草稿（物理事实缺失只登记不编造） */
+export const importProjectSkill = (payload: ProfileSkillImportRequest) =>
+  api.post<ProfileSkillImportResponse>('/profiles/import-project-skill', payload,
+    { timeout: 60000 })
