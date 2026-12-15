@@ -917,11 +917,23 @@ def _legacy_images_match_sheet(session, case_id: str, source_sheet: str) -> bool
 
 
 @router.post("/cases/select")
-async def select_cases(request: Request, case_ids: List[str], selected: bool = True):
-    """批量选择/取消选择用例"""
+async def select_cases(request: Request, case_keys: List[str], selected: bool = True):
+    """按用例唯一键（``case_key``）批量选择/取消选择用例。
+
+    ``case_key`` 形如 ``Sheet:行号:用例ID``。不能按 ``case_id`` 匹配：
+    不同 Sheet 可能存在相同的用例 ID，按 ID 选择会误伤其它页签的同名
+    用例（例如只勾选 2 条，实际被选中 4 条）。
+    """
     session = request.state.session
+    targets = set(case_keys)
+    if not targets:
+        return {"message": "更新成功"}
     for c in session.test_cases:
-        if c.get("case_id") in case_ids:
+        key = c.get("case_key") or (
+            f"{c.get('source_sheet', '')}:{c.get('row_number', 0)}:"
+            f"{c.get('case_id', '')}"
+        )
+        if key in targets:
             c["selected"] = selected
     return {"message": "更新成功"}
 
@@ -4514,7 +4526,9 @@ async def generate_selected_cases_report(request: Request):
                 c, include_log=False
             ),
             "log_file": c.log_file or "",
-            "duration_seconds": 0,
+            # 用例执行后由执行器写入：耗时与执行时间（未执行则为 0 / 空）
+            "duration_seconds": float(c.duration_seconds or 0.0),
+            "test_date": c.test_date or "",
         })
 
     def count(status: str) -> int:
@@ -4538,8 +4552,16 @@ async def generate_selected_cases_report(request: Request):
         if sheet and sheet not in sheets:
             sheets.append(sheet)
 
-    started_at = getattr(task, "started_at", None) or datetime.now().isoformat()
-    ended_at = getattr(task, "ended_at", None) or datetime.now().isoformat()
+    # 执行时间：优先用本次任务的时间范围；没有任务时回退到用例记录的执行时间
+    case_times = sorted(
+        t for t in (str(c.test_date or "").strip() for c in cases) if t
+    )
+    started_at = getattr(task, "started_at", None) or (
+        case_times[0] if case_times else datetime.now().isoformat()
+    )
+    ended_at = getattr(task, "ended_at", None) or (
+        case_times[-1] if case_times else datetime.now().isoformat()
+    )
     duration = 0.0
     try:
         duration = max(
@@ -4549,6 +4571,10 @@ async def generate_selected_cases_report(request: Request):
         )
     except Exception:
         duration = 0.0
+    # 总耗时按选中用例实际耗时之和统计（起止时间可能缺失或只覆盖部分用例）
+    case_duration = sum(float(c.duration_seconds or 0.0) for c in cases)
+    if case_duration > 0:
+        duration = case_duration
 
     workbook = os.path.splitext(
         os.path.basename(session.excel_path or "")

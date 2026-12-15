@@ -37,7 +37,7 @@ class ReportGenerator:
             List of result dicts for each test case. Expected keys:
             case_id, case_key, source_sheet, description, test_steps,
             expected_result, prerequisites, priority, status, actual_result,
-            match_reason, log_file, duration_seconds.
+            match_reason, log_file, duration_seconds, test_date.
 
         Returns
         -------
@@ -150,6 +150,7 @@ class ReportGenerator:
             priority = html.escape(str(result.get("priority", ""))) or "—"
             status = html.escape(str(result.get("status", ""))) or "—"
             duration_str = self._format_duration(result.get("duration_seconds", 0))
+            test_time = html.escape(str(result.get("test_date", "") or "")) or "—"
             status_class = self._status_to_css_class(status)
 
             rows += f"""      <tr>
@@ -158,6 +159,7 @@ class ReportGenerator:
         <td class="col-desc">{description}</td>
         <td class="col-priority">{priority}</td>
         <td class="col-status {status_class}">{status}</td>
+        <td class="col-time">{test_time}</td>
         <td class="col-duration">{duration_str}</td>
       </tr>
 """
@@ -173,6 +175,7 @@ class ReportGenerator:
           <th class="col-desc">描述</th>
           <th class="col-priority">优先级</th>
           <th class="col-status">状态</th>
+          <th class="col-time">执行时间</th>
           <th class="col-duration">耗时(s)</th>
         </tr>
       </thead>
@@ -274,21 +277,22 @@ class ReportGenerator:
         Returns
         -------
         str
-            ``"1h 23m 45s"`` or ``"2m 30s"`` or ``"45s"`` depending on magnitude.
+            ``"1h 23m 45.6s"`` or ``"2m 30.2s"`` or ``"45.3s"`` depending on
+            magnitude; seconds keep one decimal place.
         """
         if not seconds:
             return "—"
-        total = float(seconds)
+        total = round(float(seconds), 1)
         hours = int(total // 3600)
         minutes = int((total % 3600) // 60)
-        secs = int(total % 60)
+        secs = round(total - hours * 3600 - minutes * 60, 1)
         parts = []
         if hours:
             parts.append(f"{hours}h")
         if minutes:
             parts.append(f"{minutes}m")
         if secs or (not hours and not minutes):
-            parts.append(f"{secs}s")
+            parts.append(f"{secs:.1f}s")
         return " ".join(parts)
 
     @staticmethod
@@ -547,6 +551,7 @@ class ReportGenerator:
     .col-desc { }
     .col-priority { width: 60px; text-align: center; }
     .col-status { width: 70px; text-align: center; font-weight: 600; }
+    .col-time { width: 150px; text-align: center; white-space: nowrap; }
     .col-duration { width: 80px; text-align: right; }
 
     /* Status colours (text, not background) */

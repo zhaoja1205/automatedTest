@@ -174,8 +174,8 @@ export const getCaseImageBlob = (caseId: string, filename: string, sourceSheet =
     { params: { sheet: sourceSheet }, responseType: 'blob' },
   )
 
-export const selectCases = (caseIds: string[], selected: boolean) =>
-  api.post<ApiMessageResponse>('/cases/select', caseIds, { params: { selected } })
+export const selectCases = (caseKeys: string[], selected: boolean) =>
+  api.post<ApiMessageResponse>('/cases/select', caseKeys, { params: { selected } })
 
 /** 更新单条用例的测试步骤（写回后端当前会话） */
 export const updateCaseSteps = (caseKey: string, testSteps: string) =>

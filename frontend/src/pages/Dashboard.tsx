@@ -476,6 +476,10 @@ export default function Dashboard() {
     return fallback
   }
 
+  /** 用例唯一键：case_key 为空时用 Sheet:行号:用例ID 兜底，避免按重复 case_id 误选 */
+  const getCaseKey = (c: TestCase) =>
+    c.case_key || `${c.source_sheet}:${c.row_number}:${c.case_id}`
+
   const handleSaveStepEdit = useCallback(async (next: string) => {
     if (!stepEditCase) return
     const caseKey = stepEditCase.case_key
@@ -1068,7 +1072,7 @@ export default function Dashboard() {
     const caseKey = record.case_key || `${record.source_sheet}:${record.row_number}:${record.case_id}`
     store.updateCaseSelected(caseKey, selected)
     try {
-      await selectCases([record.case_id], selected)
+      await selectCases([caseKey], selected)
     } catch (error) {
       store.updateCaseSelected(caseKey, !selected)
       message.error(getErrorMessage(error, '更新用例选择失败'))
@@ -1077,10 +1081,10 @@ export default function Dashboard() {
 
   const handleSelectAll = async (selected: boolean) => {
     const currentCases = casesForSheet(store.testCases, store.currentSheet)
-    const caseKeys = currentCases.map((c) => c.case_key)
+    const caseKeys = currentCases.map(getCaseKey)
     store.updateCasesSelected(caseKeys, selected)
     try {
-      await selectCases(currentCases.map((c) => c.case_id), selected)
+      await selectCases(caseKeys, selected)
     } catch (error) {
       store.updateCasesSelected(caseKeys, !selected)
       message.error(getErrorMessage(error, '批量更新用例选择失败'))
@@ -1091,11 +1095,10 @@ export default function Dashboard() {
   const handleDeselectAllCases = async () => {
     const selectedCases = store.testCases.filter((c) => c.selected)
     if (selectedCases.length === 0) return
-    const caseKeys = selectedCases.map((c) => c.case_key)
-    const caseIds = Array.from(new Set(selectedCases.map((c) => c.case_id)))
+    const caseKeys = selectedCases.map(getCaseKey)
     store.updateCasesSelected(caseKeys, false)
     try {
-      await selectCases(caseIds, false)
+      await selectCases(caseKeys, false)
     } catch (error) {
       store.updateCasesSelected(caseKeys, true)
       message.error(getErrorMessage(error, '取消选择失败'))
@@ -1235,10 +1238,10 @@ export default function Dashboard() {
 
   const handleSelectPage = async (selected: boolean) => {
     const cases = pageCases
-    const caseKeys = cases.map((c) => c.case_key)
+    const caseKeys = cases.map(getCaseKey)
     store.updateCasesSelected(caseKeys, selected)
     try {
-      await selectCases(cases.map((c) => c.case_id), selected)
+      await selectCases(caseKeys, selected)
     } catch (error) {
       store.updateCasesSelected(caseKeys, !selected)
       message.error(getErrorMessage(error, '批量更新用例选择失败'))
@@ -1254,10 +1257,10 @@ export default function Dashboard() {
       message.info(`当前表页没有 ${label} 用例`)
       return
     }
-    const caseKeys = targetCases.map((c) => c.case_key)
+    const caseKeys = targetCases.map(getCaseKey)
     store.updateCasesSelected(caseKeys, true)
     try {
-      await selectCases(targetCases.map((c) => c.case_id), true)
+      await selectCases(caseKeys, true)
       message.success(`已选中 ${targetCases.length} 条 ${label} 用例`)
     } catch (error) {
       store.updateCasesSelected(caseKeys, false)
