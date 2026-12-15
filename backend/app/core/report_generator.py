@@ -532,8 +532,6 @@ class ReportGenerator:
       font-weight: 600;
       font-size: 13px;
       color: var(--color-text-secondary);
-      position: sticky;
-      top: 0;
     }
 
     .results-table tbody tr:nth-child(even) {

@@ -4466,6 +4466,137 @@ async def generate_batch_report(
     return report_data
 
 
+@router.post("/reports/generate-summary")
+async def generate_selected_cases_report(request: Request):
+    """基于「测试执行」页面当前选中的用例生成摘要报告。
+
+    与执行历史中的报告不同，本接口直接读取当前会话的用例快照
+    （状态 / 实际结果等），不要求用例已经执行过；生成后同样写入
+    报告库，便于在「记录报告 → 测试报告」中查看与导出。
+    """
+    from app.core.history_store import get_history_store
+    from app.core.report_generator import ReportGenerator
+    from app.core.remarks import build_remark_from_case
+
+    session = request.state.session
+    cases = [
+        c for c in _get_cases_as_objects(session)
+        if bool(getattr(c, "selected", False))
+    ]
+    if not cases:
+        raise HTTPException(status_code=400, detail="请先选择至少一条测试用例")
+
+    workspace = session.workspace
+    task = session.current_task
+
+    results = []
+    for c in cases:
+        results.append({
+            "case_id": c.case_id,
+            "case_key": c.case_key or f"{c.source_sheet}:{c.row_number}:{c.case_id}",
+            "source_sheet": c.source_sheet,
+            "description": c.description,
+            "test_steps": c.test_steps,
+            "expected_result": c.expected_result,
+            "prerequisites": c.prerequisites,
+            "priority": c.priority,
+            "status": c.status or "NT",
+            "actual_result": c.actual_result or "",
+            "match_reason": getattr(c, "ai_reason", "") or build_remark_from_case(
+                c, include_log=False
+            ),
+            "log_file": c.log_file or "",
+            "duration_seconds": 0,
+        })
+
+    def count(status: str) -> int:
+        return sum(
+            1 for r in results
+            if (r.get("status") or "").upper() == status
+        )
+
+    total = len(results)
+    pass_count = count("PASS")
+    fail_count = count("FAIL")
+    block_count = count("BLOCK")
+    na_count = count("NA")
+    nt_count = count("NT")
+    review_count = count("REVIEW")
+    pass_rate = round(pass_count / total * 100, 1) if total else 0
+
+    sheets: List[str] = []
+    for c in cases:
+        sheet = str(c.source_sheet or "").strip()
+        if sheet and sheet not in sheets:
+            sheets.append(sheet)
+
+    started_at = getattr(task, "started_at", None) or datetime.now().isoformat()
+    ended_at = getattr(task, "ended_at", None) or datetime.now().isoformat()
+    duration = 0.0
+    try:
+        duration = max(
+            (datetime.fromisoformat(ended_at) - datetime.fromisoformat(started_at))
+            .total_seconds(),
+            0.0,
+        )
+    except Exception:
+        duration = 0.0
+
+    workbook = os.path.splitext(
+        os.path.basename(session.excel_path or "")
+    )[0]
+
+    run_data = {
+        "run_id": getattr(task, "task_id", "") or "",
+        "started_at": started_at,
+        "ended_at": ended_at,
+        "duration_seconds": duration,
+        "test_version": getattr(workspace, "test_version", "") or "",
+        "tester_name": getattr(workspace, "tester_name", "") or "",
+        "excel_filename": workbook,
+        "sheets_used": ", ".join(sheets),
+        "total_count": total,
+        "pass_count": pass_count,
+        "fail_count": fail_count,
+        "block_count": block_count,
+        "na_count": na_count,
+        "nt_count": nt_count,
+        "review_count": review_count,
+        "pass_rate": pass_rate,
+    }
+
+    content = ReportGenerator().generate_summary_report(run_data, results)
+
+    loop = asyncio.get_event_loop()
+    store = get_history_store()
+    # 只有本次任务确实已写入执行历史时才关联 run_id，避免外键约束失败
+    run_id = None
+    task_id = getattr(task, "task_id", "")
+    if task_id:
+        existing = await loop.run_in_executor(None, store.get_run, task_id)
+        if existing:
+            run_id = task_id
+
+    version = run_data["test_version"]
+    date = started_at[:10]
+    report_data = {
+        "report_id": uuid4().hex,
+        "run_id": run_id,
+        "title": f"摘要报告 — {version or '未知版本'} — {date}（{total} 条用例）",
+        "report_type": "summary",
+        "format": "html",
+        "content": content,
+        "total_count": total,
+        "pass_count": pass_count,
+        "fail_count": fail_count,
+        "pass_rate": pass_rate,
+        "tester_name": run_data["tester_name"],
+        "test_version": version,
+    }
+    await loop.run_in_executor(None, store.save_report, report_data)
+    return report_data
+
+
 @router.get("/reports")
 async def list_reports(
     limit: int = Query(50, ge=1, le=200),

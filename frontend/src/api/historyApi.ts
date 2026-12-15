@@ -44,6 +44,10 @@ export const generateRunReport = (runId: string, type: 'summary' | 'ai' = 'summa
 export const generateBatchReport = (runIds: string[]) =>
   api.post<TestReport>('/reports/generate-batch', runIds, { timeout: 120000 })
 
+/** 基于「测试执行」页面当前选中的用例生成摘要报告 */
+export const generateSelectedCasesReport = () =>
+  api.post<TestReport>('/reports/generate-summary', null, { timeout: 120000 })
+
 export const listReports = (limit = 50, offset = 0) =>
   api.get<PaginatedReports>('/reports', { params: { limit, offset } })
 

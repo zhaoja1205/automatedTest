@@ -11,7 +11,7 @@ import {
   RobotOutlined, BulbOutlined, FileTextOutlined, CodeOutlined,
   ExperimentOutlined, LoadingOutlined, DownOutlined, QuestionCircleOutlined,
   PictureOutlined, BugOutlined, EditOutlined, SaveOutlined, ReloadOutlined,
-  DesktopOutlined,
+  DesktopOutlined, FileDoneOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { useNavigate } from 'react-router-dom'
@@ -52,6 +52,7 @@ import {
   setWorkspace as apiSetWorkspace,
 } from '../api/axios'
 import type { ManualEvidencePayload } from '../api/axios'
+import { generateSelectedCasesReport } from '../api/historyApi'
 import {
   isWorkspaceConfigChanged,
   loadStoredWorkspace,
@@ -290,6 +291,8 @@ export default function Dashboard() {
   const [aiAnalysisCache, setAIAnalysisCache] = useState<Record<string, AIAnalysis>>({})
   const [aiBatchAnalyzing, setAIBatchAnalyzing] = useState(false)
   const [aiReportOpen, setAIReportOpen] = useState(false)
+  // 基于选中用例生成摘要报告（生成中状态）
+  const [generatingSummaryReport, setGeneratingSummaryReport] = useState(false)
   // AI 步骤解析缓存
   const [aiParsedSteps, setAIParsedSteps] = useState<Record<string, AIParsedStep[]>>({})
   // 手动「重新判定」中的用例 key
@@ -793,6 +796,24 @@ export default function Dashboard() {
   }
 
   const handleStop = () => { ws.stopExecution() }
+
+  /** 基于当前选中的用例生成摘要报告，并跳转到报告详情页 */
+  const handleGenerateSummaryReport = async () => {
+    if (allSelectedCount === 0) {
+      message.warning('请先选择至少一条测试用例')
+      return
+    }
+    setGeneratingSummaryReport(true)
+    try {
+      const res = await generateSelectedCasesReport()
+      message.success('摘要报告已生成')
+      navigate(`/records/reports/${res.data.report_id}`)
+    } catch (error) {
+      message.error(getErrorMessage(error, '生成摘要报告失败'))
+    } finally {
+      setGeneratingSummaryReport(false)
+    }
+  }
 
   /** 直接下载一份测试用例：只含用例定义，不含任何执行信息 */
   const handleExportTestCases = useCallback(async () => {
@@ -1839,6 +1860,16 @@ export default function Dashboard() {
                 onClick={handleExportTestCases}
               >
                 下载测试用例
+              </Button>
+            </Tooltip>
+            <Tooltip title="基于当前选中的测试用例生成摘要报告（无需等待执行完成）">
+              <Button
+                icon={<FileDoneOutlined />}
+                loading={generatingSummaryReport}
+                disabled={store.isRunning || allSelectedCount === 0}
+                onClick={() => void handleGenerateSummaryReport()}
+              >
+                生成摘要报告
               </Button>
             </Tooltip>
           </Space>
