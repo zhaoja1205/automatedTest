@@ -92,31 +92,33 @@ export default function RunDetailPage() {
     message.info('报告生成功能即将推出')
   }
 
-  const statusColorMap: Record<string, string> = {
-    pass: '#36b37e',
-    fail: '#de350b',
-    nt: '#999999',
-    block: '#ff8b00',
-    review: '#2f54eb',
+  // 运行整体状态（详情页头部 Tag，沿用实心色块）
+  const runStatusColorMap: Record<string, string> = {
     finished: '#36b37e',
     stopped: '#ff8b00',
     failed: '#de350b',
   }
 
-  const statusLabelMap: Record<string, string> = {
-    pass: '通过',
-    fail: '失败',
-    nt: 'NT',
-    block: '阻塞',
-    review: 'Review',
+  const runStatusLabelMap: Record<string, string> = {
     finished: '已完成',
     stopped: '已停止',
     failed: '失败',
   }
 
+  // 用例状态：与「测试界面」用例表格保持一致的 antd Tag 配色与文案
+  const caseStatusMap: Record<string, { color: string; label: string }> = {
+    PASS: { color: 'green', label: 'Pass' },
+    FAIL: { color: 'red', label: 'Fail' },
+    NT: { color: 'default', label: 'NT' },
+    NA: { color: 'default', label: 'NA' },
+    BLOCK: { color: 'orange', label: 'BLOCK' },
+    RUNNING: { color: 'processing', label: 'Running' },
+    REVIEW: { color: 'blue', label: '待确认' },
+  }
+
   const runStatus = run?.status?.toLowerCase()
-  const runStatusColor = statusColorMap[runStatus ?? ''] || '#999999'
-  const runStatusLabel = statusLabelMap[runStatus ?? ''] || run?.status || '-'
+  const runStatusColor = runStatusColorMap[runStatus ?? ''] || '#999999'
+  const runStatusLabel = runStatusLabelMap[runStatus ?? ''] || run?.status || '-'
 
   const total = run?.total_count ?? 0
   const pass = run?.pass_count ?? 0
@@ -143,26 +145,32 @@ export default function RunDetailPage() {
       title: '#',
       key: 'index',
       width: 50,
-      render: (_: unknown, __: unknown, index: number) => index + 1,
+      render: (_: unknown, __: unknown, index: number) => (
+        <span style={{ color: '#9ca3af' }}>{index + 1}</span>
+      ),
     },
     {
       title: '用例编号',
       dataIndex: 'case_id',
       key: 'case_id',
       width: 130,
+      render: (text: string) => (
+        <Space size={4} align="start" className="case-cell-content">
+          <span>{text}</span>
+        </Space>
+      ),
     },
     {
-      title: '描述',
+      title: '用例描述',
       dataIndex: 'description',
       key: 'description',
       width: 200,
-      ellipsis: {
-        showTitle: false,
-      },
       render: (text: string) => (
-        <Tooltip title={text} placement="topLeft">
-          <span>{text}</span>
-        </Tooltip>
+        <div className="case-cell-scroll">
+          <Tooltip title={text} placement="topLeft">
+            <span>{text || '-'}</span>
+          </Tooltip>
+        </div>
       ),
     },
     {
@@ -175,25 +183,21 @@ export default function RunDetailPage() {
       title: '状态',
       dataIndex: 'status',
       key: 'status',
-      width: 100,
+      width: 120,
       render: (status: string) => {
-        const s = status?.toLowerCase()
-        const color = statusColorMap[s] || '#999999'
-        const label = statusLabelMap[s] || status || '-'
+        const meta = caseStatusMap[(status || '').toUpperCase()]
         return (
           <Tag
+            color={meta?.color || 'default'}
             style={{
               fontSize: 14,
               padding: '2px 12px',
               lineHeight: '24px',
               borderRadius: 12,
               fontWeight: 600,
-              color: '#fff',
-              backgroundColor: color,
-              border: 'none',
             }}
           >
-            {label}
+            {meta?.label || status || '-'}
           </Tag>
         )
       },
@@ -203,9 +207,6 @@ export default function RunDetailPage() {
       dataIndex: 'actual_result',
       key: 'actual_result',
       width: 300,
-      ellipsis: {
-        showTitle: false,
-      },
       render: (_text: string, record: RunResult) => {
         // 实际结果栏展示备注中的 AI 判定结果；格式不符合约定时原样展示备注
         const parsed = parseRemark(record.remarks)
@@ -218,21 +219,23 @@ export default function RunDetailPage() {
         const hasLog = !!(parsed.valid ? parsed.logText : extractLogText(record.remarks)) || !!record.log_file
 
         return (
-          <div style={{ display: 'flex', alignItems: 'flex-start', gap: 4 }}>
-            <Tooltip
-              title={
-                parsed.valid || record.remarks ? (
-                  <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxWidth: 560, fontSize: 12 }}>
-                    {resultText}
-                  </pre>
-                ) : '暂无备注'
-              }
-              placement="topLeft"
-              overlayStyle={{ maxWidth: 600 }}
-              overlayInnerStyle={{ whiteSpace: 'pre-wrap' }}
-            >
-              <span style={{ flex: 1, color, whiteSpace: 'pre-wrap' }}>{resultText}</span>
-            </Tooltip>
+          <Space size={4} align="start" className="case-cell-content">
+            <div className="case-cell-scroll" style={{ flex: 1, minWidth: 0 }}>
+              <Tooltip
+                title={
+                  parsed.valid || record.remarks ? (
+                    <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-all', maxWidth: 560, fontSize: 12 }}>
+                      {resultText}
+                    </pre>
+                  ) : '暂无备注'
+                }
+                placement="topLeft"
+                overlayStyle={{ maxWidth: 600 }}
+                overlayInnerStyle={{ whiteSpace: 'pre-wrap' }}
+              >
+                <span style={{ color, whiteSpace: 'pre-wrap' }}>{resultText}</span>
+              </Tooltip>
+            </div>
             <Tooltip title={hasLog ? '查看执行日志' : '暂无执行日志'}>
               <span style={{ display: 'inline-flex', flexShrink: 0 }}>
                 <Button
@@ -258,7 +261,7 @@ export default function RunDetailPage() {
                 </span>
               </Tooltip>
             )}
-          </div>
+          </Space>
         )
       },
     },
@@ -267,13 +270,12 @@ export default function RunDetailPage() {
       dataIndex: 'expected_result',
       key: 'expected_result',
       width: 200,
-      ellipsis: {
-        showTitle: false,
-      },
       render: (text: string) => (
-        <Tooltip title={text} placement="topLeft">
-          <span>{text}</span>
-        </Tooltip>
+        <div className="case-cell-scroll">
+          <Tooltip title={text} placement="topLeft">
+            <span>{text}</span>
+          </Tooltip>
+        </div>
       ),
     },
     {
@@ -377,10 +379,10 @@ export default function RunDetailPage() {
             </Col>
           </Row>
 
-          {/* Results Table */}
-          <Card title="用例执行结果">
+          {/* Results Table —— 样式与「测试界面」的用例表格保持一致 */}
+          <Card title="用例执行结果" className="case-table">
             <Table
-              rowKey={(record: RunResult) => record.case_id || record.case_key || String(Math.random())}
+              rowKey={(record: RunResult) => record.case_key || record.case_id}
               size="small"
               columns={columns}
               dataSource={results}
@@ -388,6 +390,7 @@ export default function RunDetailPage() {
               pagination={{
                 pageSize: 50,
                 showTotal: (total: number) => `共 ${total} 条`,
+                showSizeChanger: false,
               }}
             />
           </Card>
