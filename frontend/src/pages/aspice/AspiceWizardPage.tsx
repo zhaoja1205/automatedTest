@@ -13,6 +13,7 @@ import {
   getAspiceProjectInfo,
   saveAspiceProject,
   createAspiceProject,
+  listAspiceProjects,
   saveSwe3,
 } from '../../api/aspiceApi'
 import Swe1Step from '../../components/aspice/Swe1Step'
@@ -42,6 +43,11 @@ export default function AspiceWizardPage() {
     creatingProjectRef.current = true
     try {
       const name = `新建ASPICE项目_${new Date().toLocaleDateString('zh-CN')}`
+      const reused = await findReusableProject(name)
+      if (reused) {
+        navigate(`/aspice/edit/${reused.project_id}`, { replace: true })
+        return
+      }
       const res = await createAspiceProject(name)
       store.setProject(res.data.project_id, res.data.name, createDefaultAspice())
       navigate(`/aspice/edit/${res.data.project_id}`, { replace: true })
@@ -50,6 +56,30 @@ export default function AspiceWizardPage() {
       navigate('/aspice/projects')
     } finally {
       creatingProjectRef.current = false
+    }
+  }
+
+  /**
+   * 复用今天自动建过、但从未编辑过的空项目。
+   * 否则每进一次 /aspice/new 就会在项目列表里多留一条空项目。
+   */
+  const findReusableProject = async (name: string) => {
+    try {
+      const res = await listAspiceProjects()
+      const candidates = (res.data || [])
+        .filter((p) => p.name === name && p.created_at === p.updated_at)
+        .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
+      if (candidates.length === 0) return undefined
+      const candidate = candidates[0]
+      // created_at === updated_at 只说明没保存过，再确认一次内容确实为空
+      const data = await getAspiceProject(candidate.project_id)
+      const empty =
+        !data.data.project_code &&
+        (data.data.swe1?.requirements?.length ?? 0) === 0 &&
+        (data.data.swe2?.components?.length ?? 0) === 0
+      return empty ? candidate : undefined
+    } catch {
+      return undefined
     }
   }
 
