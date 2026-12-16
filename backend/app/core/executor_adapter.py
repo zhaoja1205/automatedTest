@@ -956,9 +956,9 @@ class ExecutorAdapter:
             await self._begin_terminal_capture(case, log_file, terminal_labels)
             await self.ws.send_case_start(self._term_current_info)
             try:
-                combined_outputs, last_exit_code, last_cmd, terminal_log = \
-                    await self._execute_unified(
-                        case, steps, default_remote_path, is_fault_test=is_fault_test)
+                (combined_outputs, last_exit_code, last_cmd, terminal_log,
+                 exec_stats) = await self._execute_unified(
+                    case, steps, default_remote_path, is_fault_test=is_fault_test)
             finally:
                 await self._end_terminal_capture()
 
@@ -968,6 +968,9 @@ class ExecutorAdapter:
             # 不并入规则匹配输入，否则说明文本里的 ".raw" 会让关键字永远命中。
             # 日志保持精简：只记录查找命令与查找结果。
             file_check_notes: list = []
+            # 文件检查是否真的执行过：没跑过就不能拿"0 个文件"去否决用例
+            file_checked = False
+            file_list: list = []
 
             # 文件类预期检查：执行后在板端查找本次生成的产物
             criteria = criteria_early  # 复用早期解析结果，避免重复 parse
@@ -975,7 +978,7 @@ class ExecutorAdapter:
                 search_dirs = self._resolve_file_search_dirs(
                     steps, default_remote_path, work_dir)
                 if search_dirs:
-                    file_list: list = []
+                    file_checked = True
                     for search_dir in search_dirs:
                         file_block, files = await self._check_remote_files(
                             case.case_id, search_dir, criteria.file_check,
@@ -1053,12 +1056,39 @@ class ExecutorAdapter:
                     f"[{case.case_id}] sr/hs 用例 — 已收集输出，交由 AI 判定",
                     "info")
 
-            passed, reason, _ = await self._apply_ai_judgment(
-                case=case,
-                result=result,
-                combined=combined,
-                last_exit_code=last_exit_code,
-            )
+            # 判据前置校验（oracle_gate）：默认关闭，关闭时这一行等于不存在。
+            # 开启后只做否决——确定性判据明确不满足时直接判 Fail，
+            # 省掉一次没有意义的 AI 调用；判据满足或本用例没有对应判据则放行。
+            gate_verdict = None
+            try:
+                from app.core import profile_oracle_gate, test_profile
+                if test_profile.oracle_gate_enabled(self.profile):
+                    gate_verdict = profile_oracle_gate.check(
+                        self.profile,
+                        case.expected_result or "",
+                        duration_seconds=result.duration,
+                        loop_rounds=(exec_stats or {}).get("loop_rounds"),
+                        file_count=len(file_list) if file_checked else None,
+                        actual_fps=profile_oracle_gate.detect_fps(combined),
+                        output=combined,
+                    )
+            except Exception as gate_err:  # 配置问题不能阻断执行
+                await self.ws.send_log(
+                    f"[{case.case_id}] 判据前置校验异常，已跳过：{gate_err}", "warning")
+                gate_verdict = None
+
+            if gate_verdict:
+                passed = gate_verdict["passed"]
+                reason = gate_verdict["reason"]
+                await self.ws.send_log(
+                    f"[{case.case_id}] {reason}（判据前置否决，跳过 AI 判定）", "warning")
+            else:
+                passed, reason, _ = await self._apply_ai_judgment(
+                    case=case,
+                    result=result,
+                    combined=combined,
+                    last_exit_code=last_exit_code,
+                )
             await self._send_progress("正在生成判定结果")
             result.match_reason = reason
             result.match_log_file = log_file
@@ -2314,7 +2344,12 @@ class ExecutorAdapter:
             blocks.append(f"===== {label} =====\n" + "\n".join(c for c in chunks if c))
         terminal_log = "\n\n".join(blocks)
         seq_raw = "\n".join(seq_outputs)
-        return seq_outputs, last_exit_code, last_cmd, terminal_log
+        # 循环轮数（四种循环指令的最大完成轮数），供判据前置校验（oracle_gate）使用
+        loop_total = max(
+            [0] + [int(v) + 1 for v in loop_rounds.values()]
+            + [int(v) + 1 for v in stream_rounds.values()])
+        return (seq_outputs, last_exit_code, last_cmd, terminal_log,
+                {"loop_rounds": loop_total or None})
 
     @staticmethod
     def _pipeline_uses_grep(cmd: str) -> bool:

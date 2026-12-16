@@ -31,6 +31,22 @@ export interface ProfileFileResponse {
   validation: ProfileValidation
 }
 
+/** 某个 profile 键是否真正被执行器读取 */
+export interface ProfileKeyUsage {
+  /** true = 进了执行链路；false = 改了不生效 */
+  applied: boolean
+  /** 生效方式，或未生效的具体原因 */
+  hint: string
+}
+
+export interface ProfileConsumption {
+  total: number
+  applied: number
+  not_applied: number
+  /** 顶层键 → 该键下所有未生效的叶子路径 */
+  groups: Record<string, string[]>
+}
+
 export interface ProfileResolveResponse {
   layers: string[]
   merged: Record<string, any>
@@ -40,6 +56,10 @@ export interface ProfileResolveResponse {
   project_id?: string
   profile?: string
   board?: string
+  /** 生效/未生效汇总 */
+  consumption?: ProfileConsumption
+  /** 叶子键路径 → 是否生效 + 原因 */
+  keys?: Record<string, ProfileKeyUsage>
 }
 
 /** 列出三层 profile（只读） */
@@ -326,3 +346,50 @@ export interface ProfileSkillImportResponse {
 export const importProjectSkill = (payload: ProfileSkillImportRequest) =>
   api.post<ProfileSkillImportResponse>('/profiles/import-project-skill', payload,
     { timeout: 60000 })
+
+// ---------------------------------------------------------------------------
+// AI 起草：自然语言 → 项目 profile 草稿（只填已认识的键，物理事实留 ★）
+// ---------------------------------------------------------------------------
+
+export interface ProfileAIGenerateRequest {
+  description?: string
+  /** 平台导出的 JSON 文件路径（可选） */
+  files?: string[]
+  /** 用例列表（前端解析好的） */
+  cases?: Array<Record<string, unknown>>
+  /** 用例文件路径（可选，后端读） */
+  case_files?: string[]
+  platform?: Record<string, unknown>
+  platform_path?: string
+  name?: string
+  host?: string
+  layer?: 'boards' | 'projects'
+  save?: boolean
+  /** false = 只出确定性骨架，不调模型 */
+  use_ai?: boolean
+}
+
+export interface ProfileAIGenerateResponse {
+  draft_data: Record<string, any>
+  pending_fields: string[]
+  /** AI 写出来但不在白名单里的键，已在写盘前丢弃 */
+  dropped_keys: string[]
+  ai: {
+    used: boolean
+    model?: string
+    tokens?: number
+    error?: string
+    notes?: string
+  }
+  criterion_summary?: Record<string, any>
+  validation?: ProfileValidation & {
+    issues: ProfileDiffIssue[]
+  }
+  saved?: DraftRef
+  save_error?: string
+}
+
+/** 自然语言描述 + 平台/用例资料 → 项目 profile 草稿（AI 不可用则只出骨架） */
+export const aiGenerateProfile = (payload: ProfileAIGenerateRequest) =>
+  api.post<ProfileAIGenerateResponse>('/profiles/ai-generate', payload,
+    { timeout: 180000 })

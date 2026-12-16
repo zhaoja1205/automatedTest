@@ -267,8 +267,11 @@ def export_single_file(merged: dict, name: str = "") -> dict:
 def diff_rows(merged: dict, origins: dict) -> list[dict]:
     """把生效配置里「非 defaults 来源」的叶子键整理成可读行。
 
-    返回 [{path, label, value, origin}]，顺序按 origins 的键序（即写入顺序）。
+    返回 [{path, label, value, origin, applied, hint}]，顺序按 origins 的键序。
+    applied / hint 标明该项是否被执行器真正读取，避免改了没效果还查不出原因。
     """
+    from app.core import profile_consumption
+
     rows: list[dict] = []
 
     def walk(prefix: str, value: Any) -> None:
@@ -290,4 +293,4 @@ def diff_rows(merged: dict, origins: dict) -> list[dict]:
 
     for k, v in (merged or {}).items():
         walk(str(k), v)
-    return rows
+    return profile_consumption.mark_rows(rows)

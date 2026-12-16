@@ -361,6 +361,8 @@ export interface DryRunResponse {
   skipped: Array<{ path: string; reason: string }>
   rows: DryRunCaseRow[]
   profile: string
+  /** 配置来源：inline = 项目界面表单里的判据，file = profile 文件 */
+  profile_source?: 'inline' | 'file'
   keyword_threshold: number
 }
 

@@ -869,7 +869,7 @@ export default function Dashboard() {
       if (data.ok) {
         message.success(`dry-run 通过：${data.auto} 条可自动判定`)
       } else {
-        message.warning(data.problems.join('；') || 'dry-run 发现问题')
+        message.warning((data.problems || []).join('；') || 'dry-run 发现问题')
       }
     } catch (error) {
       message.error(getErrorMessage(error, 'dry-run 失败'))
@@ -2368,24 +2368,31 @@ export default function Dashboard() {
               <Tag>profile: {dryRunResult.profile || 'defaults'}</Tag>
               <Tag>board: {dryRunResult.board || '未配置'}</Tag>
               <Tag>关键字阈值 {dryRunResult.keyword_threshold}</Tag>
-              {dryRunResult.profile_layers.length > 0 && (
-                <Tag>层：{dryRunResult.profile_layers.join(' → ')}</Tag>
+              <Tag>
+                profile:{' '}
+                {typeof dryRunResult.profile === 'string' && dryRunResult.profile
+                  ? dryRunResult.profile
+                  : 'defaults'}
+                {dryRunResult.profile_source === 'inline' ? '（项目内联配置）' : ''}
+              </Tag>
+              {(dryRunResult.profile_layers || []).length > 0 && (
+                <Tag>层：{(dryRunResult.profile_layers || []).join(' → ')}</Tag>
               )}
             </Space>
-            {dryRunResult.problems.length > 0 && (
+            {(dryRunResult.problems || []).length > 0 && (
               <Alert type="warning" showIcon
                 message="契约问题"
-                description={dryRunResult.problems.join('；')} />
+                description={(dryRunResult.problems || []).join('；')} />
             )}
-            {dryRunResult.skipped.length > 0 && (
+            {(dryRunResult.skipped || []).length > 0 && (
               <Alert type="info" showIcon
-                message={`跳过 ${dryRunResult.skipped.length} 层`}
-                description={dryRunResult.skipped.map((s) => `${s.path}：${s.reason}`).join('；')} />
+                message={`跳过 ${(dryRunResult.skipped || []).length} 层`}
+                description={(dryRunResult.skipped || []).map((s) => `${s.path}：${s.reason}`).join('；')} />
             )}
             <Table
               size="small"
               rowKey={(r) => r.case_key || r.case_id}
-              dataSource={dryRunResult.rows}
+              dataSource={dryRunResult.rows || []}
               pagination={{ pageSize: 20, size: 'small' }}
               columns={[
                 { title: '用例', dataIndex: 'case_id', width: 120 },

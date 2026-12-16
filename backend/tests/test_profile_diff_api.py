@@ -55,6 +55,47 @@ class TestDiffFieldsEndpoint:
         assert client.get("/api/profiles/diff-fields").status_code == 400
 
 
+class TestResolveConsumption:
+    """合并预览要说明哪些键真正进执行链路，避免改了没效果。"""
+
+    def test_defaults_only_has_consumption(self, client):
+        resp = client.get("/api/profiles/resolve", headers=SESSION_HEADER)
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert "consumption" in body
+        assert "keys" in body
+        consumption = body["consumption"]
+        assert consumption["total"] >= 1
+        assert consumption["total"] == consumption["applied"] + consumption["not_applied"]
+        # 默认层里仍有不生效的键，必须被标出来
+        assert consumption["not_applied"] >= 1
+        assert consumption["groups"]
+
+    def test_keys_table_explains_oracle_gate(self, client):
+        body = client.get("/api/profiles/resolve", headers=SESSION_HEADER).json()
+        key = "oracles.duration.min_seconds"
+        assert key in body["keys"]
+        # oracles 已接入，但只在 oracle_gate=on 时生效
+        assert body["keys"][key]["applied"] is True
+        assert "oracle_gate" in body["keys"][key]["hint"]
+
+    def test_threshold_marked_applied(self, client, profiles_dir):
+        os.makedirs(os.path.join(profiles_dir, "projects"), exist_ok=True)
+        with open(os.path.join(profiles_dir, "projects", "p.yaml"), "w", encoding="utf-8") as f:
+            yaml.safe_dump(
+                {"name": "p",
+                 "criterion_mapping": {"log_keyword_present": {"threshold": 0.7}}}, f)
+        from app.core import creator_store
+
+        proj = creator_store.create_project("p", "test")
+        proj.setdefault("test", {})["profile"] = "projects/p.yaml"
+        creator_store.save_project(proj)
+        body = client.get(
+            "/api/profiles/resolve", headers=SESSION_HEADER,
+            params={"project_id": proj["project_id"]}).json()
+        assert body["keys"]["criterion_mapping.log_keyword_present.threshold"]["applied"] is True
+
+
 class TestDiffDraftEndpoint:
     def test_saves_project_draft(self, client, profiles_dir):
         resp = client.post("/api/profiles/diff-draft", headers=SESSION_HEADER, json={

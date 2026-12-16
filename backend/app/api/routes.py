@@ -538,6 +538,61 @@ async def update_test_project_profile(request: Request, project_id: str, payload
     }
 
 
+@router.get("/projects/{project_id}/criteria")
+async def get_project_criteria(project_id: str):
+    """读项目的内联判据配置（界面表单填的那份）+ 合并后的生效结果。"""
+    from app.core import creator_store, profile_schema, test_profile
+
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    if creator_store._project_type(project) != "test":
+        raise HTTPException(status_code=400, detail="项目不是测试类型")
+
+    criteria = (project.get("test") or {}).get("criteria") or {}
+    resolved = test_profile.load_profile(profile_schema.project_criteria_ref(project))
+    return {
+        "criteria": criteria,
+        "resolved": resolved,
+        "gate_mode": test_profile.oracle_gate_mode(resolved),
+        "source": "inline" if criteria else "file",
+    }
+
+
+@router.put("/projects/{project_id}/criteria")
+async def update_project_criteria(project_id: str, payload: dict):
+    """保存项目的内联判据配置（整体替换，空 dict = 回到 defaults 原有规则）。"""
+    from app.core import creator_store, profile_schema, test_profile
+
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    if creator_store._project_type(project) != "test":
+        raise HTTPException(status_code=400, detail="项目不是测试类型")
+
+    criteria = payload.get("criteria", payload)
+    if criteria is None:
+        criteria = {}
+    if not isinstance(criteria, dict):
+        raise HTTPException(status_code=400, detail="criteria 必须是对象")
+
+    # 只接受能识别出来的形状：解析不了就直接拒绝，避免把垃圾写进项目文件
+    try:
+        resolved = test_profile.load_profile(criteria)
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"判据配置无法解析：{exc}")
+
+    test_block = project.setdefault("test", {})
+    test_block["criteria"] = criteria
+    creator_store.save_project(project)
+    return {
+        "message": "已保存",
+        "criteria": criteria,
+        "resolved": resolved,
+        "gate_mode": test_profile.oracle_gate_mode(resolved),
+    }
+
+
 @router.get("/projects/{project_id}/case-versions")
 async def list_project_case_versions(project_id: str):
     """列出项目的用例版本。"""
@@ -1978,19 +2033,23 @@ async def _run_execution(session):
             ai_svc = _get_ai_service(session)
         except Exception:
             pass
-        # 项目外壳里的 profile / board（可为空，空则用 defaults）
-        profile_path = ""
+        # 项目外壳里的判据配置：test.criteria（界面表单内联）优先，
+        # 否则回落 test.profile 文件引用；两者都空 = defaults
+        profile_ref = ""
         board_path = ""
         project_id = getattr(session, "project_id", "") or ""
         if project_id:
             try:
-                from app.core import creator_store
+                from app.core import creator_store, profile_schema
                 proj = creator_store.get_project(project_id) or {}
                 test_block = proj.get("test") or {}
-                profile_path = test_block.get("profile", "") or ""
+                profile_ref = profile_schema.project_criteria_ref(proj)
                 board_path = test_block.get("board", "") or ""
+                # 内联判据里自带 board 段时，不再额外读板卡文件
+                if isinstance(profile_ref, dict) and isinstance(profile_ref.get("board"), dict):
+                    board_path = ""
             except Exception:
-                profile_path = ""
+                profile_ref = ""
                 board_path = ""
         executor = ExecutorAdapter(
             ssh, manager, workspace=workspace, log_dir=log_dir,
@@ -5056,17 +5115,46 @@ async def list_platform_profiles():
 # 注意：必须放在 /profiles/{layer}/{name} 之前
 @router.get("/profiles/resolve")
 async def resolve_platform_profile(project_id: str = Query("", description="空 = 仅 defaults")):
-    """按项目合并 defaults → board → project，返回生效配置与每个键的来源。"""
-    from app.core import creator_store, profile_schema
+    """按项目合并 defaults → board → project，返回生效配置与每个键的来源。
+
+    同时给出 consumption：哪些键真正进了执行链路。未生效的键带上原因，
+    避免"改了配置却没效果"却查不出所以然。
+    """
+    from app.core import creator_store, profile_consumption, profile_schema
 
     if not project_id:
-        return profile_schema.resolve_preview("")
+        preview = profile_schema.resolve_preview("")
+        preview["consumption"] = profile_consumption.summarize(preview["merged"])
+        preview["keys"] = profile_consumption.annotate_keys(preview["merged"])
+        return preview
 
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
     profile_ref = profile_schema.project_profile_ref(project)
     board_ref = ((project.get("test") or {}).get("board") or "").strip()
+
+    inline = profile_schema.project_criteria_ref(project)
+    if isinstance(inline, dict):
+        # 项目用界面表单配置：没有文件层可合并，直接把内联结果当生效配置，
+        # 否则页面上会显示一套与执行器无关的默认值，反而误导
+        from app.core import test_profile
+
+        merged = test_profile.load_profile(inline)
+        preview = {
+            "layers": ["项目内联配置"],
+            "merged": merged,
+            "origins": {},
+            "skipped": [],
+            "project_id": project_id,
+            "profile": "",
+            "board": "",
+            "source": "inline",
+        }
+        preview["consumption"] = profile_consumption.summarize(preview["merged"])
+        preview["keys"] = profile_consumption.annotate_keys(preview["merged"])
+        return preview
+
     try:
         preview = profile_schema.resolve_preview(profile_ref, board=board_ref)
     except ValueError as exc:
@@ -5074,6 +5162,9 @@ async def resolve_platform_profile(project_id: str = Query("", description="空 
     preview["project_id"] = project_id
     preview["profile"] = profile_ref
     preview["board"] = board_ref
+    preview["source"] = "file"
+    preview["consumption"] = profile_consumption.summarize(preview["merged"])
+    preview["keys"] = profile_consumption.annotate_keys(preview["merged"])
     return preview
 
 
@@ -5250,15 +5341,28 @@ async def resolve_platform_credentials(request: Request, project_id: str = Query
         raise HTTPException(status_code=404, detail="项目不存在")
 
     profile_ref = profile_schema.project_profile_ref(project)
+    inline = profile_schema.project_criteria_ref(project)
+    criteria_is_dict = isinstance(inline, dict)
     board_ref = ((project.get("test") or {}).get("board") or "").strip()
-    board = test_profile.load_board(board_ref)
-    if not board and profile_ref:
-        # 项目 profile 没单独写 board 时，沿用 profile 里内嵌的 board 段
-        board = {"board": (test_profile.load_profile(profile_ref) or {}).get("board") or {}}
+    if criteria_is_dict and isinstance(inline.get("board"), dict):
+        # 内联判据自带 board 段：直接用，不再找板卡文件
+        board = test_profile.normalize_inline_board(inline)
+        if isinstance(inline.get("middle"), dict):
+            board["middle"] = inline["middle"]
+    else:
+        board = test_profile.load_board(board_ref)
+        if not board and profile_ref:
+            # 项目 profile 没单独写 board 时，沿用 profile 里内嵌的 board 段
+            board = {"board": (test_profile.load_profile(profile_ref) or {}).get("board") or {}}
 
     session = request.state.session
     result = profile_schema.resolve_board_credentials(board, session.ssh_config)
-    result.update({"project_id": project_id, "profile": profile_ref, "board_profile": board_ref})
+    result.update({
+        "project_id": project_id,
+        "profile": profile_ref,
+        "board_profile": "" if criteria_is_dict else board_ref,
+        "criteria_source": "inline" if criteria_is_dict else "file",
+    })
     return result
 
 
@@ -5427,6 +5531,106 @@ async def probe_platform_board(payload: ProfileProbeRequest, request: Request):
     return report
 
 
+class ProfileAIGenerateRequest(BaseModel):
+    """AI 生成 profile 草稿（C）：资料 → 草稿，物理事实一律留 ★ 占位。"""
+    description: str = Field("", description="项目/板卡的文字说明")
+    files: List[str] = Field(default_factory=list, description="参考资料文件名（只给名字，不读内容）")
+    cases: List[dict] = Field(default_factory=list, description="用例清单：[{expected_result}]")
+    case_files: List[str] = Field(default_factory=list, description="用例 Excel 路径，用于统计判据类型")
+    platform: Optional[dict] = Field(None, description="平台 JSON，用于确定性骨架")
+    platform_path: str = Field("", description="平台 JSON 路径")
+    name: str = Field("", description="草稿名")
+    host: str = Field("", description="板卡 IP（人工给的，不是 AI 编的）")
+    layer: str = Field("projects", description="草稿落层：projects / boards")
+    save: bool = Field(True, description="是否写入 _drafts/（校验不通过时不写）")
+    use_ai: bool = Field(True, description="关闭时只生成确定性骨架，不调模型")
+
+    model_config = {"extra": "ignore"}
+
+
+@router.post("/profiles/ai-generate")
+async def ai_generate_profile(payload: ProfileAIGenerateRequest, request: Request):
+    """用 AI 起草 profile，产物只进 _drafts/，且必须通过校验才落盘。
+
+    AI 只负责判据与语义提示；板卡型号、host、mask 位由 profile_gen 或人工
+    决定。AI 不可用时退化为确定性骨架（ai.error 里说明原因），不阻断。
+    """
+    from app.core import profile_ai_gen, profile_gen, profile_schema, test_profile
+
+    platform = payload.platform
+    if platform is None:
+        path = (payload.platform_path or "").strip()
+        if path:
+            if not os.path.isfile(path):
+                raise HTTPException(status_code=404, detail=f"平台 JSON 不存在: {path}")
+            try:
+                with open(path, encoding="utf-8") as f:
+                    platform = json.load(f)
+            except (OSError, json.JSONDecodeError) as exc:
+                raise HTTPException(status_code=400, detail=f"平台 JSON 读取失败：{exc}")
+
+    skeleton = profile_gen.generate_board_skeleton(
+        platform if isinstance(platform, dict) else {},
+        name=payload.name, host=payload.host)
+
+    case_summary = profile_gen.generate_criterion_draft(
+        files=payload.case_files or [], cases=payload.cases or [],
+        defaults=test_profile.load_profile(""))
+
+    ai_meta: dict = {"used": False}
+    clean: dict = {"data": {}, "dropped": [], "pending": []}
+    if payload.use_ai:
+        service = _get_ai_service(request.state.session)
+        if not service.enabled:
+            ai_meta = {"used": False, "error": "AI 功能未启用（配置页开启后可用）"}
+        elif service.provider is None:
+            ai_meta = {"used": False, "error": "AI Provider 配置不完整（缺少 API Key？）"}
+        else:
+            prompt = profile_ai_gen.build_prompt(
+                description=payload.description, files=payload.files,
+                case_summary=case_summary, skeleton_hint=skeleton)
+            resp = await service.provider.complete(
+                system_prompt=profile_ai_gen.SYSTEM_PROMPT,
+                user_prompt=prompt, temperature=0.2, max_tokens=4096)
+            if not resp.ok:
+                ai_meta = {"used": False, "error": f"AI 调用失败: {resp.error}"}
+            else:
+                parsed = profile_ai_gen.parse_response(resp.content)
+                if parsed is None:
+                    ai_meta = {"used": False, "error": "AI 返回的不是 JSON，已改为只出骨架",
+                               "raw": resp.content[:300]}
+                else:
+                    clean = profile_ai_gen.sanitize(parsed.get("draft") or parsed)
+                    ai_meta = {
+                        "used": True, "model": resp.model,
+                        "tokens": resp.input_tokens + resp.output_tokens,
+                        "needs_review": parsed.get("needs_review") or [],
+                        "notes": parsed.get("notes") or "",
+                    }
+
+    draft = profile_ai_gen.merge_with_skeleton(clean["data"], skeleton)
+    draft["pending_fields"] = list(dict.fromkeys(draft.get("pending_fields") or []))
+
+    validation = profile_ai_gen.validate_draft_payload(
+        draft, f"{payload.layer}/{payload.name or 'draft'}.yaml")
+    result = profile_ai_gen.summarize_result(draft, clean, ai_meta)
+    result.update({
+        "criterion_summary": case_summary,
+        "validation": validation,
+    })
+    if payload.save:
+        if not validation["ok"]:
+            result["saved"] = None
+            result["save_error"] = "草稿未通过校验，未写盘；请先修正 issues"
+        else:
+            try:
+                result["saved"] = profile_gen.save_draft(
+                    draft, layer=payload.layer, name=payload.name)
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc))
+    return result
+
+
 class DryRunRequest(BaseModel):
     """dry-run 请求：不连板，用会话里已选中的用例跑完整判定链。"""
     case_ids: List[str] = Field(default_factory=list, description="case_key；空则用已选用例")
@@ -5537,14 +5741,26 @@ async def dry_run_execution(payload: DryRunRequest, request: Request):
     project_id = payload.project_id or getattr(session, "project_id", "") or ""
     profile_path = payload.profile
     board_path = payload.board
-    if project_id and not (profile_path and board_path):
+    if project_id:
         try:
-            from app.core import creator_store
-            test_block = (creator_store.get_project(project_id) or {}).get("test") or {}
-            profile_path = profile_path or test_block.get("profile", "") or ""
-            board_path = board_path or test_block.get("board", "") or ""
+            from app.core import creator_store, profile_schema
+            proj = creator_store.get_project(project_id) or {}
+            test_block = proj.get("test") or {}
+            # 内联判据优先于文件引用；未填时保持原来的 test.profile 行为
+            inline = profile_schema.project_criteria_ref(proj)
+            if isinstance(inline, dict):
+                profile_path = inline
+                if not payload.board:
+                    board_path = ""
+            else:
+                profile_path = profile_path or inline or ""
+                board_path = board_path or test_block.get("board", "") or ""
         except Exception:
             pass
+
+    # 内联判据是 dict，不是文件引用：报告里给字符串标签，别再塞对象
+    inline_profile = isinstance(profile_path, dict)
+    profile_label = "项目内联配置" if inline_profile else str(profile_path or "")
 
     board = {}
     try:
@@ -5557,7 +5773,7 @@ async def dry_run_execution(payload: DryRunRequest, request: Request):
     layers: list[str] = []
     skipped: list[dict] = []
     try:
-        preview = profile_schema.resolve_preview(profile_path, board_path)
+        preview = profile_schema.resolve_preview("" if inline_profile else profile_path, board_path)
         layers = preview.get("layers") or []
         skipped = preview.get("skipped") or []
     except Exception:
@@ -5571,7 +5787,8 @@ async def dry_run_execution(payload: DryRunRequest, request: Request):
         skipped=skipped,
     )
     report.update({
-        "profile": profile_path,
+        "profile": profile_label,
+        "profile_source": "inline" if inline_profile else "file",
         "board": (board or {}).get("name") or board_path,
         "keyword_threshold": threshold,
     })

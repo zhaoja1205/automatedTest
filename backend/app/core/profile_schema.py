@@ -359,6 +359,21 @@ def project_profile_ref(project: dict) -> str:
     return ref if isinstance(ref, str) else ""
 
 
+def project_criteria_ref(project: dict) -> dict | str:
+    """项目实际生效的判据配置引用，供 load_profile 直接消费。
+
+    - 项目 ``test.criteria`` 是非空 dict（界面表单填的那份）时，返回该 dict，
+      此时 ``test.profile`` 文件引用被忽略 —— 一份配置只有一个真相来源
+    - 否则回落到 ``test.profile`` 字符串（既有的文件层写法），空则 defaults
+    """
+    test_block = (project or {}).get("test") or {}
+    criteria = test_block.get("criteria")
+    if isinstance(criteria, dict) and criteria:
+        return dict(criteria)
+    ref = test_block.get("profile") or ""
+    return ref if isinstance(ref, str) else ""
+
+
 # ---------- 板卡凭据 ----------
 
 def _split_host(host: str) -> tuple[str, str]:

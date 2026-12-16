@@ -12,7 +12,8 @@
  */
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  Alert, Button, Card, Empty, Input, InputNumber, Modal, Select, Space, Spin, Table, Tag, Tooltip,
+  Alert, Button, Card, Collapse, Divider, Empty, Input, InputNumber, Modal, Select, Space, Spin, Switch,
+  Table, Tag, Tooltip,
   Typography, Upload, message,
 } from 'antd'
 import {
@@ -24,14 +25,19 @@ import {
   listProfiles, getProfile, resolveProfile, importBoardProfile, resolveCredentials,
   generateProfileDraft, probeProfileBoard, tuneProfileThresholds,
   listProfileDiffFields, buildProfileDiffDraft, exportProfile, importProjectSkill,
+  aiGenerateProfile,
 } from '../api/profileApi'
 import type {
-  BoardCredentials, CredentialSource, ProfileDiffField, ProfileDiffDraftResponse,
+  BoardCredentials, ProfileAIGenerateResponse, ProfileDiffField,
+  ProfileDiffDraftResponse,
   ProfileExportResponse, ProfileGenerateResponse, ProfileIssue, ProfileListResponse,
   ProfileProbeResponse, ProfileResolveResponse, ProfileSkillImportResponse,
   ProfileTuneResponse, ProfileValidation,
 } from '../api/profileApi'
-import { listTestProjects, type TestProjectSummary } from '../api/testProjectApi'
+import {
+  listTestProjects, type TestProjectSummary,
+  getProjectCriteria, updateProjectCriteria,
+} from '../api/testProjectApi'
 
 const { Title, Paragraph, Text } = Typography
 
@@ -218,24 +224,86 @@ function levelTag(level: ProfileIssue['level']) {
   return <Tag color="blue">提示</Tag>
 }
 
-const SOURCE_LABEL: Record<CredentialSource, string> = {
-  board: '板卡', ssh: 'SSH 配置', default: '默认值',
-}
-
-function sourceLabel(s: CredentialSource | undefined) {
-  return s ? SOURCE_LABEL[s] || s : '—'
-}
-
-interface CredentialRow {
+/**
+ * 「这些配置影响什么」对照表。
+ *
+ * 每一行都对着后端真实读取点写，改文案前先确认是不是还有人读：
+ * app/core/profile_consumption.py 的 _CONSUMED 是这份说明的唯一事实来源，
+ * 有 tests/test_profile_consumption_guard.py 核对它和执行器源码一致。
+ */
+type CriteriaImpactRow = {
   key: string
-  target: string
-  host: string
-  host_source: CredentialSource
-  user: string
-  password: string
-  password_source: CredentialSource
-  dir: string
+  item: string
+  consumer: string
+  cases: string
+  fallback: string
 }
+
+const CRITERIA_IMPACT: CriteriaImpactRow[] = [
+  {
+    key: 'gate',
+    item: '判据参与判定（总开关）',
+    consumer: '规则前置校验',
+    cases: '开：下面 4 项阈值和故障关键字都会参与否决；关：整段不读，判定全部交给 AI',
+    fallback: '关闭',
+  },
+  {
+    key: 'threshold',
+    item: '关键字匹配率 ≥ N%',
+    consumer: '规则判定（ExpectedResultParser）',
+    cases: '预期结果要求「日志/输出包含某关键字」的用例（keyword oracle）。唯一不受总开关影响的项',
+    fallback: '80%',
+  },
+  {
+    key: 'duration',
+    item: '老化至少 N 分钟',
+    consumer: '规则前置校验（oracles.duration）',
+    cases: '预期结果写了「N 小时 / 老化 / 长时间跑测 / 持续运行 / soak」的用例；开关关闭时不读',
+    fallback: '1 分钟（60 秒）',
+  },
+  {
+    key: 'loop',
+    item: '循环至少 N 轮',
+    consumer: '规则前置校验（oracles.loop）',
+    cases: '预期结果写了「反复起流 / 循环 / 重复 N 次 / loop」的用例；开关关闭时不读',
+    fallback: '2 轮',
+  },
+  {
+    key: 'file',
+    item: '产物至少 N 个',
+    consumer: '规则前置校验（oracles.file）',
+    cases: '预期结果写了「.yuv/.raw/.png/.jpg 文件」或「生成 N 个文件」的用例；开关关闭时不读',
+    fallback: '1 个',
+  },
+  {
+    key: 'fps',
+    item: '帧率不低于 N fps',
+    consumer: '规则前置校验（oracles.fps）',
+    cases: '预期结果写了「N fps」的用例；开关关闭时不读。只比最低帧率，容差暂未接入',
+    fallback: '20.0 fps',
+  },
+  {
+    key: 'keywords',
+    item: '故障关键字',
+    consumer: '规则前置校验（故障扫描）',
+    cases: '所有用例都受影响：不看预期结果文本，实际输出里出现任意一个即判 Fail；开关关闭时不读',
+    fallback: '不检查',
+  },
+  {
+    key: 'board',
+    item: '板卡 IP / 端口 / 密码 / 工作目录',
+    consumer: '执行链路（SSH 连接），不是判定',
+    cases: '所有需要连板执行的用例。板卡组件不匹配只标 HwMismatch，用例照常执行',
+    fallback: '沿用 SSH 连接配置，再回落内置默认',
+  },
+]
+
+const CRITERIA_IMPACT_COLUMNS = [
+  { title: '配置项', dataIndex: 'item', width: 170 },
+  { title: '谁在用', dataIndex: 'consumer', width: 190 },
+  { title: '影响哪些测试用例', dataIndex: 'cases' },
+  { title: '留空时', dataIndex: 'fallback', width: 160 },
+]
 
 export default function PlatformConfigPage() {
   const [list, setList] = useState<ProfileListResponse>()
@@ -251,7 +319,25 @@ export default function PlatformConfigPage() {
   const [previewLoading, setPreviewLoading] = useState(false)
   const [importing, setImporting] = useState(false)
   const [credentials, setCredentials] = useState<BoardCredentials>()
-  const [credLoading, setCredLoading] = useState(false)
+
+  // 项目判据：界面表单直接存进 project.json 的 test.criteria（不碰 YAML）
+  const [pcLoading, setPcLoading] = useState(false)
+  const [pcSaving, setPcSaving] = useState(false)
+  const [pcSource, setPcSource] = useState<'inline' | 'file'>('file')
+  const [pcGate, setPcGate] = useState(false)
+  const [pcThreshold, setPcThreshold] = useState<number | null>(80)
+  const [pcDurationMinutes, setPcDurationMinutes] = useState<number | null>(null)
+  const [pcLoopRounds, setPcLoopRounds] = useState<number | null>(null)
+  const [pcFileMin, setPcFileMin] = useState<number | null>(null)
+  const [pcFpsMin, setPcFpsMin] = useState<number | null>(null)
+  const [pcFaultKeywords, setPcFaultKeywords] = useState('')
+  const [pcBoardHost, setPcBoardHost] = useState('')
+  const [pcBoardPort, setPcBoardPort] = useState<number | null>(null)
+  const [pcBoardPassword, setPcBoardPassword] = useState('')
+  const [pcBoardWorkdir, setPcBoardWorkdir] = useState('')
+
+  /** 高级入口默认收起：YAML 文件编辑只是给批量维护用的，日常走表单。 */
+  const [advanced, setAdvanced] = useState(false)
 
   const [platformPath, setPlatformPath] = useState('')
   const [draftName, setDraftName] = useState('')
@@ -280,6 +366,13 @@ export default function PlatformConfigPage() {
   const [skillPath, setSkillPath] = useState('')
   const [skillImporting, setSkillImporting] = useState(false)
   const [skillResult, setSkillResult] = useState<ProfileSkillImportResponse>()
+
+  // AI 起草配置
+  const [aiDescription, setAiDescription] = useState('')
+  const [aiDraftName, setAiDraftName] = useState('')
+  const [aiHost, setAiHost] = useState('')
+  const [aiGenerating, setAiGenerating] = useState(false)
+  const [aiResult, setAiResult] = useState<ProfileAIGenerateResponse>()
 
   const fileOptions = useMemo(() => {
     const opts: Array<{ value: string; label: string }> = []
@@ -332,20 +425,116 @@ export default function PlatformConfigPage() {
     }
   }, [])
 
+  /** 读项目内联判据，把生效值填回表单（界面看到的就是真正起作用的值） */
+  const loadProjectCriteria = useCallback(async (pid: string) => {
+    if (!pid) {
+      setPcSource('file')
+      return
+    }
+    setPcLoading(true)
+    try {
+      const body = (await getProjectCriteria(pid)).data
+      setPcSource(body.source)
+      const merged = body.resolved || {}
+      const mapping = merged.criterion_mapping || {}
+      const oracles = merged.oracles || {}
+
+      setPcGate(body.gate_mode === 'on')
+      const threshold = mapping.log_keyword_present?.threshold
+      setPcThreshold(typeof threshold === 'number' ? Math.round(threshold * 100) : null)
+
+      const minSeconds = oracles.duration?.min_seconds
+      setPcDurationMinutes(
+        typeof minSeconds === 'number' && minSeconds > 0
+          ? Math.round((minSeconds / 6)) / 10
+          : null,
+      )
+      setPcLoopRounds(typeof oracles.loop?.min_rounds === 'number' ? oracles.loop.min_rounds : null)
+      setPcFileMin(typeof oracles.file?.min_count === 'number' ? oracles.file.min_count : null)
+      setPcFpsMin(typeof oracles.fps?.stable_min === 'number' ? oracles.fps.stable_min : null)
+
+      const keywords = merged.fault_keywords
+      setPcFaultKeywords(
+        Array.isArray(keywords) ? keywords.join('\n') : typeof keywords === 'string' ? keywords : '',
+      )
+
+      const board = merged.board || {}
+      setPcBoardHost(typeof board.host === 'string' ? board.host : '')
+      setPcBoardPort(typeof board.port === 'number' ? board.port : null)
+      setPcBoardPassword(typeof board.password === 'string' ? board.password : '')
+      setPcBoardWorkdir(typeof board.workdir === 'string' ? board.workdir : '')
+    } catch {
+      setPcSource('file')
+    } finally {
+      setPcLoading(false)
+    }
+  }, [])
+
+  /** 表单 → criteria 对象：只写填了的项，留空的不写（留空即用 defaults） */
+  const buildProjectCriteria = (): Record<string, any> => {
+    const criteria: Record<string, any> = { oracle_gate: pcGate ? 'on' : 'off' }
+
+    if (pcThreshold != null) {
+      criteria.criterion_mapping = {
+        log_keyword_present: { oracle: 'keyword', threshold: pcThreshold / 100 },
+      }
+    }
+
+    const oracles: Record<string, any> = {}
+    if (pcDurationMinutes != null && pcDurationMinutes > 0) {
+      oracles.duration = { min_seconds: Math.round(pcDurationMinutes * 60) }
+    }
+    if (pcLoopRounds != null && pcLoopRounds > 0) oracles.loop = { min_rounds: pcLoopRounds }
+    if (pcFileMin != null && pcFileMin > 0) oracles.file = { min_count: pcFileMin }
+    if (pcFpsMin != null && pcFpsMin > 0) oracles.fps = { stable_min: pcFpsMin }
+    if (Object.keys(oracles).length > 0) criteria.oracles = oracles
+
+    const keywords = pcFaultKeywords
+      .split(/[,，\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+    if (keywords.length > 0) criteria.fault_keywords = keywords
+
+    const board: Record<string, any> = {}
+    if (pcBoardHost.trim()) board.host = pcBoardHost.trim()
+    if (pcBoardPort != null) board.port = pcBoardPort
+    if (pcBoardPassword) board.password = pcBoardPassword
+    if (pcBoardWorkdir.trim()) board.workdir = pcBoardWorkdir.trim()
+    if (Object.keys(board).length > 0) criteria.board = board
+
+    return criteria
+  }
+
+  const handleSaveCriteria = async () => {
+    if (!projectId) return
+    setPcSaving(true)
+    try {
+      const res = await updateProjectCriteria(projectId, buildProjectCriteria())
+      message.success(res.data.gate_mode === 'on'
+        ? '已保存：判据参与判定，不达标会直接判 Fail'
+        : '已保存：判据只做参考，判定仍交给 AI')
+      await loadProjectCriteria(projectId)
+      await loadPreview(projectId)
+      await loadCredentials(projectId)
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '保存项目判据失败')
+    } finally {
+      setPcSaving(false)
+    }
+  }
+
   const loadCredentials = useCallback(async (pid: string) => {
     if (!pid) {
       setCredentials(undefined)
       return
     }
-    setCredLoading(true)
     try {
       setCredentials((await resolveCredentials(pid)).data)
     } catch (e) {
       const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
       message.error(detail || '凭据预览失败')
       setCredentials(undefined)
-    } finally {
-      setCredLoading(false)
     }
   }, [])
 
@@ -510,6 +699,38 @@ export default function PlatformConfigPage() {
     }
   }
 
+  /** 自然语言描述 → AI 起草项目 profile（AI 不可用则只给确定性骨架） */
+  const handleAIGenerate = async () => {
+    const description = aiDescription.trim()
+    if (!description) {
+      message.warning('请先描述项目要求（老化时长、帧率、日志关键字等）')
+      return
+    }
+    setAiGenerating(true)
+    try {
+      const res = await aiGenerateProfile({
+        description,
+        name: aiDraftName.trim() || undefined,
+        host: aiHost.trim() || undefined,
+        layer: 'projects',
+        save: true,
+        use_ai: true,
+      })
+      setAiResult(res.data)
+      if (res.data.ai.used) {
+        message.success('已生成草稿')
+      } else {
+        message.warning(`未使用 AI：${res.data.ai.error || '未启用'}`)
+      }
+      if (res.data.saved) await loadList()
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      message.error(detail || '生成配置草稿失败')
+    } finally {
+      setAiGenerating(false)
+    }
+  }
+
   useEffect(() => { loadList() }, [loadList])
   useEffect(() => { if (selected) loadFile(selected) }, [selected, loadFile])
 
@@ -532,7 +753,8 @@ export default function PlatformConfigPage() {
     if (projectId === undefined) return
     loadPreview(projectId)
     loadCredentials(projectId)
-  }, [projectId, loadPreview, loadCredentials])
+    loadProjectCriteria(projectId)
+  }, [projectId, loadPreview, loadCredentials, loadProjectCriteria])
 
   const issueColumns = [
     { title: '级别', dataIndex: 'level', width: 90, render: levelTag },
@@ -548,6 +770,7 @@ export default function PlatformConfigPage() {
   const mergedRows = useMemo(() => {
     const merged = preview?.merged || {}
     const origins = preview?.origins || {}
+    const usage = preview?.keys || {}
     const rows: Array<{
       key: string
       path: string
@@ -556,6 +779,8 @@ export default function PlatformConfigPage() {
       value: string
       display: string
       origin: string
+      applied: boolean
+      hint: string
     }> = []
     const walk = (prefix: string, value: any) => {
       if (value && typeof value === 'object' && !Array.isArray(value)) {
@@ -564,6 +789,7 @@ export default function PlatformConfigPage() {
       }
       const raw = Array.isArray(value) ? JSON.stringify(value) : String(value)
       const described = describePath(prefix)
+      const marked = usage[prefix]
       rows.push({
         key: prefix,
         path: prefix,
@@ -572,6 +798,9 @@ export default function PlatformConfigPage() {
         value: raw,
         display: displayValue(prefix, raw),
         origin: origins[prefix] || '',
+        // 后端没给标注时按未验证处理，不要假装生效
+        applied: marked ? marked.applied : false,
+        hint: marked?.hint || '未获得生效状态标注',
       })
     }
     walk('', merged)
@@ -589,29 +818,263 @@ export default function PlatformConfigPage() {
           平台配置
         </Title>
         <Space>
-          <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
-            导出为单份配置
-          </Button>
-          <Upload
-            accept=".yaml,.yml"
-            showUploadList={false}
-            beforeUpload={(file) => { handleImport(file); return false }}
-          >
-            <Button icon={<ImportOutlined />} loading={importing}>导入板卡 yaml</Button>
-          </Upload>
+          <span style={{ color: '#8c8c8c' }}>高级入口</span>
+          <Switch checked={advanced} onChange={setAdvanced} size="small" />
+          {advanced && (
+            <>
+              <Button icon={<DownloadOutlined />} loading={exporting} onClick={handleExport}>
+                导出为单份配置
+              </Button>
+              <Upload
+                accept=".yaml,.yml"
+                showUploadList={false}
+                beforeUpload={(file) => { handleImport(file); return false }}
+              >
+                <Button icon={<ImportOutlined />} loading={importing}>导入板卡 yaml</Button>
+              </Upload>
+            </>
+          )}
           <Button icon={<ReloadOutlined />} onClick={() => { loadList(); loadFile(selected); loadPreview(projectId) }}>
             刷新
           </Button>
         </Space>
       </div>
       <Paragraph type="secondary" style={{ marginBottom: 16 }}>
-        平台差异只写在 YAML 里：默认层给所有项目兜底，板卡层描述硬件能力，项目层只覆盖差异项。
-        不想手写 YAML 时可以用下面的「差异表单」按业务问题填，或者导入项目 skill 包；
-        产物一律落在
+        日常用法是下面的「项目判据」：直接按项目填帧率、老化时长、故障关键字和板卡连接，
+        保存后写进该项目自己的配置，不需要碰 YAML。
+        下面的 YAML 编辑器是高级入口，用于成批维护或查看合并结果；
+        改 YAML 的产物一律落在
         <Text code>backend/runtime/profiles/_drafts/</Text>
         ，确认后再移入正式层。
       </Paragraph>
 
+      <Card
+        title="项目判据"
+        size="small"
+        style={{ marginBottom: 16 }}
+        extra={
+          <Space>
+            <Select
+              style={{ width: 240 }}
+              value={projectId}
+              onChange={setProjectId}
+              placeholder="选择项目"
+              options={projects.map((p) => ({ value: p.project_id, label: p.name }))}
+            />
+            <Button
+              icon={<ReloadOutlined />}
+              disabled={!projectId}
+              onClick={() => { loadProjectCriteria(projectId); loadCredentials(projectId) }}
+            >
+              读取
+            </Button>
+            <Button
+              type="primary"
+              loading={pcSaving}
+              disabled={!projectId}
+              onClick={handleSaveCriteria}
+            >
+              保存到项目
+            </Button>
+          </Space>
+        }
+      >
+        {!projectId ? (
+          <Empty description="先选择一个测试项目" />
+        ) : (
+          <Spin spinning={pcLoading}>
+            <Space direction="vertical" size={12} style={{ width: '100%' }}>
+              <Space size={12} wrap align="center">
+                <span>判据参与判定</span>
+                <Switch
+                  checked={pcGate}
+                  onChange={setPcGate}
+                  checkedChildren="开启"
+                  unCheckedChildren="关闭"
+                />
+                <Tag color={pcGate ? 'orange' : 'default'}>
+                  {pcGate
+                    ? '不达标直接判 Fail，不再调用 AI（AI 只处理判据管不到的部分）'
+                    : '默认：判据只做参考，判定仍交给 AI'}
+                </Tag>
+                <Tag color={pcSource === 'inline' ? 'blue' : 'default'}>
+                  {pcSource === 'inline' ? '当前用表单里的配置' : '当前没有表单配置，按默认规则跑'}
+                </Tag>
+              </Space>
+
+              <Divider style={{ margin: '4px 0' }} />
+
+              <Space size={16} wrap align="center">
+                <span>
+                  关键字匹配率 ≥
+                  <InputNumber
+                    style={{ width: 90, margin: '0 6px' }}
+                    min={0}
+                    max={100}
+                    value={pcThreshold}
+                    onChange={(v) => setPcThreshold(v)}
+                  />
+                  %
+                </span>
+                <span>
+                  老化至少
+                  <InputNumber
+                    style={{ width: 90, margin: '0 6px' }}
+                    min={0}
+                    step={1}
+                    precision={1}
+                    value={pcDurationMinutes}
+                    onChange={(v) => setPcDurationMinutes(v)}
+                    placeholder="不限制"
+                  />
+                  分钟
+                </span>
+                <span>
+                  循环至少
+                  <InputNumber
+                    style={{ width: 80, margin: '0 6px' }}
+                    min={0}
+                    value={pcLoopRounds}
+                    onChange={(v) => setPcLoopRounds(v)}
+                    placeholder="不限"
+                  />
+                  轮
+                </span>
+                <span>
+                  产物至少
+                  <InputNumber
+                    style={{ width: 80, margin: '0 6px' }}
+                    min={0}
+                    value={pcFileMin}
+                    onChange={(v) => setPcFileMin(v)}
+                    placeholder="不限"
+                  />
+                  个
+                </span>
+                <span>
+                  帧率不低于
+                  <InputNumber
+                    style={{ width: 90, margin: '0 6px' }}
+                    min={0}
+                    step={0.5}
+                    value={pcFpsMin}
+                    onChange={(v) => setPcFpsMin(v)}
+                    placeholder="不限"
+                  />
+                  fps
+                </span>
+              </Space>
+
+              <div>
+                <div style={{ marginBottom: 4 }}>
+                  故障关键字（出现即判 Fail，多个用逗号或换行分隔）
+                </div>
+                <Input.TextArea
+                  rows={2}
+                  style={{ maxWidth: 720 }}
+                  placeholder="例如：CAM_ERR, FUSA error, SENSOR_LOST"
+                  value={pcFaultKeywords}
+                  onChange={(e) => setPcFaultKeywords(e.target.value)}
+                />
+              </div>
+
+              <Divider style={{ margin: '4px 0' }}>板卡连接</Divider>
+
+              <Space size={16} wrap align="center">
+                <Input
+                  style={{ width: 240 }}
+                  placeholder="板卡 IP 或 user@IP"
+                  value={pcBoardHost}
+                  onChange={(e) => setPcBoardHost(e.target.value)}
+                />
+                <InputNumber
+                  style={{ width: 110 }}
+                  min={1}
+                  max={65535}
+                  placeholder="端口"
+                  value={pcBoardPort}
+                  onChange={(v) => setPcBoardPort(v)}
+                />
+                <Input.Password
+                  style={{ width: 200 }}
+                  placeholder="密码"
+                  value={pcBoardPassword}
+                  onChange={(e) => setPcBoardPassword(e.target.value)}
+                />
+                <Input
+                  style={{ width: 260 }}
+                  placeholder="工作目录，如 /root/camera"
+                  value={pcBoardWorkdir}
+                  onChange={(e) => setPcBoardWorkdir(e.target.value)}
+                />
+              </Space>
+
+              {credentials && (
+                <Space size={8} wrap>
+                  <span style={{ color: '#8c8c8c' }}>执行时实际会连：</span>
+                  <Tag>
+                    {credentials.username ? `${credentials.username}@` : ''}
+                    {credentials.host || '（未配置，执行前会用当前 SSH 连接）'}
+                    {credentials.host ? `:${credentials.port}` : ''}
+                  </Tag>
+                  <Tag color={credentials.password_source === 'board' ? 'blue' : 'default'}>
+                    密码来源：
+                    {credentials.password_source === 'board'
+                      ? '本项目配置'
+                      : credentials.password_source === 'ssh'
+                        ? 'SSH 连接配置'
+                        : '内置默认'}
+                  </Tag>
+                </Space>
+              )}
+
+              <Alert
+                type="info"
+                showIcon
+                message="填了才生效，留空沿用默认规则"
+                description="所有字段都留空并关闭开关时，与不配置平台配置完全一致（按 defaults 原有规则跑）。配置只存在该项目自己的数据里，不会改动公共默认值。"
+              />
+
+              <Collapse
+                size="small"
+                defaultActiveKey={['impact']}
+                items={[{
+                  key: 'impact',
+                  label: '这些配置影响什么、影响哪些用例',
+                  children: (
+                    <Space direction="vertical" size={10} style={{ width: '100%' }}>
+                      <div style={{ color: '#595959' }}>
+                        判定链路：规则前置否决 → AI 判定 → 人工复核。开关关闭时第一步整段不执行。
+                      </div>
+                      <Table
+                        size="small"
+                        rowKey="key"
+                        pagination={false}
+                        dataSource={CRITERIA_IMPACT}
+                        columns={CRITERIA_IMPACT_COLUMNS}
+                        scroll={{ x: 980 }}
+                      />
+                      <div style={{ color: '#595959' }}>
+                        <div>
+                          · 规则只否决不通过：不达标直接判 Fail；达标、或该用例没有对应判据时放行给 AI。
+                          Pass 永远来自 AI 或人工，所以阈值填错只会误杀，不会放过。
+                        </div>
+                        <div>
+                          · AI 判定读的是：用例预期结果 + 实际输出（超长从末尾截取）+ 用例描述 + 步骤 + 退出码。
+                          用哪个模型、温度多少在 AI 配置里，不在本页。
+                        </div>
+                      </div>
+                    </Space>
+                  ),
+                }]}
+              />
+            </Space>
+          </Spin>
+        )}
+      </Card>
+
+      {advanced && (
+        <>
       <Spin spinning={loading}>
         <Card
           title="配置文件"
@@ -718,17 +1181,67 @@ export default function PlatformConfigPage() {
                 />
               )}
 
+              {preview.consumption && preview.consumption.not_applied > 0 && (
+                <Alert
+                  type="info"
+                  showIcon
+                  message={
+                    `共 ${preview.consumption.total} 个配置项，`
+                    + `${preview.consumption.applied} 个真正影响执行，`
+                    + `${preview.consumption.not_applied} 个目前不生效`
+                  }
+                  description={
+                    <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                      <Text type="secondary">
+                        不生效的项改了也不会改变判定结果，下表已用灰色标注。分组：
+                      </Text>
+                      {Object.entries(preview.consumption.groups).map(([top, paths]) => (
+                        <div key={top}>
+                          <Tag>{top}</Tag>
+                          <Text type="secondary" style={{ fontSize: 12 }}>
+                            {paths.length} 项，例如 <code>{paths[0]}</code>
+                          </Text>
+                        </div>
+                      ))}
+                    </Space>
+                  }
+                />
+              )}
+
               <Table
                 rowKey="key"
                 size="small"
                 pagination={false}
                 scroll={{ y: 420 }}
                 dataSource={mergedRows}
+                onRow={(row) => ({
+                  // 不生效的行压暗，一眼能看出哪些改了没用
+                  style: row.applied ? undefined : { opacity: 0.55 },
+                })}
                 columns={[
+                  {
+                    title: '生效',
+                    dataIndex: 'applied',
+                    width: 74,
+                    filters: [
+                      { text: '影响执行', value: true },
+                      { text: '不生效', value: false },
+                    ],
+                    onFilter: (value, row) => row.applied === value,
+                    render: (applied: boolean, row) => (
+                      <Tooltip title={row.hint}>
+                        {applied ? (
+                          <Tag color="green">生效</Tag>
+                        ) : (
+                          <Tag color="default">不生效</Tag>
+                        )}
+                      </Tooltip>
+                    ),
+                  },
                   {
                     title: '配置项',
                     dataIndex: 'label',
-                    width: 320,
+                    width: 300,
                     render: (label: string, row) => (
                       <div>
                         <div>{label}</div>
@@ -766,105 +1279,6 @@ export default function PlatformConfigPage() {
                   },
                 ]}
               />
-            </Space>
-          )}
-        </Spin>
-      </Card>
-
-      <Card
-        title="连接凭据预览"
-        size="small"
-        style={{ marginTop: 16 }}
-        extra={
-          <Space>
-            <Text type="secondary">密码：板卡 profile 明文优先，留空回落当前会话 SSH 配置</Text>
-            <Button icon={<ReloadOutlined />} onClick={() => loadCredentials(projectId)}>重新计算</Button>
-          </Space>
-        }
-      >
-        <Spin spinning={credLoading}>
-          {!credentials ? (
-            <Empty description={projectId ? '尚未计算凭据' : '选择一个项目查看其实际连接凭据'} />
-          ) : (
-            <Space direction="vertical" style={{ width: '100%' }} size={12}>
-              <Space size={8} wrap>
-                <Text type="secondary">项目 profile：</Text>
-                <Text code>{credentials.profile || '默认'}</Text>
-                <Text type="secondary">板卡 profile：</Text>
-                <Text code>{credentials.board_profile || '未引用'}</Text>
-                {credentials.middle_feature_enabled
-                  ? <Tag color="geekblue">启用跳板机</Tag>
-                  : <Tag>直连板卡</Tag>}
-              </Space>
-
-              <Table<CredentialRow>
-                rowKey="key"
-                size="small"
-                pagination={false}
-                dataSource={[
-                  {
-                    key: 'board',
-                    target: '板卡',
-                    host: `${credentials.host}:${credentials.port}`,
-                    host_source: credentials.host_source,
-                    user: credentials.username,
-                    password: credentials.password,
-                    password_source: credentials.password_source,
-                    dir: credentials.workdir,
-                  },
-                  ...(credentials.middle
-                    ? [{
-                        key: 'middle',
-                        target: '跳板机',
-                        host: `${credentials.middle.host}:${credentials.middle.port}`,
-                        host_source: credentials.middle.host_source,
-                        user: credentials.middle.username,
-                        password: credentials.middle.password,
-                        password_source: credentials.middle.password_source,
-                        dir: credentials.middle.dir,
-                      }]
-                    : []),
-                ]}
-                columns={[
-                  { title: '目标', dataIndex: 'target', width: 100 },
-                  {
-                    title: '地址',
-                    dataIndex: 'host',
-                    width: 200,
-                    render: (v: string, r) => (
-                      <Space size={4}>
-                        <Text code>{v || '—'}</Text>
-                        <Tooltip title={`host 来源：${sourceLabel(r.host_source)}`}>
-                          <Tag color={r.host_source === 'board' ? 'blue' : undefined}>{sourceLabel(r.host_source)}</Tag>
-                        </Tooltip>
-                      </Space>
-                    ),
-                  },
-                  { title: '用户', dataIndex: 'user', width: 140 },
-                  {
-                    title: '密码',
-                    dataIndex: 'password',
-                    render: (v: string, r) => (
-                      <Space size={4}>
-                        <Text code>{v ? '已设置' : '未设置'}</Text>
-                        <Tag color={r.password_source === 'board' ? 'green' : undefined}>
-                          {sourceLabel(r.password_source)}
-                        </Tag>
-                      </Space>
-                    ),
-                  },
-                  { title: '工作目录', dataIndex: 'dir', render: (v) => <Text code>{v || '—'}</Text> },
-                ]}
-              />
-
-              {!credentials.password && (
-                <Alert
-                  type="warning"
-                  showIcon
-                  message="板卡密码为空"
-                  description="板卡 profile 未写 password，且当前会话 SSH 配置里也没有密码，连接前请补一处。"
-                />
-              )}
             </Space>
           )}
         </Spin>
@@ -952,6 +1366,93 @@ export default function PlatformConfigPage() {
                     {diffResult.pending_fields.map((p) => <Tag key={p}>{p}</Tag>)}
                   </span>
                 )}
+              </Space>
+            }
+          />
+        )}
+      </Card>
+
+      <Card
+        title="AI 起草配置"
+        size="small"
+        style={{ marginTop: 16 }}
+        extra={
+          <Button
+            type="primary"
+            icon={<ThunderboltOutlined />}
+            loading={aiGenerating}
+            onClick={handleAIGenerate}
+          >
+            生成草稿
+          </Button>
+        }
+      >
+        <Paragraph type="secondary" style={{ marginBottom: 12 }}>
+          描述项目要求（例如“前视相机 8 小时老化无 ERROR，帧率不低于 30fps”），
+          AI 据此起一份判据草稿，落 <Text code>_drafts/projects/</Text> 且必须先通过校验。
+          AI <b>不会</b>编造 mask 位、板卡 IP 这类物理事实 ——
+          这些一律留 <Text code>{PENDING_MARK}</Text> 待实测。
+        </Paragraph>
+        <Space direction="vertical" size={8} style={{ width: '100%' }}>
+          <Input.TextArea
+            rows={3}
+            style={{ width: 620 }}
+            placeholder="项目/板卡说明：老化时长、帧率要求、必须出现的日志关键字…"
+            value={aiDescription}
+            onChange={(e) => setAiDescription(e.target.value)}
+          />
+          <Space size={8} wrap>
+            <Input
+              style={{ width: 300 }}
+              placeholder="草稿名（留空 = draft）"
+              value={aiDraftName}
+              onChange={(e) => setAiDraftName(e.target.value)}
+            />
+            <Input
+              style={{ width: 260 }}
+              placeholder="板卡 IP（人工填，可选）"
+              value={aiHost}
+              onChange={(e) => setAiHost(e.target.value)}
+            />
+          </Space>
+        </Space>
+        {aiResult && (
+          <Alert
+            style={{ marginTop: 12 }}
+            type={aiResult.ai.used ? 'success' : 'warning'}
+            showIcon
+            message={
+              aiResult.ai.used
+                ? `AI 已起草（${aiResult.ai.model || '未知模型'}，${aiResult.ai.tokens ?? 0} tokens）`
+                : `未使用 AI：${aiResult.ai.error || '未启用'}（已给出确定性骨架）`
+            }
+            description={
+              <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                <span>
+                  草稿：<Text code>{aiResult.saved?.path || '（未写盘）'}</Text>
+                  {aiResult.save_error && <Text type="danger"> {aiResult.save_error}</Text>}
+                </span>
+                {aiResult.dropped_keys.length > 0 && (
+                  <span>
+                    已丢弃 AI 臆造的键：
+                    {aiResult.dropped_keys.map((k) => <Tag key={k}>{k}</Tag>)}
+                  </span>
+                )}
+                {aiResult.pending_fields.length > 0 && (
+                  <span>
+                    仍需实测：
+                    {aiResult.pending_fields.map((p) => <Tag key={p}>{p}</Tag>)}
+                  </span>
+                )}
+                {aiResult.validation && !aiResult.validation.ok && (
+                  <span>
+                    校验未过：
+                    {aiResult.validation.issues
+                      .filter((i) => i.level === 'error')
+                      .map((i) => <div key={i.code + i.path}>{i.message}</div>)}
+                  </span>
+                )}
+                {aiResult.ai.notes && <Text type="secondary">{aiResult.ai.notes}</Text>}
               </Space>
             }
           />
@@ -1161,6 +1662,8 @@ export default function PlatformConfigPage() {
           )}
         </Space>
       </Card>
+        </>
+      )}
 
       <Modal
         open={exportOpen}

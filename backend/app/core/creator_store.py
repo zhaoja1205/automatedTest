@@ -85,8 +85,14 @@ def get_project(project_id: str) -> Optional[dict]:
     return _migrate_project_inplace(data)
 
 
-def create_project(name: str, project_type: str = "aspice") -> dict:
-    """创建空白项目，返回完整项目数据。"""
+def create_project(name: str, project_type: str = "aspice",
+                   test: dict | None = None) -> dict:
+    """创建空白项目，返回完整项目数据。
+
+    ``test`` 可选：创建时就带上 test 配置（如 ``{"profile": "...", "board": "..."}``）。
+    以前调用方传进来的 test 块会被静默丢弃，导致 test.profile 看起来设置成功、
+    实际没生效；现在显式合并进默认 test 配置。
+    """
     project_id = uuid4().hex[:12]
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     project = {
@@ -99,6 +105,8 @@ def create_project(name: str, project_type: str = "aspice") -> dict:
     }
     if project_type == "test":
         project["test"] = _default_test()
+        if isinstance(test, dict):
+            project["test"].update({k: v for k, v in test.items() if v is not None})
     os.makedirs(_project_dir(project_id), exist_ok=True)
     if project_type == "test":
         _ensure_test_dirs(project_id)
@@ -317,12 +325,15 @@ def _save(project: dict) -> None:
 def _default_test() -> dict:
     """测试项目外壳的默认结构。
 
+    - criteria：界面表单填写的判据与板卡配置（内联，一份配置只存这一个文件）。
+      非空时优先于 profile，见 profile_schema.project_criteria_ref
     - profile：相对路径，指向 profiles/projects/<name>.yaml（可为空 → 用 defaults）
     - active_case_version：当前生效的用例版本目录名（如 "v1"）
     - case_versions：曾上传过的所有版本
     - board：板卡 profile 引用，形如 "boards/bowneo.yaml#新石器 Hirain BowNeo"
     """
     return {
+        "criteria": {},
         "profile": "",
         "active_case_version": "",
         "case_versions": [],

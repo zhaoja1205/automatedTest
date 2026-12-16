@@ -126,3 +126,34 @@ def test_dry_run_bad_profile_returns_400(client, profiles_dir):
     _session(client).test_cases = [dict(CASE_OK)]
     resp = client.post("/api/execute/dry-run", json={"profile": "projects/nope.yaml"})
     assert resp.status_code in (200, 400)
+
+
+def test_dry_run_with_inline_criteria_returns_string_profile(client, profiles_dir, tmp_path, monkeypatch):
+    """项目用界面表单配置时，报告里的 profile/board 必须是字符串。
+
+    内联判据是 dict，直接塞进 report["profile"] 会让前端把对象当文本渲染，
+    React 抛 "Objects are not valid as a React child" 后整页白屏。
+    """
+    from app.core import creator_store
+
+    monkeypatch.setattr(creator_store, "BASE_DIR", str(tmp_path / "creator"))
+    created = creator_store.create_project("内联项目", project_type="test")
+    project = creator_store.get_project(created["project_id"])
+    project["test"]["criteria"] = {
+        "oracle_gate": "on",
+        "fault_keywords": ["CAM_ERR"],
+        "oracles": {"duration": {"min_seconds": 60}},
+    }
+    creator_store.save_project(project)
+
+    _session(client).test_cases = [dict(CASE_OK)]
+    resp = client.post("/api/execute/dry-run", json={
+        "project_id": created["project_id"], "case_ids": ["s1:2:C001"]})
+    assert resp.status_code == 200, resp.text
+    report = resp.json()
+    assert isinstance(report["profile"], str), report["profile"]
+    assert report["profile"] == "项目内联配置"
+    assert isinstance(report["board"], str)
+    assert report["profile_source"] == "inline"
+    # 内联配置本身必须生效：开关打开后 report 里能反映出来
+    assert report["total"] == 1
