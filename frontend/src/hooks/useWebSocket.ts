@@ -1,6 +1,7 @@
 import { useEffect, useRef, useCallback } from 'react'
 import { message } from 'antd'
 import { useStore } from '../stores/useStore'
+import { useDownloadProgressStore } from '../stores/downloadProgressStore'
 import { getBugList, getCurrentExecution, sessionId } from '../api/axios'
 import { autoSaveCurrentExecution } from '../utils/executionDraft'
 import type {
@@ -162,7 +163,8 @@ export function useWebSocket() {
         store.setConfirmRequest(data)
         break
       case 'download_progress':
-        store.setDownloadProgress(data)
+        // 单独写入进度 store，避免逐用例进度触发整页重渲染
+        useDownloadProgressStore.getState().setProgress(data)
         break
       case 'ai_parse_progress':
         store.setAIParseProgress({

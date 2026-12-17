@@ -93,7 +93,8 @@ const AI_SIDER_MENUS = [
 export default function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate()
   const location = useLocation()
-  const store = useStore()
+  const sshStatus = useStore((state) => state.sshStatus)
+  const isConnected = useStore((state) => state.isConnected)
   const [collapsed, setCollapsed] = useState(false)
 
   // 根据路由自动判断当前激活的 Header Tab
@@ -125,9 +126,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           ? AI_SIDER_MENUS
           : SWTEST_SIDER_MENUS
 
-  const sshStatusDot = store.sshStatus?.connected
+  const sshStatusDot = sshStatus?.connected
     ? 'success' as const
-    : store.sshStatus?.tested
+    : sshStatus?.tested
       ? 'error' as const
       : 'default' as const
 
@@ -202,12 +203,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <div className="header-right">
           <Badge status={sshStatusDot} text={
             <span style={{ fontSize: 12, color: '#5e6c84' }}>
-              {store.sshStatus?.connected ? 'SSH 已连接' : 'SSH 未连接'}
+              {sshStatus?.connected ? 'SSH 已连接' : 'SSH 未连接'}
             </span>
           } />
-          <Badge status={store.isConnected ? 'success' : 'error'} text={
+          <Badge status={isConnected ? 'success' : 'error'} text={
             <span style={{ fontSize: 12, color: '#5e6c84' }}>
-              {store.isConnected ? 'WS 已连接' : 'WS 未连接'}
+              {isConnected ? 'WS 已连接' : 'WS 未连接'}
             </span>
           } />
         </div>

@@ -16,6 +16,7 @@ import {
 import type { ColumnsType } from 'antd/es/table'
 import { useNavigate } from 'react-router-dom'
 import { optionalCaseColumnKeys, useStore } from '../stores/useStore'
+import { useDownloadProgressStore } from '../stores/downloadProgressStore'
 import { useWebSocket } from '../hooks/useWebSocket'
 import AIAnalysisDrawer from '../components/AIAnalysisDrawer'
 import AIReportModal from '../components/AIReportModal'
@@ -85,6 +86,48 @@ const createDownloadToken = (): string => {
     return crypto.randomUUID()
   }
   return `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+/**
+ * 下载导出进度条：只订阅独立的进度 store，缩在弹窗里的小组件内，
+ * 逐条进度消息只重渲染这里，不再触发整个 Dashboard 重渲染。
+ */
+function DownloadProgressPanel({ token }: { token: string }) {
+  const progress = useDownloadProgressStore((state) => state.progress)
+  // 只展示本次下载的进度消息，避免上一次下载的迟到消息串到当前进度条
+  const downloadProgress = token && progress?.token === token ? progress : null
+  const downloadPercent = downloadProgress && downloadProgress.total > 0
+    ? Math.min(100, Math.round((downloadProgress.current / downloadProgress.total) * 100))
+    : 0
+  return (
+    <div>
+      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
+        <Text>{downloadProgress?.message || '正在导出结果...'}</Text>
+        {downloadProgress && downloadProgress.case_total ? (
+          <Text type="secondary">
+            用例 {Math.min(downloadProgress.case_current || 0, downloadProgress.case_total)}
+            /{downloadProgress.case_total}
+          </Text>
+        ) : downloadPercent > 0 && (
+          <Text type="secondary">{downloadPercent}%</Text>
+        )}
+      </div>
+      <Progress
+        percent={downloadPercent}
+        status={downloadProgress?.done ? 'success' : 'active'}
+        showInfo={false}
+        style={{ marginTop: 6 }}
+      />
+      {downloadProgress?.case_id && (
+        <Text type="secondary" style={{ fontSize: 12 }}>
+          当前用例：{downloadProgress.case_id}
+          {downloadProgress.case_total
+            ? `（共 ${downloadProgress.case_total} 条待处理）`
+            : ''}
+        </Text>
+      )}
+    </div>
+  )
 }
 
 /** 从 Content-Disposition 解析下载文件名，解析失败时使用默认名 */
@@ -891,7 +934,7 @@ export default function Dashboard() {
     setDownloadLoading(true)
     const token = createDownloadToken()
     setDownloadToken(token)
-    store.setDownloadProgress({
+    useDownloadProgressStore.getState().setProgress({
       token,
       current: 0,
       total: 1,
@@ -925,7 +968,7 @@ export default function Dashboard() {
       loadingMsg()
       setDownloadLoading(false)
       setDownloadToken('')
-      store.setDownloadProgress(null)
+      useDownloadProgressStore.getState().setProgress(null)
     }
   }
 
@@ -1734,13 +1777,6 @@ export default function Dashboard() {
   ).filter((name) => name && name !== store.bugSheet)
   const allDownloadSheetsSelected =
     downloadSheetOptions.length > 0 && downloadSheets.length === downloadSheetOptions.length
-  // 只展示本次下载的进度消息，避免上一次下载的迟到消息串到当前进度条
-  const downloadProgress = downloadToken && store.downloadProgress?.token === downloadToken
-    ? store.downloadProgress
-    : null
-  const downloadPercent = downloadProgress && downloadProgress.total > 0
-    ? Math.min(100, Math.round((downloadProgress.current / downloadProgress.total) * 100))
-    : 0
   // AI 已解析用例数
   const aiParsedCount = store.aiParsedCases.size
   // 等待倒计时：后端只给总时长，前端按截止时间本地每秒递减
@@ -2373,35 +2409,7 @@ export default function Dashboard() {
         }}
       >
         <Space direction="vertical" size="middle" style={{ width: '100%' }}>
-          {downloadLoading && (
-            <div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-                <Text>{downloadProgress?.message || '正在导出结果...'}</Text>
-                {downloadProgress && downloadProgress.case_total ? (
-                  <Text type="secondary">
-                    用例 {Math.min(downloadProgress.case_current || 0, downloadProgress.case_total)}
-                    /{downloadProgress.case_total}
-                  </Text>
-                ) : downloadPercent > 0 && (
-                  <Text type="secondary">{downloadPercent}%</Text>
-                )}
-              </div>
-              <Progress
-                percent={downloadPercent}
-                status={downloadProgress?.done ? 'success' : 'active'}
-                showInfo={false}
-                style={{ marginTop: 6 }}
-              />
-              {downloadProgress?.case_id && (
-                <Text type="secondary" style={{ fontSize: 12 }}>
-                  当前用例：{downloadProgress.case_id}
-                  {downloadProgress.case_total
-                    ? `（共 ${downloadProgress.case_total} 条待处理）`
-                    : ''}
-                </Text>
-              )}
-            </div>
-          )}
+          {downloadLoading && <DownloadProgressPanel token={downloadToken} />}
           <div>
             <Checkbox
               checked={downloadSelectedOnly}

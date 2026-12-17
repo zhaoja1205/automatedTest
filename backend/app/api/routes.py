@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import tempfile
+import time
 from datetime import datetime
 from typing import Annotated, Dict, List, Optional
 from uuid import uuid4
@@ -2327,6 +2328,13 @@ async def download_results(
     # 直接调用（单测）时参数可能是 Query 默认对象，只在字符串时视为有效 token
     token = progress_token.strip() if isinstance(progress_token, str) else ""
 
+    # 进度节流：逐用例回调每个阶段最多 196 次，逐条推送到前端只会让
+    # 进度条消息排队积压；同一阶段内最多每 100ms 推送一条，阶段切换、
+    # 保存与完成消息始终推送，保证进度条能看到阶段变化与最终状态。
+    progress_interval = 0.1
+    always_phase = {"prepare", "save", "done", "stats"}
+    last_progress = {"phase": "", "at": 0.0}
+
     def _notify_progress(
         current: int,
         total: int,
@@ -2341,6 +2349,15 @@ async def download_results(
         """推送导出进度；可能在线程池中调用，需线程安全地调度到事件循环。"""
         if not token:
             return
+        if phase not in always_phase:
+            now = time.monotonic()
+            if (
+                phase == last_progress["phase"]
+                and now - last_progress["at"] < progress_interval
+            ):
+                return
+            last_progress["phase"] = phase
+            last_progress["at"] = now
         try:
             future = asyncio.run_coroutine_threadsafe(
                 session.ws_manager.send_download_progress(
