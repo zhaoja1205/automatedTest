@@ -7,9 +7,11 @@ import {
   Card, Form, Input, Row, Col, Checkbox, Collapse, Button, message,
   InputNumber, Radio,
 } from 'antd'
-import { SaveOutlined, FolderOpenOutlined } from '@ant-design/icons'
+import { SaveOutlined, FolderOpenOutlined, CheckCircleOutlined } from '@ant-design/icons'
 import { useStore } from '../stores/useStore'
-import { getWorkspace, setWorkspace as apiSetWorkspace } from '../api/axios'
+import {
+  getWorkspace, setWorkspace as apiSetWorkspace, checkLogArchivePath,
+} from '../api/axios'
 import {
   isWorkspaceConfigChanged,
   loadStoredWorkspace,
@@ -22,6 +24,8 @@ export default function WorkspaceConfigPage() {
   const setWorkspace = useStore(s => s.setWorkspace)
   const [form] = Form.useForm<WorkspaceConfig>()
   const [saving, setSaving] = useState(false)
+  // 日志归档目录检查中
+  const [checkingArchive, setCheckingArchive] = useState(false)
   // 最近一次从后端/本地加载的完整配置，保存时作为兜底基线
   const loadedConfigRef = useRef<WorkspaceConfig | null>(null)
 
@@ -61,6 +65,29 @@ export default function WorkspaceConfigPage() {
     })()
     return () => { cancelled = true }
   }, [form, setWorkspace])
+
+  /** 检查日志归档目录：不存在时后端会尝试创建，成功即视为可用 */
+  const handleCheckArchive = async () => {
+    const path = String(form.getFieldValue('log_archive_path') || '').trim()
+    if (!path) {
+      message.warning('请先填写日志归档目录')
+      return
+    }
+    setCheckingArchive(true)
+    try {
+      const res = await checkLogArchivePath(path)
+      if (res.data.ok) {
+        message.success(res.data.message || `目录可用：${res.data.path}`)
+      } else {
+        message.error(res.data.message || '目录不可用')
+      }
+    } catch (err) {
+      const msg = isAxiosError(err) ? err.response?.data?.detail || err.message : '检查失败'
+      message.error(msg)
+    } finally {
+      setCheckingArchive(false)
+    }
+  }
 
   const handleSave = async () => {
     setSaving(true)
@@ -172,8 +199,47 @@ export default function WorkspaceConfigPage() {
                 </Form.Item>
                 <div style={{ color: '#888', fontSize: 12, marginBottom: 12 }}>
                   0 表示不限制；超过上限时从后往前截取，只保留日志末尾（最近输出），前部截断。
-                  作用于每条用例执行结果保存的日志文件。
+                  作用于每条用例执行结果保存的日志文件（开启下方「日志归档」时，归档文件不受该上限影响）。
                 </div>
+                <Form.Item
+                  name="log_archive_enabled"
+                  valuePropName="checked"
+                  initialValue={false}
+                  style={{ marginBottom: 4 }}
+                >
+                  <Checkbox>启用日志归档（另存一份完整日志）</Checkbox>
+                </Form.Item>
+                <Form.Item
+                  noStyle
+                  shouldUpdate={(prev, cur) => prev.log_archive_enabled !== cur.log_archive_enabled}
+                >
+                  {({ getFieldValue }) => getFieldValue('log_archive_enabled') ? (
+                    <>
+                      <Form.Item name="log_archive_path" style={{ marginBottom: 8 }}>
+                        <Input
+                          placeholder="PC 本地归档目录，如 /home/user/logs 或 ~/logs"
+                          addonAfter={
+                            <Button
+                              type="link"
+                              size="small"
+                              icon={<CheckCircleOutlined />}
+                              loading={checkingArchive}
+                              onClick={handleCheckArchive}
+                              style={{ padding: 0, height: 'auto' }}
+                            >
+                              检查目录
+                            </Button>
+                          }
+                        />
+                      </Form.Item>
+                      <div style={{ color: '#888', fontSize: 12, marginBottom: 12 }}>
+                        执行测试时，把每条用例的完整日志（不受「执行日志上限」截断）另外保存到
+                        {' '}<code>{'<归档目录>/<Sheet>/<用例编号>/'}</code>{' '}
+                        下，多终端日志一并保存；目录不存在会自动创建，重名自动追加序号，不会覆盖历史日志。
+                      </div>
+                    </>
+                  ) : null}
+                </Form.Item>
                 <Form.Item name="log_remark_mode" initialValue="image" label="备注列日志格式" style={{ marginBottom: 12 }}>
                   <Radio.Group optionType="button" buttonStyle="solid">
                     <Radio.Button value="image">图片</Radio.Button>

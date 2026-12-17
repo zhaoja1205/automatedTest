@@ -326,6 +326,11 @@ export const getWorkspace = () => api.get<WorkspaceConfig>('/workspace/config')
 export const setWorkspace = (config: WorkspaceConfig) =>
   api.post<ApiMessageResponse>('/workspace/config', config)
 
+/** 检查日志归档目录是否可写（不存在时后端会尝试创建） */
+export const checkLogArchivePath = (path: string) =>
+  api.get<{ ok: boolean; message: string; path: string }>(
+    '/workspace/log-archive/check', { params: { path } })
+
 /** 读取当前执行任务摘要（断线重连后校准运行态） */
 export const getCurrentExecution = () => api.get<ExecutionTask>('/execute/current')
 

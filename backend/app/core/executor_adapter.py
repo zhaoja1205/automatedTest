@@ -384,6 +384,12 @@ class ExecutorAdapter:
         self._term_last_raw: dict = {}    # 标签 -> 最近收到数据的时间
         self._term_flush_task: Optional[asyncio.Task] = None
         self._term_current_info: dict = {}
+        # 本次执行中每条用例的归档文件基名（id(case) → 基名），
+        # 同一用例多次写日志时复用，避免归档目录里堆多份副本
+        self._archive_stems: dict = {}
+        # 每条用例本次执行累计的完整日志（id(case) → 文本），
+        # 追加写入时不被内部日志上限截断，归档内容保持完整
+        self._archive_buffers: dict = {}
 
     async def _send_progress(self, message: str,
                              wait_remaining: Optional[float] = None,
@@ -813,6 +819,11 @@ class ExecutorAdapter:
             await self._send_progress("正在开始执行用例")
             result = await self._execute_single(case)
             results.append(result)
+            if case.log_archive_file:
+                await self.ws.send_log(
+                    f"[{case.case_id}] 完整日志{case.log_archive_file}", "info")
+            # 用例已执行完，释放该用例的归档累计日志，避免长批次执行占用内存
+            self._reset_archive_state(case)
             await self.ws.send_case_complete(
                 case.case_id, result.status, result.match_reason,
                 case.case_key, case.actual_result, result.log_file or case.log_file,
@@ -824,6 +835,10 @@ class ExecutorAdapter:
 
     async def _execute_single(self, case: TestCase) -> TestResult:
         result = TestResult(case_id=case.case_id, start_time=datetime.now())
+        # 同一条用例重跑时重新开始归档：清掉上一轮的基名与累计日志，
+        # 否则新一次执行的日志会覆盖到上一次的归档文件里。
+        self._reset_archive_state(case)
+        case.log_archive_file = ""
 
         # NA 自动识别
         is_na, na_reason = CommandParser.should_mark_na(
@@ -1382,12 +1397,18 @@ class ExecutorAdapter:
         工作区配置了 ``case_log_max_kb`` 时，日志超过上限会从后往前截取：
         保留末尾最近输出并在文件开头写截断标记；追加写入同样按合并后的
         总长度计算，保证最终文件不超过上限。
+
+        工作区启用「日志归档」时，另把**未经截断**的完整日志归档到配置目录
+        （``<归档路径>/<Sheet>/<用例编号>/``），内部日志的上限只影响
+        ``logs/`` 下的文件，不影响归档内容。
         """
         if not log_file:
             log_file = self._new_case_log_path(case)
+        full_content = strip_ansi_sequences(
+            self._strip_nvsipl_menu(content or ""))
+        content = full_content
         try:
             os.makedirs(os.path.dirname(log_file) or ".", exist_ok=True)
-            content = strip_ansi_sequences(self._strip_nvsipl_menu(content or ""))
             max_chars = self._case_log_max_chars()
             write_mode = "a" if append else "w"
             if max_chars > 0:
@@ -1413,7 +1434,49 @@ class ExecutorAdapter:
         if write_mode == "a" and final_log:
             final_log = (getattr(case, "_remark_log", "") or "") + final_log
         case._remark_log = final_log
+        # 归档使用「本次执行累计的完整日志」：内部文件可能被上限截断、
+        # 追加写入只合并了末尾片段，归档始终保留从头开始的全部输出。
+        key = id(case)
+        archive_content = full_content
+        if append and self._archive_buffers.get(key):
+            archive_content = f"{self._archive_buffers[key]}\n{full_content}"
+        self._archive_buffers[key] = archive_content
+        self._archive_case_log(case, archive_content, log_file)
         return log_file
+
+    def _reset_archive_state(self, case: TestCase):
+        """重跑用例前清掉上一轮归档状态（基名 / 累计日志）。
+
+        归档基名按 ``id(case)`` 记录，同一进程内重跑同一条用例对象时会命中
+        上一轮的基名；不清理就会把本轮日志覆盖到上一轮的文件里。
+        """
+        key = id(case)
+        self._archive_stems.pop(key, None)
+        self._archive_buffers.pop(key, None)
+
+    def _archive_case_log(self, case: TestCase, content: str, log_file: str):
+        """按工作区配置把完整日志归档到用户指定目录（失败不影响执行）。
+
+        同一用例的多次写入（判定前先写一份、异常时追加一份）复用同一个
+        文件基名：第二次归档覆盖同一份文件，目录里仍然只有一条用例的一套
+        日志，不会为同一次执行产生多个副本。
+        """
+        from app.core.log_archive import archive_case_logs
+
+        stem = self._archive_stems.get(id(case), "")
+        status, detail, stem = archive_case_logs(
+            self.workspace, case,
+            log_content=content,
+            log_file=log_file,
+            terminal_paths=dict(self._term_paths or {}),
+            terminal_labels=list(self._term_order or []),
+            reuse_stem=stem,
+        )
+        if status == "ok":
+            self._archive_stems[id(case)] = stem
+            case.log_archive_file = detail
+        elif status == "error":
+            print(f"[WARN] {detail}")
 
     @staticmethod
     def _strip_command_echoes(text: str) -> str:

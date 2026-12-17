@@ -86,6 +86,8 @@ class TestCase:
     judgment: str = ""  # Excel「BUG」列（AI 判定信息）
     bug_id: str = ""
     log_file: str = ""
+    # 归档目录说明（启用「日志归档」时由执行器写入），不参与 Excel 回写
+    log_archive_file: str = ""
     tester: str = ""
     test_date: str = ""
     test_version: str = ""
@@ -140,6 +142,7 @@ class TestCase:
             "judgment": self.judgment,
             "bug_id": self.bug_id,
             "log_file": self.log_file,
+            "log_archive_file": self.log_archive_file,
             "tester": self.tester,
             "test_date": self.test_date,
             "test_version": self.test_version,
@@ -221,6 +224,10 @@ class WorkspaceConfig(BaseModel):
     judge_log_max_kb: int = 0
     # 用例执行日志上限（KB）：保存日志超过该大小时从末尾截取（保留最近输出）；0 表示不限制
     case_log_max_kb: int = 2048
+    # 测试日志归档：执行时把本次用例的完整日志（不受上面上限截断）
+    # 另外保存一份到指定目录，目录结构为 <归档路径>/<Sheet>/<用例编号>/
+    log_archive_enabled: bool = False
+    log_archive_path: str = ""
     auto_save: bool = True
     output_dir: str = "output"
     # 单元测试模块：默认测试目录与报告中的「测试环境」默认值

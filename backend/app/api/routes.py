@@ -1441,6 +1441,19 @@ async def get_workspace(request: Request):
     return session.workspace
 
 
+@router.get("/workspace/log-archive/check")
+async def check_log_archive_path(path: str = ""):
+    """检查测试日志归档目录是否可用（保存配置前给用户即时反馈）。
+
+    目录不存在时尝试创建，创建成功即视为可用；返回实际解析后的绝对路径，
+    方便用户确认 ``~`` 等写法展开到了哪里。
+    """
+    from app.core.log_archive import check_archive_path
+
+    ok, message, resolved = check_archive_path(path)
+    return {"ok": ok, "message": message, "path": resolved}
+
+
 def _reset_selected_case_results(cases: List[dict]) -> None:
     """清空选中用例上一轮的执行结果，避免旧结论残留到本轮执行。
 

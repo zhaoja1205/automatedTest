@@ -474,6 +474,19 @@ li code {
       </div>
     </div>
 
+    <div class="card">
+      <div class="card-title"><span class="icon icon-green">▤</span>日志备注配置 / 日志归档</div>
+      <div class="card-body">
+        <table class="field-table">
+          <tr><th>选项</th><th>作用</th></tr>
+          <tr><td class="field-name">case_log_max_kb</td><td class="field-desc">用例执行日志上限（KB），超出时从末尾截取只保留最近输出；<code>0</code> 表示不限制。作用于 <code>logs/</code> 下的内部日志文件。</td></tr>
+          <tr><td class="field-name">log_archive_enabled</td><td class="field-desc">启用日志归档：每次执行时把每条用例的<strong>完整</strong>日志另存一份到指定目录（不受「执行日志上限」截断）。</td></tr>
+          <tr><td class="field-name">log_archive_path</td><td class="field-desc">归档根目录（PC 本地，支持 <code>~</code>），结构为 <code>&lt;归档目录&gt;/&lt;Sheet&gt;/&lt;用例编号&gt;/</code>；多终端日志与终端清单一并复制。填写后可点「检查目录」，后端会尝试创建并验证可写。</td></tr>
+        </table>
+        <div class="note">归档文件名带时间戳，重复执行不会覆盖历史日志；归档失败只在日志里提示，不影响执行与判定。</div>
+      </div>
+    </div>
+
   </div>
 
   <!-- Upload -->

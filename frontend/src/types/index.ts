@@ -101,6 +101,10 @@ export interface WorkspaceConfig {
   judge_log_max_kb: number
   /** 用例执行日志上限（KB）：超过时从末尾截取（保留最近输出）；0 表示不限制 */
   case_log_max_kb: number
+  /** 是否把每次执行的完整日志另外归档一份到指定目录 */
+  log_archive_enabled: boolean
+  /** 日志归档根目录，归档结构为 <路径>/<Sheet>/<用例编号>/ */
+  log_archive_path: string
   auto_save: boolean
   output_dir: string
   /** 单元测试模块默认测试目录 */

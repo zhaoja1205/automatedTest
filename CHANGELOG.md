@@ -7,6 +7,20 @@
 
 ---
 
+## [未发布] — 2026-12-17 — 工作区配置日志归档目录
+
+### 新增 — 执行时把完整日志另存到指定目录（`<Sheet>/<用例编号>/`）
+
+- **`backend/app/core/test_case.py`** — `WorkspaceConfig` 新增 `log_archive_enabled`（默认 `False`）与 `log_archive_path`；`TestCase` 新增 `log_archive_file`（归档说明，仅在执行结果中展示，不参与 Excel 回写）
+- **`backend/app/core/log_archive.py`** — 新增归档模块：`archive_base_dir` 解析归档根目录（支持 `~` 与相对路径）、`case_archive_dir` 生成 `<归档路径>/<Sheet>/<用例编号>/`（Sheet 为空时不加这一层，目录名做非法字符替换与长度截断，`N/A` 不会生成子目录）、`archive_case_logs` 写出 `<时间戳>.log` 并复制多终端日志与终端清单（同秒重名追加 `_1` 序号，`reuse_stem` 复用同一份归档）、`check_archive_path` 创建目录并写空文件验证可写
+- **`backend/app/core/executor_adapter.py`** — `_write_case_log` 保留一份**未经上限截断**的累计日志（`_archive_buffers`，追加写入时与上一份拼接）并调用 `_archive_case_log` 归档；同一用例多次写日志（判定前写入、异常时追加）复用同一文件基名，目录里只留一次执行的一套日志；`_execute_single` 开始处调用 `_reset_archive_state`，重跑用例不会覆盖上一轮的归档文件。归档失败只打印 `[WARN]`，不影响执行与判定
+- **`backend/app/api/routes.py`** — 新增 `GET /api/workspace/log-archive/check`：检查（并尝试创建）归档目录，返回是否可用、说明与实际解析后的绝对路径
+- **`frontend/src/types/index.ts`** / **`frontend/src/api/axios.ts`** — `WorkspaceConfig` 同步新增两个字段；新增 `checkLogArchivePath()` 调用检查接口
+- **`frontend/src/pages/WorkspaceConfigPage.tsx`** — 「日志备注配置」新增「启用日志归档」开关、归档路径输入框与「检查目录」按钮；开启后说明归档结构为 `<归档目录>/<Sheet>/<用例编号>/`、归档内容不受「执行日志上限」截断、目录不存在会自动创建且重名不覆盖历史日志
+- **`backend/tests/test_log_archive.py`** — 新增回归用例：目录名清洗、`<Sheet>/<用例编号>` 目录结构、完整日志不截断、同秒重名去重、`reuse_stem` 覆盖、终端日志与清单复制、写盘失败不抛异常、目录检查、内部日志被截断时归档仍完整、重跑用例生成新归档文件
+
+---
+
 ## [未发布] — 2026-12-15 — 单条用例记录执行耗时并同步到日志草稿箱
 
 ### 新增 — 每条用例的执行耗时字段
