@@ -34,12 +34,6 @@ export interface AutoSaveData {
   stabilityOptions?: StabilityTestOptions
   /** 故障测试配置：按标签页保存启用状态、用例模板与勾选的故障号 */
   faultOptions?: FaultTestOptions
-  /** @deprecated 旧版仅含 raw图参数的草稿，读取时作为功能测试参数回退 */
-  lightingOptions?: {
-    image_path: string
-    skip_frames: number
-    write_frames: number
-  }
   /** 已添加的 sensor 配置文件路径 */
   sensorPaths?: string[]
   /** 已读取的 sensor 配置（扁平化） */

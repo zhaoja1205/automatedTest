@@ -2,7 +2,7 @@
  * 生成测试用例 — 第四步：功能测试生成配置。
  *
  * 全部功能测试用例以「浏览器标签页」的方式组织：
- * - 内置预设标签：raw图 / YUV图 / ro / al / 内参 / th，可切换，也可通过 ×
+ * - 内置预设标签：raw图 / YUV图 / ro / 内参 / dl el，可切换，也可通过 ×
  *   关闭；关闭后不参与本次生成，点击 + 可从已关闭的预设中重新打开；
  * - 预设与自定义用例使用同一套可编辑字段（描述 / 前置条件 / 步骤 / 预期 /
  *   优先级 / 是否按相机生成），预设可一键恢复默认模板；
@@ -11,7 +11,7 @@
  * - 所有文本字段都支持 {config} / {mask} / {sensorid} 等占位符，
  *   生成时按相机属性自动替换。
  * 若已在「Sensors 配置」步骤添加 sensor 配置，会按 Sensor 名称匹配相机，
- * 并把 sensor 帧率写入用例预期结果。
+ * 匹配结果可用于模板中的分辨率 / 帧率等占位符。
  */
 import { useEffect, useState } from 'react'
 import {
@@ -23,10 +23,8 @@ import {
   Divider,
   Empty,
   Input,
-  InputNumber,
   Modal,
   Row,
-  Select,
   Space,
   Tabs,
   Tag,
@@ -37,7 +35,6 @@ import {
   buildCaseTemplateContext,
   CASE_TEMPLATE_PLACEHOLDERS,
   isCustomCaseTemplateUsable,
-  isThTestSensor,
   platformMaskGroupCount,
   presetCaseEditOf,
   renderCaseTemplate,
@@ -45,15 +42,12 @@ import {
 import { findSensorConfig, formatSensorSummary } from '../../utils/casegen/sensors'
 import {
   PRESET_CASE_KEYS,
-  TEST_TYPE_AL,
   TEST_TYPE_CUSTOM,
   TEST_TYPE_DL_EL,
   TEST_TYPE_INTRINSIC,
   TEST_TYPE_LIGHTING,
   TEST_TYPE_RO,
-  TEST_TYPE_TH,
   TEST_TYPE_YUV,
-  YUV_CHANNELS,
 } from '../../types/casegen'
 import type {
   CustomCaseTemplate,
@@ -89,7 +83,7 @@ const PRESET_TABS: PresetTab[] = [
     label: TEST_TYPE_YUV,
     tagText: '生成 .yuv',
     tagColor: 'purple',
-    description: '按所选通道输出 YUV，未勾选的通道会用 -0/-1/-2 关闭，起流后输入 gc 触发出帧。',
+    description: '命令默认启用 ISP0、关闭 ISP1/2 输出 YUV，起流后输入 gc 触发出帧。',
   },
   {
     key: 'ro',
@@ -99,25 +93,11 @@ const PRESET_TABS: PresetTab[] = [
     description: '起流后输入 gc 触发出帧，再输入 ro 读取 readout 信息。',
   },
   {
-    key: 'al',
-    label: TEST_TYPE_AL,
-    tagText: '读取有效像素',
-    tagColor: 'cyan',
-    description: '起流后输入 gc 触发出帧，再输入 al 读取有效像素信息。',
-  },
-  {
     key: 'intrinsic',
     label: TEST_TYPE_INTRINSIC,
     tagText: '读取内参（CRC 校验）',
     tagColor: 'magenta',
     description: '通过 -e 读取模组内参（寄存器内容）并校验 CRC，-r 4 表示运行 4 秒后自动退出。',
-  },
-  {
-    key: 'th',
-    label: TEST_TYPE_TH,
-    tagText: '读取温度直方图',
-    tagColor: 'green',
-    description: '起流后输入 gc 触发出帧，再输入 th 读取温度直方图；仅对勾选的 sensor 型号生成。',
   },
   {
     key: 'dl_el',
@@ -163,7 +143,7 @@ const createDefaultCustomCase = (): CustomCaseTemplate => ({
   description: '验证 group{group} linkindex{link_index}: {module} 的自定义测试情况',
   prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
   steps: [
-    '1、输入命令：./nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s -f {image_path} --skipFrames {skip_frames} --writeFrames {write_frames} -Z',
+    '1、输入命令：./nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s -f ./picture/ --skipFrames 10 --writeFrames 1 -Z',
     '2、输入gc {sensorid}',
   ].join('\n'),
   expected: '1、执行命令无报错\n2、结果符合预期',
@@ -225,19 +205,10 @@ export default function FunctionalGenStep({
     ...(options.preset_cases?.[key] ?? {}),
   })
 
-  // th 只对勾选的 sensor 型号生成，因此单独按拓扑统计
-  const thCameraCount = platform && firstCamera
-    ? enabledCameras.filter((row) => isThTestSensor(row.sensor, options)).length
-    : 0
-
   // 预设用例条数：仅统计未关闭且已启用的类型，并按 per_camera 设置与生成逻辑保持一致
   const presetCaseCount = PRESET_CASE_KEYS.reduce((total, key) => {
     if (!selection[key] || closedPresets.includes(key)) return total
     const perCamera = effectivePresetEdit(key).per_camera !== false
-    if (key === 'th') {
-      if (perCamera) return total + thCameraCount
-      return total + (thCameraCount > 0 ? 1 : 0)
-    }
     if (perCamera) return total + enabledCameras.length
     return total + (enabledCameras.length > 0 ? 1 : 0)
   }, 0)
@@ -274,7 +245,7 @@ export default function FunctionalGenStep({
   // 自定义用例预览：用第一台已启用相机替换占位符
   const templatePreviewContext =
     platform && firstCamera
-      ? buildCaseTemplateContext(platform, firstCamera, options, sensors, maskGroupCount)
+      ? buildCaseTemplateContext(platform, firstCamera, sensors, maskGroupCount)
       : null
 
   // 关闭预设 / 删除自定义标签 / 恢复草稿后，若当前标签不可见则切到第一个可见标签
@@ -550,76 +521,6 @@ export default function FunctionalGenStep({
           {preset.description}
         </Text>
 
-        {key === 'yuv' && (
-          <div>
-            <Text type="secondary">YUV 输出通道（未勾选的通道用 -0/-1/-2 关闭）</Text>
-            <div style={{ marginTop: 4 }}>
-              <Space size={8} wrap>
-                {YUV_CHANNELS.map((channel) => {
-                  const channels = options.yuv_channels ?? [0]
-                  return (
-                    <Checkbox
-                      key={channel}
-                      checked={channels.includes(channel)}
-                      onChange={(e) => {
-                        const next = e.target.checked
-                          ? [...channels, channel].sort((a, b) => a - b)
-                          : channels.filter((item) => item !== channel)
-                        onOptionsChange({ ...options, yuv_channels: next })
-                      }}
-                    >
-                      通道 {channel}
-                    </Checkbox>
-                  )
-                })}
-              </Space>
-            </div>
-            {(options.yuv_channels ?? [0]).length === 0 && (
-              <Text type="danger" style={{ display: 'block', fontSize: 12 }}>
-                请至少选择一个通道，否则所有 ISP 通道都会被关闭
-              </Text>
-            )}
-          </div>
-        )}
-
-        {key === 'th' && (
-          <Row gutter={16}>
-            <Col xs={24} md={16}>
-              <Text type="secondary">支持 th（温度直方图）测试的 sensor 型号</Text>
-              <Select
-                mode="multiple"
-                allowClear
-                style={{ width: '100%', marginTop: 4 }}
-                placeholder="请选择支持 th 测试的 sensor 型号"
-                value={options.th_sensors ?? []}
-                onChange={(value) => onOptionsChange({ ...options, th_sensors: value })}
-                options={platformSensors.map((name) => ({
-                  value: name,
-                  label: findSensorConfig(sensors, name)
-                    ? `${name}（已配置）`
-                    : `${name}（未配置）`,
-                }))}
-                notFoundContent="平台拓扑中没有相机 sensor 型号"
-              />
-              <div style={{ marginTop: 4 }}>
-                {platformSensors.length === 0 ? (
-                  <Text type="danger" style={{ fontSize: 12 }}>
-                    平台拓扑中没有可识别的 sensor 型号，无法生成 th 用例
-                  </Text>
-                ) : (options.th_sensors ?? []).length === 0 ? (
-                  <Text type="danger" style={{ fontSize: 12 }}>
-                    请至少选择一个支持 th 的 sensor 型号，否则不会生成 th 用例
-                  </Text>
-                ) : (
-                  <Text type="secondary" style={{ fontSize: 12 }}>
-                    已选 {options.th_sensors?.length ?? 0} 种型号：{thCameraCount} 个相机将生成 th 用例；
-                    不在列表中的 sensor 不会生成 th 用例
-                  </Text>
-                )}
-              </div>
-            </Col>
-          </Row>
-        )}
 
         {renderEditableCaseFields(fields, (patch) => updatePresetTemplate(key, patch))}
       </Space>
@@ -693,7 +594,7 @@ export default function FunctionalGenStep({
         showIcon
         style={{ marginBottom: 16 }}
         message="功能测试：标签页切换测试类型，+ 新增自定义用例或重新打开已关闭的预设"
-        description="内置预设（raw图 / YUV图 / ro / al / 内参 / th / dl el）与自定义用例统一以标签页组织，均可直接编辑描述 / 前置条件 / 测试步骤 / 预期结果，预设可一键恢复默认模板。点击 × 可关闭任意标签；关闭的预设不参与本次生成，点击标签栏末尾的 + 时，若存在已关闭的预设会弹出选择列表，没有任何已关闭预设时直接新增自定义用例。文本支持 {config}、{mask}、{sensorid} 等占位符，生成时按相机自动替换。"
+        description="内置预设（raw图 / YUV图 / ro / 内参 / dl el）与自定义用例统一以标签页组织，均可直接编辑描述 / 前置条件 / 测试步骤 / 预期结果，预设可一键恢复默认模板。点击 × 可关闭任意标签；关闭的预设不参与本次生成，点击标签栏末尾的 + 时，若存在已关闭的预设会弹出选择列表，没有任何已关闭预设时直接新增自定义用例。文本支持 {config}、{mask}、{sensorid} 等占位符，生成时按相机自动替换。"
       />
 
       {!platform ? (
@@ -725,60 +626,14 @@ export default function FunctionalGenStep({
               <div style={{ marginTop: 4 }}>
                 <Text type="secondary" style={{ fontSize: 12 }}>
                   {sensors && sensors.length > 0
-                    ? `已匹配 ${matchedCount}/${matchedSensors.length} 种 sensor，匹配到的 sensor 帧率会写入用例预期结果。`
-                    : '未添加 sensor 配置（可在「Sensors 配置」步骤添加），预期结果中将不包含帧率要求。'}
+                    ? `已匹配 ${matchedCount}/${matchedSensors.length} 种 sensor，模板中的分辨率 / 帧率等占位符会按匹配到的 sensor 取值。`
+                    : '未添加 sensor 配置（可在「Sensors 配置」步骤添加），模板中的分辨率 / 帧率等占位符将为空。'}
                 </Text>
               </div>
             </Descriptions.Item>
           </Descriptions>
 
           <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <div>
-              <Text strong>公共参数</Text>
-              <Row gutter={16} style={{ marginTop: 6 }}>
-                <Col xs={24} md={12}>
-                  <Text type="secondary">-f 输出目录</Text>
-                  <Input
-                    value={options.image_path}
-                    onChange={(e) => onOptionsChange({ ...options, image_path: e.target.value })}
-                    placeholder="./picture/"
-                  />
-                </Col>
-                <Col xs={12} md={6}>
-                  <Text type="secondary">--skipFrames</Text>
-                  <InputNumber
-                    min={0}
-                    precision={0}
-                    style={{ width: '100%' }}
-                    value={options.skip_frames}
-                    onChange={(value) =>
-                      onOptionsChange({ ...options, skip_frames: Number(value ?? 0) })
-                    }
-                  />
-                </Col>
-                <Col xs={12} md={6}>
-                  <Text type="secondary">--writeFrames</Text>
-                  <InputNumber
-                    min={0}
-                    precision={0}
-                    style={{ width: '100%' }}
-                    value={options.write_frames}
-                    onChange={(value) =>
-                      onOptionsChange({ ...options, write_frames: Number(value ?? 0) })
-                    }
-                  />
-                </Col>
-                <Col xs={24} md={12}>
-                  <Text type="secondary">--nito NITO 目录（YUV 图 / ro / al / th / 自定义用例）</Text>
-                  <Input
-                    value={options.nito_path}
-                    onChange={(e) => onOptionsChange({ ...options, nito_path: e.target.value })}
-                    placeholder="./nito/"
-                  />
-                </Col>
-              </Row>
-            </div>
-
             <div>
               <Text type="secondary" style={{ fontSize: 12 }}>
                 点击标签切换测试类型；预设与自定义用例的字段均可编辑，任意标签都可通过 × 关闭。关闭的预设不参与本次生成，+ 会优先列出已关闭的预设供重新打开；没有任何已关闭预设时直接新增自定义用例。

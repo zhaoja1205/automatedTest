@@ -1,15 +1,12 @@
 /**
  * 功能测试与压力测试用例生成。
  *
- * 功能测试实现七类：
+ * 功能测试实现五类：
  * - raw图：只输出 RAW（-R），起流后输入 gc 触发出帧，验证能否正常出图
- * - YUV 图：按所选通道输出 YUV（未选中的通道用 -0/-1/-2 关闭），
+ * - YUV 图：启用 ISP0、关闭 ISP1/2 输出 YUV，
  *   起流后输入 gc 触发出帧，验证出图
  * - ro 测试：起流后输入 gc 触发出帧，再输入 ro 读取 readout 信息
- * - al 测试：起流后输入 gc 触发出帧，再输入 al 读取有效像素信息
  * - 内参读取：通过 -e 参数读取模组内参（寄存器内容），并校验 CRC
- * - th 测试：起流后输入 gc 触发出帧，再输入 th 读取温度直方图；部分 sensor
- *   不支持该功能，仅对勾选的 sensor 型号生成
  * - dl el 热插拔：起流后输入 gc 触发出帧，再输入 dl 关闭链路、输入 el 恢复
  *   链路，验证帧率降为 0 后恢复
  *
@@ -26,7 +23,6 @@ import type {
   PresetCaseEdit,
   PresetCaseEdits,
   PresetCaseKey,
-  RawLightingOptions,
   SensorConfig,
   StabilityTestOptions,
   StressTestOptions,
@@ -35,7 +31,6 @@ import {
   DEFAULT_STABILITY_DURATION_MINUTES,
   DEFAULT_STRESS_REPEAT_COUNT,
   PRESET_CASE_KEYS,
-  TEST_TYPE_AL,
   TEST_TYPE_CUSTOM,
   TEST_TYPE_DL_EL,
   TEST_TYPE_INTRINSIC,
@@ -43,7 +38,6 @@ import {
   TEST_TYPE_RO,
   TEST_TYPE_STABILITY,
   TEST_TYPE_STRESS,
-  TEST_TYPE_TH,
   TEST_TYPE_YUV,
 } from '../../types/casegen'
 import { findSensorConfig } from './sensors'
@@ -87,18 +81,6 @@ function sensorResolutionSize(
     (vc) => vc.width !== null && vc.height !== null,
   )
   return channel ? { width: channel.width!, height: channel.height! } : null
-}
-
-/** 判断相机的 sensor 型号是否在「支持 th 测试」的勾选列表中（忽略大小写与首尾空格） */
-export function isThTestSensor(
-  sensorName: string,
-  options: FunctionalTestOptions,
-): boolean {
-  const target = (sensorName || '').trim().toLowerCase()
-  if (!target) return false
-  return (options.th_sensors ?? []).some(
-    (name) => (name || '').trim().toLowerCase() === target,
-  )
 }
 
 /**
@@ -173,71 +155,52 @@ export function topologyRowKey(row: PlatformTopologyRow, index: number): string 
   return `${row.group_index}-${row.link_index}-${index}`
 }
 
+/** 公共参数默认值：不再提供界面配置，直接写在命令模板中，可在标签页内编辑 */
+export const DEFAULT_IMAGE_PATH = './picture/'
+export const DEFAULT_NITO_PATH = './nito/'
+export const DEFAULT_SKIP_FRAMES = 10
+export const DEFAULT_WRITE_FRAMES = 1
+
 /** 公共尾部参数：跳帧数、写帧数与关闭认证 */
-function tailArgs(options: RawLightingOptions): string {
-  const skipFrames = Math.max(0, Math.floor(options.skip_frames))
-  const writeFrames = Math.max(0, Math.floor(options.write_frames))
-  return `--skipFrames ${skipFrames} --writeFrames ${writeFrames} -Z`
+function tailArgs(): string {
+  return `--skipFrames ${DEFAULT_SKIP_FRAMES} --writeFrames ${DEFAULT_WRITE_FRAMES} -Z`
 }
 
 /** 构造单条 raw图 用例的 nvsipl_camera 命令（-R 输出 RAW，禁用 ISP0/1/2） */
 export function buildLightingCommand(
   platformName: string,
   row: PlatformTopologyRow,
-  options: RawLightingOptions,
   groupCount = 4,
 ): string {
   return (
     `./nvsipl_camera -c ${platformName} -m "${buildMask(row, groupCount)}" ` +
-    `-R -0 -1 -2 -s -f ${options.image_path} ${tailArgs(options)}`
+    `-R -0 -1 -2 -s -f ${DEFAULT_IMAGE_PATH} ${tailArgs()}`
   )
 }
 
-/** 构造 YUV 通道参数：未选中的通道以 -0/-1/-2 关闭，例如只启用通道 0 → "-1 -2" */
-export function buildYuvChannelArgs(channels: number[] | undefined): string {
-  const enabled = channels ?? [0]
-  return [0, 1, 2]
-    .filter((channel) => !enabled.includes(channel))
-    .map((channel) => `-${channel}`)
-    .join(' ')
-}
-
-/** 构造单条 YUV 出图用例的 nvsipl_camera 命令（按所选通道启停 ISP，并指定 NITO） */
+/** 构造单条 YUV 出图用例的 nvsipl_camera 命令（默认启用 ISP0，关闭 ISP1/2，并指定 NITO） */
 export function buildYuvCommand(
   platformName: string,
   row: PlatformTopologyRow,
-  options: FunctionalTestOptions,
   groupCount = 4,
 ): string {
-  const channelArgs = buildYuvChannelArgs(options.yuv_channels)
   return (
     `./nvsipl_camera -c ${platformName} -m "${buildMask(row, groupCount)}" ` +
-    `${channelArgs ? `${channelArgs} ` : ''}-s --nito ${options.nito_path} ` +
-    `-f ${options.image_path} ${tailArgs(options)}`
+    `-1 -2 -s --nito ${DEFAULT_NITO_PATH} ` +
+    `-f ${DEFAULT_IMAGE_PATH} ${tailArgs()}`
   )
 }
 
-/** 构造单条 ro / al 用例的 nvsipl_camera 命令（-R 输出 RAW，启用 ISP0 并指定 NITO） */
+/** 构造 ro 用例的 nvsipl_camera 命令（-R 输出 RAW，启用 ISP0 并指定 NITO） */
 export function buildReadoutCommand(
   platformName: string,
   row: PlatformTopologyRow,
-  options: FunctionalTestOptions,
   groupCount = 4,
 ): string {
   return (
     `./nvsipl_camera -c ${platformName} -m "${buildMask(row, groupCount)}" ` +
-    `-R -1 -2 -s -Z --nito ${options.nito_path}`
+    `-R -1 -2 -s -Z --nito ${DEFAULT_NITO_PATH}`
   )
-}
-
-/** 构造 th 用例命令：起流方式与 ro / al 相同（-R 输出 RAW，启用 ISP0 并指定 NITO） */
-export function buildThCommand(
-  platformName: string,
-  row: PlatformTopologyRow,
-  options: FunctionalTestOptions,
-  groupCount = 4,
-): string {
-  return buildReadoutCommand(platformName, row, options, groupCount)
 }
 
 /**
@@ -263,17 +226,17 @@ export interface PresetCaseDefault extends PresetCaseEdit {
 /**
  * 内置预设的命令模板。
  *
- * 直接写出完整命令，只使用 {config} / {mask} / {image_path} 等基础占位符，
+ * 直接写出完整命令，只使用 {config} / {mask} / {sensorid} 等基础占位符，
  * 与自定义用例的写法保持一致；不再使用 {xxx_command} 这类整条命令占位符，
  * 用户编辑步骤时能看到并调整命令里每一项参数。
+ * 输出目录 / NITO 目录 / 跳帧数 / 写帧数使用默认值直接写在命令中，不再提供公共参数配置。
  */
 const PRESET_COMMAND_TEMPLATES = {
-  lighting: './nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s -f {image_path} --skipFrames {skip_frames} --writeFrames {write_frames} -Z',
-  yuv: './nvsipl_camera -c {config} -m "{mask}"{yuv_channel_args} -s --nito {nito_path} -f {image_path} --skipFrames {skip_frames} --writeFrames {write_frames} -Z',
-  readout: './nvsipl_camera -c {config} -m "{mask}" -R -1 -2 -s -Z --nito {nito_path}',
+  lighting: `./nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s -f ${DEFAULT_IMAGE_PATH} --skipFrames ${DEFAULT_SKIP_FRAMES} --writeFrames ${DEFAULT_WRITE_FRAMES}`,
+  yuv: `./nvsipl_camera -c {config} -m "{mask}" -1 -2 -s --nito ${DEFAULT_NITO_PATH} -f ${DEFAULT_IMAGE_PATH} --skipFrames ${DEFAULT_SKIP_FRAMES} --writeFrames ${DEFAULT_WRITE_FRAMES}`,
+  readout: `./nvsipl_camera -c {config} -m "{mask}" -R -1 -2 -s  --nito ${DEFAULT_NITO_PATH}`,
   intrinsic: './nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -e -r 4',
-  th: './nvsipl_camera -c {config} -m "{mask}" -R -1 -2 -s -Z --nito {nito_path}',
-  dl_el: './nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s -Z',
+  dl_el: './nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s ',
 } as const
 
 /**
@@ -287,7 +250,6 @@ const LEGACY_COMMAND_PLACEHOLDERS: Record<string, string> = {
   '{yuv_command}': PRESET_COMMAND_TEMPLATES.yuv,
   '{readout_command}': PRESET_COMMAND_TEMPLATES.readout,
   '{intrinsic_command}': PRESET_COMMAND_TEMPLATES.intrinsic,
-  '{th_command}': PRESET_COMMAND_TEMPLATES.th,
 }
 
 /**
@@ -335,7 +297,7 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
   lighting: {
     test_type: TEST_TYPE_LIGHTING,
     description: '验证 group{group} linkindex{link_index}: {module} 的 raw 图生成情况',
-    prerequisites: '1、{module_text}\n2、板端已上电，驱动已加载',
+    prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.lighting}`,
       '①、-m 指定模组位置',
@@ -343,18 +305,17 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
       '③、-f 指定输出目录',
       '④、--skipFrames 跳过帧数',
       '⑤、--writeFrames 写帧数',
-      '2、输入gc {sensorid}',
     ].join('\n'),
     expected:
-      '1、执行命令无报错，可生成.raw文件\n2、raw可正常查看，无异常{expected_fps}',
+      '1、执行命令无报错，可生成.raw文件\n2、raw可正常查看，无异常',
     priority: 'P1',
     per_camera: true,
   },
   yuv: {
     test_type: TEST_TYPE_YUV,
     description:
-      '验证 group{group} linkindex{link_index}: {module} 的 YUV（{yuv_channel_text}）出图情况',
-    prerequisites: '1、{module_text}\n2、板端已上电，驱动已加载',
+      '验证 group{group} linkindex{link_index}: {module} 的 YUV 出图情况',
+    prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.yuv}`,
       '①、-m 指定模组位置',
@@ -364,14 +325,14 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
       '2、输入gc {sensorid}',
     ].join('\n'),
     expected:
-      '1、执行命令无报错，可生成.yuv文件\n2、yuv图{resolution_text}可正常查看，无异常{expected_fps}',
+      '1、执行命令无报错，可生成.yuv文件\n2、yuv图可正常查看，无异常',
     priority: 'P1',
     per_camera: true,
   },
   ro: {
     test_type: TEST_TYPE_RO,
     description: '验证 group{group} linkindex{link_index}: {module} 的 ro 读取情况',
-    prerequisites: '1、{module_text}\n2、板端已上电，驱动已加载',
+    prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.readout}`,
       '①、-m 指定模组位置',
@@ -381,31 +342,14 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
       '3、输入 ro',
     ].join('\n'),
     expected:
-      '1、执行命令无报错，输入gc后帧率正常\n2、ro可正常读取readout信息，无异常{expected_fps}',
-    priority: 'P1',
-    per_camera: true,
-  },
-  al: {
-    test_type: TEST_TYPE_AL,
-    description: '验证 group{group} linkindex{link_index}: {module} 的 al 读取情况',
-    prerequisites: '1、{module_text}\n2、板端已上电，驱动已加载',
-    steps: [
-      `1、输入命令：${PRESET_COMMAND_TEMPLATES.readout}`,
-      '①、-m 指定模组位置',
-      '②、-c 指定平台配置',
-      '③、--nito 指定NITO目录',
-      '2、输入gc {sensorid}',
-      '3、输入 al',
-    ].join('\n'),
-    expected:
-      '1、执行命令无报错，输入gc后帧率正常\n2、al可正常读取有效像素信息{al_pixels}，无异常{expected_fps}',
+      '1、执行命令无报错，输入gc后帧率正常\n2、ro可正常读取readout信息，无异常',
     priority: 'P1',
     per_camera: true,
   },
   intrinsic: {
     test_type: TEST_TYPE_INTRINSIC,
     description: '验证 group{group} linkindex{link_index}: {module} 的内参读取情况',
-    prerequisites: '1、{module_text}\n2、板端已上电，驱动已加载',
+    prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.intrinsic}`,
       '①、-m 指定模组位置',
@@ -417,29 +361,11 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
     priority: 'P1',
     per_camera: true,
   },
-  th: {
-    test_type: TEST_TYPE_TH,
-    description:
-      '验证 group{group} linkindex{link_index}: {module} 的 th（温度直方图）读取情况',
-    prerequisites: '1、{module_text}\n2、板端已上电，驱动已加载',
-    steps: [
-      `1、输入命令：${PRESET_COMMAND_TEMPLATES.th}`,
-      '①、-m 指定模组位置',
-      '②、-c 指定平台配置',
-      '③、--nito 指定NITO目录',
-      '2、输入gc {sensorid}',
-      '3、输入 th',
-    ].join('\n'),
-    expected:
-      '1、执行命令无报错，输入gc后帧率正常\n2、th可正常读取温度直方图信息，无异常{expected_fps}',
-    priority: 'P1',
-    per_camera: true,
-  },
   dl_el: {
     test_type: TEST_TYPE_DL_EL,
     description:
       '验证 group{group} linkindex{link_index}: {module} 的dl el 热插拔测试情况',
-    prerequisites: '1、{module_text}\n2、板端已上电，驱动已加载',
+    prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.dl_el}`,
       '2、输入gc {sensorid}',
@@ -493,17 +419,13 @@ function buildPresetCases(
     if (row.enabled !== false) enabledRows.push({ row, index })
   })
 
-  /** th 仅对勾选了「支持 th」的 sensor 型号生成 */
-  const supportsPreset = (key: PresetCaseKey, row: PlatformTopologyRow) =>
-    key !== 'th' || isThTestSensor(row.sensor, options)
-
   const pushCase = (
     key: PresetCaseKey,
     template: PresetCaseDefault,
     row: PlatformTopologyRow,
     index: number,
   ) => {
-    const context = buildCaseTemplateContext(platform, row, options, sensors, groupCount)
+    const context = buildCaseTemplateContext(platform, row, sensors, groupCount)
     cases.push({
       key: `${key}-${row.group_index}-${row.link_index}-${index}`,
       group: row.group,
@@ -525,17 +447,16 @@ function buildPresetCases(
       if (!selection[key] || closedPresets.includes(key)) return
       const template = resolvePresetCaseTemplate(key, options.preset_cases)
       if (template.per_camera === false) return
-      if (!supportsPreset(key, row)) return
       pushCase(key, template, row, index)
     })
   })
 
-  // 「仅生成一条」的预设：使用第一台满足条件的已启用相机
+  // 「仅生成一条」的预设：使用第一台已启用相机
   PRESET_CASE_KEYS.forEach((key) => {
     if (!selection[key] || closedPresets.includes(key)) return
     const template = resolvePresetCaseTemplate(key, options.preset_cases)
     if (template.per_camera !== false) return
-    const target = enabledRows.find(({ row }) => supportsPreset(key, row))
+    const target = enabledRows[0]
     if (target) pushCase(key, template, target.row, target.index)
   })
 
@@ -572,7 +493,6 @@ export const CASE_TEMPLATE_PLACEHOLDERS: Array<{ key: string; label: string }> =
   { key: 'sensorid', label: 'Sensor ID（gc 使用的编号）' },
   { key: 'group', label: 'Group 字母（A/B/C…）' },
   { key: 'group_index', label: 'Group 下标（从 0 开始）' },
-  { key: 'group_mask', label: 'Group 使能掩码' },
   { key: 'link_index', label: 'linkIndex' },
   { key: 'module', label: '模组型号' },
   { key: 'sensor', label: 'Sensor 型号' },
@@ -582,22 +502,10 @@ export const CASE_TEMPLATE_PLACEHOLDERS: Array<{ key: string; label: string }> =
   { key: 'csi_port', label: 'CSI Port' },
   { key: 'phy_mode', label: 'PHY 模式' },
   { key: 'deserializer', label: '解串器型号' },
-  { key: 'mask_bit', label: '掩码位（如 0x1）' },
   { key: 'resolution', label: 'sensor 分辨率（如 1920x1536）' },
   { key: 'width', label: 'sensor 宽度' },
   { key: 'height', label: 'sensor 高度' },
   { key: 'fps', label: 'sensor 帧率' },
-  { key: 'image_path', label: '-f 输出目录' },
-  { key: 'nito_path', label: '--nito 目录' },
-  { key: 'skip_frames', label: '--skipFrames' },
-  { key: 'write_frames', label: '--writeFrames' },
-  { key: 'yuv_channels', label: '启用的 YUV 通道（如 0,1）' },
-  { key: 'yuv_channel_text', label: 'YUV 通道文本（如 ISP0、ISP1）' },
-  { key: 'yuv_channel_args', label: '关闭 YUV 通道的参数（如 -1 -2）' },
-  { key: 'module_text', label: '「模组 xxx 已正确连接」文本' },
-  { key: 'resolution_text', label: '分辨率文本（如（1920x1536）；YUV 可带像素格式，如（1920x1080, uyvy））' },
-  { key: 'al_pixels', label: 'al 有效像素文本' },
-  { key: 'expected_fps', label: '帧率预期行（无配置时为空）' },
 ]
 
 /** 占位符替换上下文，key 为小写占位符名 */
@@ -610,7 +518,6 @@ const TEMPLATE_PLACEHOLDER_PATTERN = /\{([a-zA-Z_][a-zA-Z0-9_]*)\}/g
 export function buildCaseTemplateContext(
   platform: PlatformConfig,
   row: PlatformTopologyRow,
-  options: FunctionalTestOptions,
   sensors?: SensorConfig[],
   groupCount = platformMaskGroupCount(platform),
 ): CaseTemplateContext {
@@ -618,13 +525,6 @@ export function buildCaseTemplateContext(
   const size = sensorResolutionSize(sensorConfig)
   const fps = sensorFps(sensorConfig)
   const sensorId = row.sensor_id ?? row.link_index
-  const channels = options.yuv_channels ?? [0]
-  // 前面带一个空格：模板里写作 "{mask}"{yuv_channel_args} -s，通道参数为空时
-  // 不会留下多余空格或与后面的 -s 粘连
-  const channelArgs = buildYuvChannelArgs(channels)
-  const channelText = channels.length > 0
-    ? channels.map((channel) => `ISP${channel}`).join('、')
-    : '未选择通道'
 
   return {
     config: platform.name,
@@ -632,7 +532,6 @@ export function buildCaseTemplateContext(
     mask: buildMask(row, groupCount),
     group: row.group,
     group_index: String(row.group_index),
-    group_mask: row.group_mask || '',
     link: String(row.link_index),
     link_index: String(row.link_index),
     module: row.module || '',
@@ -647,30 +546,14 @@ export function buildCaseTemplateContext(
     phy: row.phy_mode || '',
     phy_mode: row.phy_mode || '',
     deserializer: row.deserializer || '',
-    mask_bit: row.mask_bit || '',
     resolution: size ? `${size.width}x${size.height}` : '',
     width: size ? String(size.width) : '',
     height: size ? String(size.height) : '',
     fps: fps === null ? '' : String(fps),
-    image_path: options.image_path || '',
-    nito_path: options.nito_path || '',
-    nito: options.nito_path || '',
-    skip_frames: String(Math.max(0, Math.floor(options.skip_frames ?? 0))),
-    write_frames: String(Math.max(0, Math.floor(options.write_frames ?? 0))),
-    yuv_channels: channels.join(','),
-    yuv_channel_text: channelText,
-    yuv_channel_args: channelArgs ? ` ${channelArgs}` : '',
-    lighting_command: buildLightingCommand(platform.name, row, options, groupCount),
-    yuv_command: buildYuvCommand(platform.name, row, options, groupCount),
-    readout_command: buildReadoutCommand(platform.name, row, options, groupCount),
+    lighting_command: buildLightingCommand(platform.name, row, groupCount),
+    yuv_command: buildYuvCommand(platform.name, row, groupCount),
+    readout_command: buildReadoutCommand(platform.name, row, groupCount),
     intrinsic_command: buildIntrinsicCommand(platform.name, row, groupCount),
-    th_command: buildThCommand(platform.name, row, options, groupCount),
-    module_text: row.module ? `模组 ${row.module} 已正确连接` : '模组已正确连接',
-    resolution_text: size ? `（${size.width}x${size.height}）` : '',
-    al_pixels: size
-      ? `（Vertical:${size.height}、horizontal:${size.width}）`
-      : '（Vertical、horizontal）',
-    expected_fps: fps === null ? '' : `\n3、帧率稳定在 ${fps}fps 左右`,
   }
 }
 
@@ -712,7 +595,7 @@ function buildCustomCases(
     rowIndex: number,
     global: boolean,
   ) => {
-    const context = buildCaseTemplateContext(platform, row, options, sensors, groupCount)
+    const context = buildCaseTemplateContext(platform, row, sensors, groupCount)
     const testType = (template.test_type || '').trim() || TEST_TYPE_CUSTOM
     cases.push({
       key: global

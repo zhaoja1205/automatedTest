@@ -27,7 +27,6 @@ import type {
 } from '../../types/casegen'
 import {
   DEFAULT_FAULT_TEST_OPTIONS,
-  DEFAULT_FUNCTIONAL_TEST_OPTIONS,
   FAULT_CATALOGS,
   TEST_TYPE_FAULT,
   defaultFaultTabOptions,
@@ -124,6 +123,7 @@ export const FAULT_CASE_PLACEHOLDERS: Array<{ key: string; label: string }> = [
   { key: 'sensor_addr', label: 'Sensor I2C 地址（-a）' },
   { key: 'observe_command', label: '观察故障用的指令（如 df）' },
   { key: 'requirement_id', label: '需求ID' },
+  { key: 'nito_path', label: '--nito 目录' },
   ...CASE_TEMPLATE_PLACEHOLDERS,
 ]
 
@@ -393,7 +393,6 @@ export function buildFaultTemplateContext(
   const base = buildCaseTemplateContext(
     platform,
     row,
-    { ...DEFAULT_FUNCTIONAL_TEST_OPTIONS, nito_path: options.nito_path },
     sensors,
     groupCount,
   )

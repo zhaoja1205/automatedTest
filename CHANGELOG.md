@@ -7,6 +7,28 @@
 
 ---
 
+## [未发布] — 2026-12-17 — 功能测试移除公共参数配置与对应占位符
+
+### 移除 — 功能测试不再提供公共参数配置
+
+- **`frontend/src/components/casegen/FunctionalGenStep.tsx`** — 删除「公共参数」区域的 `-f 输出目录`、`--skipFrames`、`--writeFrames`、`--nito NITO 目录` 输入框；自定义用例默认步骤直接写出 `./picture/`、`10`、`1` 等默认值
+- **`frontend/src/types/casegen.ts`** — 删除 `RawLightingOptions`、`DEFAULT_RAW_LIGHTING_OPTIONS` 与 `FunctionalTestOptions` 中的 `image_path` / `skip_frames` / `write_frames` / `nito_path` 字段
+- **`frontend/src/utils/casegen/functionalCases.ts`** — 删除 `{image_path}`、`{nito_path}`、`{skip_frames}`、`{write_frames}` 占位符与上下文字段；预设命令模板及命令构造函数直接使用默认值（`./picture/`、`./nito/`、`10`、`1`）
+- **`frontend/src/utils/casegen/faultCases.ts`** — 移除构建基础上下文时对已删除 `nito_path` 字段的依赖；故障测试保留自身「`{nito_path}`」占位符
+- **`docs/user-guide.html`** / **`scripts/user_manual_content.py`** — 同步删除占位符说明中的 `{image_path}` / `{nito_path}` / `{skip_frames}` / `{write_frames}` 条目
+
+### 移除 — 再移除 al 有效像素 / 帧率预期 / YUV 通道占位符与通道配置
+
+- **`frontend/src/utils/casegen/functionalCases.ts`** — 删除 `{al_pixels}`、`{expected_fps}`、`{yuv_channel_text}`、`{yuv_channel_args}`、`{yuv_channels}` 占位符及其上下文字段；预设模板中的对应文本改为固定文案，YUV 命令固定使用 `-1 -2`（启用 ISP0、关闭 ISP1/2）；`buildCaseTemplateContext` 移除不再使用的 `options` 参数
+- **`frontend/src/components/casegen/FunctionalGenStep.tsx`** — 移除 YUV 标签页中的「YUV 输出通道」勾选区域与相关说明，YUV 预设描述改为固定的 ISP0 输出说明
+- **`frontend/src/types/casegen.ts`** — 删除 `YUV_CHANNELS` / `YuvChannel` 及 `FunctionalTestOptions.yuv_channels`
+- **`frontend/src/pages/casegen/CaseGenPage.tsx`** — 删除生成前的 YUV 通道校验与旧草稿的 `yuv_channels` 回退逻辑
+- **`frontend/src/utils/casegen/functionalCases.ts`** — 删除 `{module_text}`、`{resolution_text}`、`{group_mask}`、`{mask_bit}` 占位符及其上下文字段；预设前置条件统一改为「模组 {module} 已正确连接」，YUV 预期结果改为固定文案
+- **`frontend/src/types/casegen.ts`** / **`frontend/src/utils/casegen/functionalCases.ts`** / **`frontend/src/components/casegen/FunctionalGenStep.tsx`** / **`frontend/src/pages/casegen/CaseGenPage.tsx`** — 删除 al 测试与 th 测试两个内置预设模板：移除 `PRESET_CASE_KEYS` 中的 `al` / `th`、`TEST_TYPE_AL` / `TEST_TYPE_TH`、`FunctionalTestSelection` 的 `al` / `th`、`FunctionalTestOptions.th_sensors`、`isThTestSensor`、`buildThCommand`、`{th_command}` 及 th 型号选择面板与生成前校验；`CasePreviewStep` 测试类型颜色映射同步移除 `al测试` / `th测试`
+- **`docs/user-guide.html`** / **`scripts/user_manual_content.py`** — 预设数量由 7 个改为 5 个，删除 al / th 预设说明
+
+---
+
 ## [未发布] — 2026-12-17 — 说明书页面记住选中页签与滚动位置
 
 ### 新增 — 说明书页签与滚动位置保存到 sessionStorage

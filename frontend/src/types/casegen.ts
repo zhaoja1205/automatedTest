@@ -162,26 +162,6 @@ export interface SensorConfigParseResult {
 export const DEFAULT_SENSOR_CONFIG_PATH =
   '/home/tstj/project/nvidia/Qnx_Standard_7.2.4.0/drive-qnx/samples/nvmedia/nvsipl/query/database/predev_mixgroup/imx623.json'
 
-/** raw图用例生成参数 */
-export interface RawLightingOptions {
-  /** -f 输出目录 */
-  image_path: string
-  /** --skipFrames */
-  skip_frames: number
-  /** --writeFrames */
-  write_frames: number
-}
-
-export const DEFAULT_RAW_LIGHTING_OPTIONS: RawLightingOptions = {
-  image_path: './picture/',
-  skip_frames: 10,
-  write_frames: 1,
-}
-
-/** YUV 可输出的 ISP 通道 */
-export const YUV_CHANNELS = [0, 1, 2] as const
-export type YuvChannel = (typeof YUV_CHANNELS)[number]
-
 /**
  * 自定义测试用例模板。
  *
@@ -220,9 +200,7 @@ export const PRESET_CASE_KEYS = [
   'lighting',
   'yuv',
   'ro',
-  'al',
   'intrinsic',
-  'th',
   'dl_el',
 ] as const
 
@@ -253,19 +231,13 @@ export interface PresetCaseEdit {
 /** 内置预设用例的编辑内容，按预设 key 保存；未编辑的 key 使用默认模板 */
 export type PresetCaseEdits = Partial<Record<PresetCaseKey, PresetCaseEdit>>
 
-/** 功能测试参数：raw图（.raw）与 YUV 图（.yuv）共用输出参数，YUV 额外需要 NITO 目录与输出通道 */
-export interface FunctionalTestOptions extends RawLightingOptions {
-  /** --nito NITO 文件目录（生成 YUV 图时使用） */
-  nito_path: string
-  /** 启用的 YUV 输出通道（0/1/2），未选中的通道会用 -0/-1/-2 关闭 */
-  yuv_channels: YuvChannel[]
-  /**
-   * 支持 th（温度直方图）测试的 sensor 型号。
-   *
-   * 部分 sensor 不支持 th 功能，因此需要手动勾选；只有平台拓扑中 sensor
-   * 名称与列表中某一项匹配的相机才会生成 th 用例。
-   */
-  th_sensors: string[]
+/**
+ * 功能测试参数。
+ *
+ * -f 输出目录、--skipFrames、--writeFrames、--nito 目录不再作为公共参数配置，
+ * 默认值直接写在预设 / 自定义用例的命令模板中，可在标签页内直接编辑。
+ */
+export interface FunctionalTestOptions {
   /** 自定义测试用例模板（支持 {config} / {mask} / {sensorid} 等占位符） */
   custom_cases: CustomCaseTemplate[]
   /** 内置预设用例的编辑内容（未填写的预设使用默认模板） */
@@ -280,10 +252,6 @@ export interface FunctionalTestOptions extends RawLightingOptions {
 }
 
 export const DEFAULT_FUNCTIONAL_TEST_OPTIONS: FunctionalTestOptions = {
-  ...DEFAULT_RAW_LIGHTING_OPTIONS,
-  nito_path: './nito/',
-  yuv_channels: [0],
-  th_sensors: [],
   custom_cases: [],
   preset_cases: {},
   closed_presets: [],
@@ -297,12 +265,8 @@ export interface FunctionalTestSelection {
   yuv: boolean
   /** ro 读取测试（起流后读取 readout 信息） */
   ro: boolean
-  /** al 读取测试（起流后读取有效像素信息） */
-  al: boolean
   /** 内参读取测试（通过 -e 读取模组内参/寄存器并校验 CRC） */
   intrinsic: boolean
-  /** th 温度直方图测试（仅对勾选的 sensor 型号生成） */
-  th: boolean
   /** dl el 热插拔测试（输入 dl 关闭链路、输入 el 恢复链路，验证帧率降为 0 后恢复） */
   dl_el: boolean
   /** 压力测试（反复起流，组合与次数在压力测试步骤中配置） */
@@ -315,9 +279,7 @@ export const DEFAULT_FUNCTIONAL_TEST_SELECTION: FunctionalTestSelection = {
   lighting: true,
   yuv: true,
   ro: true,
-  al: true,
   intrinsic: true,
-  th: false,
   dl_el: true,
   stress: false,
   stability: false,
@@ -327,9 +289,7 @@ export const DEFAULT_FUNCTIONAL_TEST_SELECTION: FunctionalTestSelection = {
 export const TEST_TYPE_LIGHTING = 'raw图'
 export const TEST_TYPE_YUV = 'YUV图'
 export const TEST_TYPE_RO = 'ro测试'
-export const TEST_TYPE_AL = 'al测试'
 export const TEST_TYPE_INTRINSIC = '内参测试'
-export const TEST_TYPE_TH = 'th测试'
 export const TEST_TYPE_DL_EL = 'dl el测试'
 export const TEST_TYPE_CUSTOM = '自定义测试'
 export const TEST_TYPE_STRESS = '压力测试'
@@ -521,8 +481,8 @@ export interface FaultTabInstance {
  *
  * - 故障相关：``{fault_no}``、``{error_code}``、``{script}``、
  *   ``{i2c_bus}``、``{sensor_addr}``、``{observe_command}``、``{requirement_id}``
- * - 相机相关：``{config}``、``{mask}``、``{sensorid}``、``{module}``、
- *   ``{nito_path}`` 等（见 ``CASE_TEMPLATE_PLACEHOLDERS``）
+ * - 相机相关：``{config}``、``{mask}``、``{sensorid}``、``{module}`` 等
+ *   （见 ``CASE_TEMPLATE_PLACEHOLDERS``，以及故障测试的 ``{nito_path}``）
  */
 export interface FaultCaseTemplate {
   /** 用例描述，默认「第{fault_no}号故障验证」 */

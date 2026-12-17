@@ -43,7 +43,6 @@ import {
   generateStabilityCases,
   generateStressCases,
   isCustomCaseTemplateUsable,
-  isThTestSensor,
   topologyRowKey,
   upgradeLegacyPresetCaseEdits,
 } from '../../utils/casegen/functionalCases'
@@ -160,23 +159,15 @@ export default function CaseGenPage() {
     }
   }, [])
 
-  /** 从草稿/自动保存中恢复功能测试参数（兼容旧草稿的 lightingOptions） */
+  /** 从草稿/自动保存中恢复功能测试参数 */
   const restoreFunctionalOptions = useCallback((data: AutoSaveData) => {
     if (data.functionalOptions) {
       setFunctionalOptions({
         ...DEFAULT_FUNCTIONAL_TEST_OPTIONS,
         ...data.functionalOptions,
-        // 旧草稿没有 yuv_channels 字段，回退为默认通道 0
-        yuv_channels:
-          data.functionalOptions.yuv_channels ?? DEFAULT_FUNCTIONAL_TEST_OPTIONS.yuv_channels,
-        // 旧草稿没有 th_sensors 字段，回退为空（不生成 th 用例）
-        th_sensors:
-          data.functionalOptions.th_sensors ?? DEFAULT_FUNCTIONAL_TEST_OPTIONS.th_sensors,
         // 旧草稿的预设模板可能残留 {xxx_command} 整条命令占位符，恢复时升级
         preset_cases: upgradeLegacyPresetCaseEdits(data.functionalOptions.preset_cases),
       })
-    } else if (data.lightingOptions) {
-      setFunctionalOptions({ ...DEFAULT_FUNCTIONAL_TEST_OPTIONS, ...data.lightingOptions })
     }
     if (data.testSelection) {
       // 旧草稿只有 roAl 字段，兼容为 ro / al 分别勾选
@@ -187,7 +178,6 @@ export default function CaseGenPage() {
         ...DEFAULT_FUNCTIONAL_TEST_SELECTION,
         ...data.testSelection,
         ro: data.testSelection.ro ?? legacy.roAl ?? false,
-        al: data.testSelection.al ?? legacy.roAl ?? false,
         // 旧草稿没有内参读取开关，回退为默认值
         intrinsic:
           data.testSelection.intrinsic ?? DEFAULT_FUNCTIONAL_TEST_SELECTION.intrinsic,
@@ -356,7 +346,7 @@ export default function CaseGenPage() {
     // 已关闭的预设标签不参与生成，即使其启用状态仍保留
     const closedPresets = functionalOptions.closed_presets ?? []
     const activeFunctionalTypes = (
-      ['lighting', 'yuv', 'ro', 'al', 'intrinsic', 'th', 'dl_el'] as const
+      ['lighting', 'yuv', 'ro', 'intrinsic', 'dl_el'] as const
     ).filter((key) => testSelection[key] && !closedPresets.includes(key))
     const hasFunctionalTypes = activeFunctionalTypes.length > 0 || hasCustomCases
     // 未启用的相机不参与压力 / 稳定性用例，因此组合中至少要有 1 台已启用相机
@@ -402,26 +392,6 @@ export default function CaseGenPage() {
     if (testSelection.stability && validStabilityCombinations.length === 0) {
       message.warning('请为稳定性测试至少配置一条包含相机的组合')
       return
-    }
-    if (
-      activeFunctionalTypes.includes('yuv') &&
-      (functionalOptions.yuv_channels ?? []).length === 0
-    ) {
-      message.warning('请至少选择一个 YUV 输出通道')
-      return
-    }
-    if (activeFunctionalTypes.includes('th')) {
-      if ((functionalOptions.th_sensors ?? []).length === 0) {
-        message.warning('请选择支持 th（温度直方图）测试的 sensor 型号')
-        return
-      }
-      const thCameraCount = selectedPlatformConfig.topology.filter(
-        (row) => row.enabled !== false && isThTestSensor(row.sensor, functionalOptions),
-      ).length
-      if (thCameraCount === 0) {
-        message.warning('所选 sensor 型号在平台拓扑中没有对应相机，不会生成 th 用例')
-        return
-      }
     }
     const functionalCases = generateFunctionalCases({
       platform: selectedPlatformConfig,
