@@ -458,9 +458,7 @@ li code {
           <tr><th>选项</th><th>作用</th></tr>
           <tr><td class="field-name">nito_override</td><td class="field-desc">启用后替换命令中 <code>--nito /path</code> 的路径为配置值。用于统一指定 nito 库位置。</td></tr>
           <tr><td class="field-name">image_storage</td><td class="field-desc">启用后替换命令中 <code>-f /path/</code> 参数为配置的存储目录。用于统一拍照文件存储位置。</td></tr>
-          <tr><td class="field-name">cam_rotate_cfg</td><td class="field-desc">启用后覆盖用例中 <code>export CAM_ROTATE_CFG_PATH=...</code> 的值。用于指定板端翻转配置文件的实际路径。</td></tr>
         </table>
-        <div class="note">Camera 翻转配置文件需人工推送到板端（使用「推送文件」功能），此处仅配置环境变量覆盖路径。</div>
       </div>
     </div>
 
@@ -624,7 +622,7 @@ MANUAL_CONFIRM 检查屏幕是否有显示异常</div>
           <li>打开持久 PTY Shell → cd 到工作目录</li>
           <li>第一次拍照：命令中 <code>-f /storage/zja/</code> 自动补充为 <code>-f /storage/zja/default</code></li>
           <li>按步骤发送显式交互命令（如 gc）触发出帧 → 等待 writeFrames 完成自动退出；未写 gc 时不会自动注入</li>
-          <li>执行 export（若工作区配置了 cam_rotate_cfg 覆盖，使用配置值）</li>
+          <li>执行 export</li>
           <li>第二次拍照：<code>-f /storage/zja/rotate</code>（自动区分文件名）</li>
           <li>关闭 PTY，合并两次输出进行判定</li>
         </ol>

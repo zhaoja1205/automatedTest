@@ -156,16 +156,6 @@ export default function WorkspaceConfigPage() {
                     </Form.Item>
                   ) : null}
                 </Form.Item>
-                <Form.Item name="cam_rotate_cfg_enabled" valuePropName="checked" style={{ marginBottom: 4 }}>
-                  <Checkbox>启用 Camera 翻转配置</Checkbox>
-                </Form.Item>
-                <Form.Item noStyle shouldUpdate={(prev, cur) => prev.cam_rotate_cfg_enabled !== cur.cam_rotate_cfg_enabled}>
-                  {({ getFieldValue }) => getFieldValue('cam_rotate_cfg_enabled') ? (
-                    <Form.Item name="cam_rotate_cfg_path" style={{ marginBottom: 8 }}>
-                      <Input placeholder="板端翻转配置文件路径" />
-                    </Form.Item>
-                  ) : null}
-                </Form.Item>
               </>
             ),
           },

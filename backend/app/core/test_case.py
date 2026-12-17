@@ -198,8 +198,6 @@ class WorkspaceConfig(BaseModel):
     image_storage_enabled: bool = False
     image_download_path: str = ""
     image_download_enabled: bool = False
-    cam_rotate_cfg_path: str = ""
-    cam_rotate_cfg_enabled: bool = False
     # 下载结果时「备注」列的日志呈现方式：image=终端图片 / text=日志文字
     log_remark_mode: str = "image"           # image / text
     log_image_render_width: int = 400        # 图片渲染分辨率宽度（px）

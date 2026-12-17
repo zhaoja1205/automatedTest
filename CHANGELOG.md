@@ -7,6 +7,35 @@
 
 ---
 
+## [未发布] — 2026-12-17 — 说明书页面记住选中页签与滚动位置
+
+### 新增 — 说明书页签与滚动位置保存到 sessionStorage
+
+- **`frontend/src/pages/ManualPage.tsx`** — Tabs 改为受控：选中的条目页签与各页签在内容区（`.page-content`）的纵向滚动位置写入 sessionStorage（key 带 `sessionId`，与当前标签页会话同生命周期，新标签页不沿用旧状态）；切换页面后重新进入、刷新页面或 `pagehide` 时保存，重新挂载后等布局完成再用两层 `requestAnimationFrame` 恢复（内容高度尚在变化时逐帧重试，最多 8 帧），切换页签时先记录当前页签滚动位置、再恢复目标页签上次位置（未记录过的页签回到顶部）；恢复期间屏蔽滚动写回，避免布局未稳定时被截断的位置覆盖记录；滚动位置先缓存在 ref 中，卸载时若页面内容已被下一个路由替换（`isConnected` 为 false）则写回缓存值而非被浏览器截断的实时 `scrollTop`，防止切到较短页面时把记录覆盖成 0；读取时校验页签 key 与数值，数据损坏回退默认值
+
+---
+
+## [未发布] — 2026-12-17 — 删除工作区配置「Camera 翻转配置」
+
+### 移除 — 工作区配置不再提供 Camera 翻转配置文件路径覆盖
+
+- **`frontend/src/pages/WorkspaceConfigPage.tsx`** — 「路径覆盖配置」删除「启用 Camera 翻转配置」开关与「板端翻转配置文件路径」输入框
+- **`frontend/src/types/index.ts`** / **`backend/app/core/test_case.py`** — `WorkspaceConfig` 删除 `cam_rotate_cfg_enabled` / `cam_rotate_cfg_path` 字段；已保存的旧配置文件中残留的这两个字段在读取时被忽略
+- **`backend/app/core/executor_adapter.py`** — 删除步骤执行与命令预览中对 `export CAM_ROTATE_CFG_PATH=...` 的覆盖改写，命令按用例步骤原样下发
+- **`frontend/src/components/manual/WorkspaceConfigManual.tsx`** — 说明书「工作区配置 → 路径覆盖配置」删除 Camera 翻转配置条目与提示
+- **`docs/user-guide.html`** / **`docs/DETAILED_DESIGN.md`** — 同步删除 Camera 翻转配置的工作区配置说明与字段表条目
+
+---
+
+## [未发布] — 2026-12-17 — 说明书新增「工作区配置」条目
+
+### 新增 — 说明书页面补充工作区配置说明
+
+- **`frontend/src/components/manual/WorkspaceConfigManual.tsx`** — 新增说明书条目：说明工作区配置的入口与生效方式（保存到浏览器本地并同步后端、执行开始时取配置快照、下载时读取最新配置），逐项解释基础信息、路径覆盖配置（Nito / Image 存储）、拍图下载配置、日志上限与日志归档、备注列日志格式（图片与文字两种模式及图片参数）、报告生成配置（BugList）、AI 判定配置，以及「单元测试配置」中复用的字段与注意事项
+- **`frontend/src/pages/ManualPage.tsx`** — 「软件测试 → 说明书」新增「工作区配置」页签，置于「热插拔自动化」之后
+
+---
+
 ## [未发布] — 2026-12-17 — 工作区配置日志归档目录
 
 ### 新增 — 执行时把完整日志另存到指定目录（`<Sheet>/<用例编号>/`）

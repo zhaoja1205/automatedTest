@@ -1649,15 +1649,6 @@ class ExecutorAdapter:
 
             if step.kind == "command":
                 command, notes, needs_tty = finalize(step.command, work_dir)
-                if (command.strip().startswith("export ")
-                        and "CAM_ROTATE_CFG_PATH" in command
-                        and getattr(self.workspace, "cam_rotate_cfg_enabled", False)
-                        and getattr(self.workspace, "cam_rotate_cfg_path", "")):
-                    command = (
-                        f"export CAM_ROTATE_CFG_PATH="
-                        f"{self.workspace.cam_rotate_cfg_path}"
-                    )
-                    notes.append("CAM_ROTATE_CFG_PATH 已按工作区配置覆盖")
                 if needs_tty:
                     injected = self._inject_capture_name(
                         command, capture_idx, ["default", "rotate"]
@@ -2489,15 +2480,6 @@ class ExecutorAdapter:
         shell_cmd = self._normalize_quotes(command)
         shell_cmd = self._apply_nito_override(shell_cmd)
         shell_cmd = self._apply_image_path_override(shell_cmd)
-
-        # CAM_ROTATE_CFG_PATH 环境变量按工作区配置覆盖
-        if shell_cmd.strip().startswith("export ") and "CAM_ROTATE_CFG_PATH" in shell_cmd:
-            if (self.workspace
-                    and getattr(self.workspace, "cam_rotate_cfg_enabled", False)
-                    and getattr(self.workspace, "cam_rotate_cfg_path", "")):
-                shell_cmd = (
-                    f"export CAM_ROTATE_CFG_PATH="
-                    f"{self.workspace.cam_rotate_cfg_path}")
 
         # 持久会话中 stdin 仍是 PTY；凭证已在终端建立时缓存过，
         # 这里只把 sudo 换成 sudo -n，避免每条命令都重复注入密码

@@ -327,8 +327,6 @@ ws://host:port/ws?session_id=<32位hex>
 | `image_storage_enabled` | bool | `False` | 图片存储开关 |
 | `image_download_path` | str | `""` | 图片下载路径 |
 | `image_download_enabled` | bool | `False` | 图片下载开关 |
-| `cam_rotate_cfg_path` | str | `""` | 相机旋转配置路径 |
-| `cam_rotate_cfg_enabled` | bool | `False` | 相机旋转配置开关 |
 | `log_remark_mode` | str | `"image"` | 备注列日志呈现方式：`image` / `text` |
 | `log_image_render_width` | int | `400` | 图片渲染分辨率宽度 |
 | `log_image_display_width` | int | `320` | 图片在 Excel 中的显示宽度 |
