@@ -386,7 +386,9 @@ ws://host:port/ws?session_id=<32位hex>
 2. 前置条件执行 → prerequisites 文本经 CommandParser 解析为命令序列
 3. 测试步骤执行 → test_steps 文本经 CommandParser/AI 解析为命令序列
    - 每条命令通过 SSH 下发
-   - 支持步骤间等待（wait_seconds）
+   - 支持步骤间等待（wait_seconds）：可被用户停止中断；被监听终端上的
+     前台程序（如未带 `-r` 的 nvsipl_camera）提前退出（含板端故障）时，
+     等待立即结束并回收退出码与剩余输出，启动即失败的步骤直接跳过等待
    - 支持工作目录追踪（cd / 进入调试目录）
    - 支持多终端（PTY 交互）
 4. 预期结果判定 → 仅使用 AI 判定（规则引擎已弃用）

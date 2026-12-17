@@ -234,6 +234,17 @@ class _TerminalStreamFilter:
 
 
 @dataclass
+class _StepWaitResult:
+    """「等待N秒」的结果：是否被前台程序提前结束、退出码与回收到的输出。"""
+
+    exited_early: bool = False
+    skipped: bool = False
+    exit_code: Optional[int] = None
+    output: str = ""
+    label: str = ""
+
+
+@dataclass
 class _YuvAnnotation:
     """预期结果中的一条 YUV 标注。index 为 None 时作用于所有 .yuv 文件。"""
 
@@ -668,28 +679,99 @@ class ExecutorAdapter:
             parts.append(f"{secs:g} 秒")
         return " ".join(parts)
 
-    async def _wait_step_delay(self, case: TestCase, step, prefix: str = ""):
-        """执行步骤命令后按「等待N秒」的时长等待（可被 Stop 中断）。
+    async def _wait_step_delay(self, case: TestCase, step, prefix: str = "",
+                               shell=None, shells=None,
+                               skip_if_ended: bool = False) -> "_StepWaitResult":
+        """执行步骤命令后按「等待N秒」的时长等待（可提前中断）。
 
-        等待期间按秒向进度条推送剩余时间，前端显示倒计时。
+        中断条件（任一满足即结束等待）：
+        - 用户点停止（``self._stop``）；
+        - 被监听的终端上前台程序已经结束（板端故障退出、程序自行跑完）：
+          再等下去没有意义，直接进入下一步骤。
+
+        传入 ``shell``（单终端）或 ``shells``（多终端）时，等待期间每 0.5 秒
+        检查一次这些终端的前台程序是否还在运行；程序结束时回收其退出码与
+        剩余输出，并把该终端标记为不可再交互，后续交互输入步骤会直接跳过。
+        ``skip_if_ended`` 表示本步骤启动的前台程序在等待前就已结束
+        （启动失败 / 启动窗口内退出），此时直接跳过等待。
+
+        返回 :class:`_StepWaitResult`，调用方负责把 ``output`` 记入执行日志。
         """
         seconds = float(getattr(step, "wait_seconds", 0.0) or 0.0)
         if seconds <= 0 or self._stop:
-            return
+            return _StepWaitResult()
+
+        watched = [s for s in (shells or []) if s is not None]
+        if shell is not None and shell not in watched:
+            watched.append(shell)
+
+        # 本步骤启动的前台程序在等待开始前就已结束：等待不再有意义，
+        # 直接跳过并提示，避免空等满配置时长。
+        if skip_if_ended:
+            await self.ws.send_log(
+                f"[{case.case_id}] {prefix}前台程序已结束，跳过步骤等待"
+                f"（{self._format_wait(seconds)}）", "warning")
+            return _StepWaitResult(skipped=True,
+                                   label=getattr(shell, "label", "") or "")
+
         await self.ws.send_log(
             f"[{case.case_id}] {prefix}等待 {self._format_wait(seconds)}"
             f"（步骤等待）...", "info")
         await self._begin_wait_progress(seconds)
         deadline = self._progress_wait_deadline
+        result = _StepWaitResult()
         while not self._stop:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
+                break
+            exited = next(
+                (s for s in watched if s.foreground_exited()), None)
+            if exited is not None:
+                result = await self._reclaim_foreground_output(exited)
                 break
             await asyncio.sleep(min(0.5, remaining))
         await self._clear_wait_progress()
         if self._stop:
             await self.ws.send_log(
                 f"[{case.case_id}] {prefix}步骤等待被用户停止", "warning")
+        elif result.exited_early:
+            code_text = (
+                f"（exit_code={result.exit_code}）"
+                if result.exit_code is not None else "")
+            await self.ws.send_log(
+                f"[{case.case_id}] {prefix}[{result.label}] 前台程序已结束"
+                f"{code_text}，提前结束步骤等待", "warning")
+        return result
+
+    async def _reclaim_foreground_output(self, shell) -> "_StepWaitResult":
+        """回收已结束前台程序的退出码与剩余输出，并标记该终端不可再交互。"""
+        label = getattr(shell, "label", "") or ""
+        was_follow = bool(getattr(shell, "foreground_follow", False))
+        exit_code: Optional[int] = None
+        output = ""
+        try:
+            exited, exit_code, output = await shell.wait_foreground_exit(
+                timeout=0.2)
+            # 兜底对齐终端状态：正常路径由 wait_foreground_exit 自己标记，
+            # 但缓冲区已有标记而 0.2 秒窗口没消费到时仍要保持一致，
+            # 否则后续交互输入还会发给已经不存在的程序。
+            if not exited or shell.pending_marker is not None:
+                if exit_code in (None, -1):
+                    exit_code = getattr(shell, "foreground_exit_code", None)
+                shell.mark_foreground_exited(exit_code)
+        except Exception:
+            exit_code, output = getattr(shell, "foreground_exit_code", None), ""
+            shell.mark_foreground_exited(exit_code)
+        if was_follow:
+            # 前台跟随命令已自行结束：终端恢复为普通 shell，后续命令可继续执行
+            shell.foreground_follow = False
+            shell.start_failed = False
+        return _StepWaitResult(
+            exited_early=True,
+            exit_code=exit_code,
+            output=output or "",
+            label=label,
+        )
 
     @staticmethod
     def _step_progress_message(prefix: str, index: int, total: int, command: str = "") -> str:
@@ -1806,6 +1888,33 @@ class ExecutorAdapter:
 
         capture_idx = 0
 
+        async def _apply_step_wait(step, label: str = "", shell=None,
+                                   skip_if_ended: bool = False):
+            """步骤后按「等待N秒」等待；板端前台程序提前结束时立即返回。
+
+            等待期间若有终端的前台程序（nvsipl_camera 等）已经退出——包括
+            板端故障导致的异常退出——不再空等满配置时长：回收其退出码与
+            剩余输出，后续交互输入步骤也会因 ``start_failed`` 直接跳过。
+            ``skip_if_ended`` 表示本步骤启动的前台程序在等待前就已结束。
+            """
+            nonlocal last_exit_code
+            result = await self._wait_step_delay(
+                case, step, shell=shell,
+                shells=self._pool_foreground_shells(pool),
+                skip_if_ended=skip_if_ended)
+            if not result.exited_early:
+                return result
+            if result.exit_code not in (None, 0):
+                last_exit_code = result.exit_code
+            if result.output:
+                await _record(result.label or label, result.output)
+            elif result.label:
+                await _record(
+                    result.label,
+                    f"----- [{result.label}] 前台程序已结束 "
+                    f"(exit_code={result.exit_code}) -----")
+            return result
+
         # 循环控制：repeat / repeat_stream 通过回跳 pc 实现，不复制步骤列表。
         # 计数器键为「循环指令自身的位置」，因此回跳后再次到达同一指令时可判断轮数。
         loop_rounds: dict = {}
@@ -1825,19 +1934,19 @@ class ExecutorAdapter:
                 if step.kind == "wait":
                     await self._send_progress(self._step_progress_message(
                         "正在等待", index, total))
-                    await self._wait_step_delay(case, step)
+                    await _apply_step_wait(step)
                     pc += 1
                     continue
 
                 if step.kind == "skip":
                     await _log(step.description, "info")
-                    await self._wait_step_delay(case, step)
+                    await _apply_step_wait(step)
                     pc += 1
                     continue
 
                 if step.kind == "manual":
                     await _log(f"需人工操作：{step.description}（已跳过自动执行）", "warning")
-                    await self._wait_step_delay(case, step)
+                    await _apply_step_wait(step)
                     pc += 1
                     continue
 
@@ -1848,7 +1957,7 @@ class ExecutorAdapter:
                     if not await _wait_foreground_exit(
                             shell, label, step, f"cd {step.command}"):
                         last_exit_code = -1
-                        await self._wait_step_delay(case, step)
+                        await _apply_step_wait(step, label, shell)
                         pc += 1
                         continue
                     exit_code, out = await shell.set_cwd(step.command)
@@ -1858,7 +1967,7 @@ class ExecutorAdapter:
                             f"[{label}] 切换工作目录失败: {step.command}", "warning")
                     else:
                         await _log(f"[{label}] 切换工作目录 -> {step.command}", "info")
-                    await self._wait_step_delay(case, step)
+                    await _apply_step_wait(step, label, shell)
                     pc += 1
                     continue
 
@@ -1867,7 +1976,7 @@ class ExecutorAdapter:
                     if not ok:
                         raise ManualConfirmFailed(
                             step.description, seq_outputs)
-                    await self._wait_step_delay(case, step)
+                    await _apply_step_wait(step, label)
                     pc += 1
                     continue
 
@@ -1936,7 +2045,9 @@ class ExecutorAdapter:
                     if not await _wait_foreground_exit(
                             shell, label, step, step.command):
                         last_exit_code = -1
-                        await self._wait_step_delay(case, step)
+                        # 命令未执行（终端被前台程序占用）：仍按步骤配置等待，
+                        # 期间前台程序若退出会提前结束等待。
+                        await _apply_step_wait(step, label, shell)
                         pc += 1
                         continue
                     shell_cmd = self._prepare_step_command(
@@ -1949,7 +2060,11 @@ class ExecutorAdapter:
                     last_cmd = shell_cmd
                     seq_outputs.append(f"$ [{label}] {shell_cmd}")
                     await _log(f"[{label}] 执行: {shell_cmd}", "info")
-                    await _record(label, f"$ {shell_cmd}")
+#                    await _record(label, f"$ {shell_cmd}")
+
+                    # 本步骤启动的前台程序是否在等待开始前就已结束
+                    # （启动失败 / 启动窗口内自行跑完）：此时不必再等配置时长。
+                    foreground_ended = False
 
                     if (bool(getattr(step, "force_follow", False))
                             or CommandParser.is_follow_command(step.command)):
@@ -1962,6 +2077,7 @@ class ExecutorAdapter:
                             # 启动窗口内就退出：命令不存在 / 权限不足，或
                             # 跟随条件很快结束（如日志文件不存在）。
                             shell.foreground_follow = False
+                            foreground_ended = True
                             if start_exit != 0:
                                 last_exit_code = start_exit
                             await _log(
@@ -1984,6 +2100,7 @@ class ExecutorAdapter:
                         if start_exit is not None:
                             # 程序在启动窗口内就已退出：命令不存在 / 无执行权限 /
                             # 路径写错等。后续交互输入已无意义，直接标记失败。
+                            foreground_ended = True
                             if start_exit != 0:
                                 last_exit_code = start_exit
                             elif last_exit_code == 0:
@@ -2011,7 +2128,10 @@ class ExecutorAdapter:
                                 f"[{label}] 命令返回码非0: exit_code={exit_code}",
                                 "warning")
 
-                    await self._wait_step_delay(case, step)
+                    # 前台程序已结束（启动失败/启动窗口内退出）时不再空等；
+                    # 仍在运行时等待期间一旦退出也会提前结束（见 _wait_step_delay）。
+                    await _apply_step_wait(
+                        step, label, shell, skip_if_ended=foreground_ended)
                     pc += 1
                     continue
 
@@ -2023,7 +2143,7 @@ class ExecutorAdapter:
                         await _log(
                             f"[{label}] 前台程序未在运行（已退出或启动失败），"
                             f"跳过交互输入: {step.command}", "warning")
-                        await self._wait_step_delay(case, step)
+                        await _apply_step_wait(step, label)
                         pc += 1
                         continue
                     if getattr(shell, "foreground_follow", False):
@@ -2032,7 +2152,7 @@ class ExecutorAdapter:
                         await _log(
                             f"[{label}] 前台跟随命令占用该终端，"
                             f"跳过交互输入: {step.command}", "warning")
-                        await self._wait_step_delay(case, step)
+                        await _apply_step_wait(step, label, shell)
                         pc += 1
                         continue
                     sub_cmds = [
@@ -2046,7 +2166,7 @@ class ExecutorAdapter:
                             "正在发送交互输入", index, total, sub_cmd))
                         await _log(f"[{label}] 发送: {sub_cmd}", "info")
                         seq_outputs.append(f"$ [{label}] {sub_cmd}")
-                        await _record(label, f"$ {sub_cmd}")
+#                        await _record(label, f"$ {sub_cmd}")
 
                         if sub_cmd.lower() == "q":
                             if not shell.busy and shell.pending_marker is None:
@@ -2124,7 +2244,7 @@ class ExecutorAdapter:
                                 if pending else None)
                             if exited:
                                 exit_code = int(exited.group(1))
-                                shell.mark_foreground_exited()
+                                shell.mark_foreground_exited(exit_code)
                                 if exit_code != 0:
                                     last_exit_code = exit_code
                                 await _record(label, out)
@@ -2146,7 +2266,7 @@ class ExecutorAdapter:
                             elif wait_for_output:
                                 await _log(
                                     f"[{label}] gc 后未检测到帧率输出", "warning")
-                    await self._wait_step_delay(case, step)
+                    await _apply_step_wait(step, label, shell)
                     pc += 1
                     continue
 
@@ -2179,6 +2299,25 @@ class ExecutorAdapter:
         terminal_log = "\n\n".join(blocks)
         seq_raw = "\n".join(seq_outputs)
         return seq_outputs, last_exit_code, last_cmd, terminal_log
+
+    @staticmethod
+    def _pool_foreground_shells(pool) -> list:
+        """列出当前仍在前台运行程序的终端（等待期间用于监听提前结束）。
+
+        只包含 ``busy`` 且有挂起退出码标记的会话：这些终端上的程序（如
+        nvsipl_camera）随时可能因板端故障退出，等待应立即结束。
+        """
+        shells = []
+        if pool is None:
+            return shells
+        for label in pool.labels():
+            shell = pool.get_existing(label)
+            if shell is None or not getattr(shell, "busy", False):
+                continue
+            if shell.pending_marker is None:
+                continue
+            shells.append(shell)
+        return shells
 
     @staticmethod
     def _pipeline_uses_grep(cmd: str) -> bool:

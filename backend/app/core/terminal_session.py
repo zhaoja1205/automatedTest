@@ -83,7 +83,12 @@ class PersistentShell:
         # 等），或运行中途意外退出。执行器据此跳过该终端后续的交互输入，
         # 不再逐个等满固定超时。
         self.start_failed = False
+        # 最近一次前台程序的退出码（程序尚未退出时为 None）
+        self.foreground_exit_code: Optional[int] = None
         self._pending_marker: Optional[str] = None
+        # launch() 发出命令时的缓冲区长度：判断前台程序是否退出时只看这之后的
+        # 输出，避免历史输出里残留的同名标记造成误判。
+        self._pending_marker_offset = 0
         # 板端 grep 是否支持 --line-buffered（None=未探测）
         self._grep_line_buffered: Optional[bool] = None
         self._counter = itertools.count(1)
@@ -100,7 +105,9 @@ class PersistentShell:
         self.eof = False
         self.busy = False
         self.start_failed = False
+        self.foreground_exit_code = None
         self._pending_marker = None
+        self._pending_marker_offset = 0
         self._grep_line_buffered = None
         self._buf = ""
         self._cursor = 0
@@ -184,11 +191,36 @@ class PersistentShell:
         """``launch()`` 已发出、尚未回收的退出码标记（程序仍在运行时非空）。"""
         return self._pending_marker
 
-    def mark_foreground_exited(self) -> None:
+    def mark_foreground_exited(self, exit_code: Optional[int] = None) -> None:
         """认可前台程序已退出：回收挂起标记，并标记该终端不可再交互。"""
         self.busy = False
         self.start_failed = True
         self._pending_marker = None
+        self._pending_marker_offset = 0
+        if exit_code is not None:
+            self.foreground_exit_code = int(exit_code)
+
+    def foreground_exited(self) -> bool:
+        """前台程序是否已经结束（非消费式检查，不动读取游标）。
+
+        与 ``wait_foreground_exit()`` 不同，这里只看输出缓冲区里有没有
+        退出码标记，不消费输出、不改 ``busy``，供「等待N秒」期间轮询
+        程序是否已经退出。没有 ``launch()`` 挂起的前台程序时返回 False
+        （普通 ``run()`` 命令已经等待结束，不存在「执行中途退出」）。
+        """
+        marker = self._pending_marker
+        if marker is None:
+            return False
+        if self.eof or self._closed:
+            # 终端已断开：前台程序不可能继续运行，等待应立即结束
+            return True
+        match = re.search(
+            re.escape(marker) + r"=(-?\d+)",
+            self._buf[self._pending_marker_offset:])
+        if not match:
+            return False
+        self.foreground_exit_code = int(match.group(1))
+        return True
 
     # ------------------------------------------------------------------
     # 收发原语
@@ -283,8 +315,10 @@ class PersistentShell:
         token = next(self._counter)
         marker = _MARKER_TEMPLATE.format(token=token)
         self._pending_marker = marker
+        self._pending_marker_offset = len(self._buf)
         self.busy = True
         self.start_failed = False
+        self.foreground_exit_code = None
         await self.send(f'{cmd}; echo "{marker}=$?"')
         pattern = marker + r"=-?\d+"
         if stop_pattern:
@@ -294,7 +328,7 @@ class PersistentShell:
         if match:
             # 程序在启动窗口内退出：这是启动失败，不是「已启动」。
             exit_code = int(match.group(1))
-            self.mark_foreground_exited()
+            self.mark_foreground_exited(exit_code)
             return exit_code, _clean_echo(out, marker)
         # 启动阶段只清理回显中的 RC 包装，退出码标记留给 wait_exit 消费
         return None, (_clean_echo(out, marker) if out else out)
@@ -359,7 +393,7 @@ class PersistentShell:
         match = re.search(marker + r"=(-?\d+)", out)
         if not match:
             return False, -1, _clean_echo(out, marker)
-        self.mark_foreground_exited()
+        self.mark_foreground_exited(int(match.group(1)))
         return True, int(match.group(1)), _clean_echo(out, marker)
 
     async def wait_exit(self, timeout: float = 60.0,
@@ -377,6 +411,8 @@ class PersistentShell:
         out = await self.read_until(pattern, timeout=timeout)
         match = re.search(marker + r"=(-?\d+)", out)
         exit_code = int(match.group(1)) if match else -1
+        if match:
+            self.foreground_exit_code = exit_code
         self._pending_marker = None
         self.busy = False
         return exit_code, _clean_echo(out, marker)
