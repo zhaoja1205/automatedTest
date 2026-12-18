@@ -19,6 +19,7 @@ from app.core.remarks import (
     extract_evidence_lines,
     extract_log_section,
     read_log_content,
+    strip_evidence_lines,
 )
 
 
@@ -881,6 +882,46 @@ class ExcelHandler:
         'Review': '87CEEB',  # 待确认 — 浅蓝色
     }
 
+    # 内部细粒度状态 → Excel 消费级状态。
+    # Unresolved（用例本身无法执行）与 NT 同义；HwMismatch（硬件不匹配，结论不算数）
+    # 属于被阻塞，不占用 Fail。映射保证 Total == Pass+Fail+NT+BLOCK+NA。
+    STATUS_EXPORT_MAP = {
+        'Unresolved': 'NT',
+        'HwMismatch': 'BLOCK',
+    }
+
+    @classmethod
+    def export_status(cls, status: str) -> str:
+        """把内部状态映射成 Excel「实际结果」列的取值。
+
+        已知消费级状态原样返回（大小写与首尾空白不敏感）；空值与未知状态
+        按 NT 处理，避免把内部枚举泄漏进工作簿。
+        """
+        text = str(status or "").strip()
+        if not text:
+            return 'NT'
+        for known in cls.STATUS_COLORS:
+            if text.upper() == known.upper():
+                return known
+        for internal, exported in cls.STATUS_EXPORT_MAP.items():
+            if text.upper() == internal.upper():
+                return exported
+        return 'NT'
+
+    @classmethod
+    def status_color(cls, status: str) -> Optional[str]:
+        """按出口状态取底色，内部状态也能拿到颜色。"""
+        return cls.STATUS_COLORS.get(cls.export_status(status))
+
+    @classmethod
+    def _internal_status_note(cls, tc: "TestCase") -> bool:
+        """该用例是否带内部细粒度状态（Unresolved / HwMismatch）。
+
+        这类用例没有经过 AI 判定，但原因必须写进 BUG 列，不能因为
+        ``ai_judged`` 为假就被跳过。
+        """
+        return bool(cls.STATUS_EXPORT_MAP.get(str(tc.status or "").strip()))
+
     def __init__(self, file_path: str = None):
         self.file_path = file_path
         self.workbook: Optional[Workbook] = None
@@ -1507,10 +1548,12 @@ class ExcelHandler:
             col = rcm.get('actual_result') or self.RESULT_COLUMN_MAP['actual_result']
             ws = self._worksheet_for_case(tc)
             cell = ws.cell(row=tc.row_number, column=col)
-            cell.value = text
+            # 出口值走映射，内存中的 tc.status 保留细粒度内部状态
+            exported = self.export_status(text)
+            cell.value = exported
             tc.status = text
-            tc.actual_result = text
-            color = self.STATUS_COLORS.get(text)
+            tc.actual_result = exported
+            color = self.STATUS_COLORS.get(exported)
             if color:
                 cell.fill = PatternFill(
                     start_color=color, end_color=color, fill_type='solid'
@@ -1678,16 +1721,16 @@ class ExcelHandler:
 
             if executed:
                 # --- Actual Result column: status only (PASS / FAIL / NT / BLOCK / NA / Review) ---
+                # 内部状态（Unresolved / HwMismatch）经 STATUS_EXPORT_MAP 映射到消费级状态
                 cell = ws.cell(row=row, column=rcm['actual_result'])
-                if tc.status:
-                    cell.value = tc.status
-                else:
-                    cell.value = "NT"
+                exported = self.export_status(tc.status)
+                cell.value = exported
 
-                if tc.status in self.STATUS_COLORS:
+                color = self.STATUS_COLORS.get(exported)
+                if color:
                     cell.fill = PatternFill(
-                        start_color=self.STATUS_COLORS[tc.status],
-                        end_color=self.STATUS_COLORS[tc.status],
+                        start_color=color,
+                        end_color=color,
                         fill_type='solid'
                     )
 
@@ -1696,6 +1739,10 @@ class ExcelHandler:
                 if bool(getattr(tc, "ai_judged", False)):
                     judgment = build_judgment_from_case(tc)
                     bug_cell.value = _sanitize_cell_value(judgment) or None
+                elif self._internal_status_note(tc) and tc.judgment:
+                    # 硬件不匹配 / 未决：没有 AI 判定，但细粒度原因必须留在 BUG 列
+                    bug_cell.value = _sanitize_cell_value(
+                        strip_evidence_lines(tc.judgment)) or None
                 elif (
                     tc.status.upper() != "NT"
                     and "[AI判定]" in str(bug_cell.value or "")
@@ -2796,9 +2843,15 @@ class ExcelHandler:
             'selected': sum(1 for tc in test_cases if tc.selected),
             'pass': sum(1 for tc in test_cases if tc.status == 'Pass'),
             'fail': sum(1 for tc in test_cases if tc.status == 'Fail'),
-            'nt': sum(1 for tc in test_cases if tc.status == 'NT'),
-            'block': sum(1 for tc in test_cases if tc.status == 'BLOCK'),
+            'nt': sum(1 for tc in test_cases
+                      if self.export_status(tc.status) == 'NT'),
+            'block': sum(1 for tc in test_cases
+                         if self.export_status(tc.status) == 'BLOCK'),
             'na': sum(1 for tc in test_cases if tc.status == 'NA'),
+            'review': sum(1 for tc in test_cases if tc.status == 'Review'),
+            # 细粒度明细：不进消费级统计，供前端 / 执行历史筛选使用
+            'hw_mismatch': sum(1 for tc in test_cases if tc.status == 'HwMismatch'),
+            'unresolved': sum(1 for tc in test_cases if tc.status == 'Unresolved'),
         }
 
     def close(self):

@@ -346,13 +346,28 @@ def _select_yuv_annotation(
 
 class ExecutorAdapter:
     def __init__(self, ssh_manager, ws_manager, workspace=None, log_dir="logs",
-                 ai_service=None, ai_parsed_steps=None):
+                 ai_service=None, ai_parsed_steps=None, profile="", board=""):
         self.ssh = ssh_manager
         self.ws = ws_manager
         self.workspace = workspace
         self.log_dir = log_dir
         self._stop = False
-        self.parser = ExpectedResultParser()
+        self.profile_path = profile
+        self.profile = {}
+        # 板卡 profile（项目 test.board 引用）；空 = 不做硬件匹配
+        self.board_path = board
+        self.board_profile = {}
+        self._hardware_verdicts: dict = {}
+        try:
+            from app.core import test_profile
+            if board:
+                self.board_profile = test_profile.load_board(board)
+            self.profile = test_profile.load_profile(profile)
+            threshold = test_profile.keyword_threshold(self.profile)
+        except Exception:
+            # Profile 只是调参手段，加载失败不能影响执行
+            threshold = 0.80
+        self.parser = ExpectedResultParser(keyword_threshold=threshold)
         self._image_path_checked = False
         self._ai_service = ai_service  # AI 判定服务（可选）
         self._ai_parsed_steps = ai_parsed_steps or {}  # AI 预解析步骤缓存
@@ -819,6 +834,13 @@ class ExecutorAdapter:
         selected = [c for c in cases if c.selected]
         total = len(selected)
 
+        # 可执行性预检：用例内容未完成（占位符 / 无命令 / 故障名缺失）→ Unresolved，
+        # 不下发步骤；不可执行的用例也不再参与硬件匹配。
+        await self._precheck_unresolved(selected)
+
+        # 硬件匹配预检：mismatch 只警告，用例照跑（评审结论 #3）
+        await self._precheck_hardware([c for c in selected if not c.unresolved_reason])
+
         for idx, case in enumerate(selected, 1):
             if self._stop:
                 await self.ws.send_log("执行被用户停止", "warning")
@@ -831,7 +853,10 @@ class ExecutorAdapter:
             self._progress_case_id = case.case_id
             self._progress_case_key = case.case_key
             await self._send_progress("正在开始执行用例")
-            result = await self._execute_single(case)
+            if case.unresolved_reason:
+                result = await self._mark_unresolved(case)
+            else:
+                result = await self._execute_single(case)
             results.append(result)
             if case.log_archive_file:
                 await self.ws.send_log(
@@ -1002,9 +1027,9 @@ class ExecutorAdapter:
             await self._begin_terminal_capture(case, log_file, terminal_labels)
             await self.ws.send_case_start(self._term_current_info)
             try:
-                combined_outputs, last_exit_code, last_cmd, terminal_log = \
-                    await self._execute_unified(
-                        case, steps, default_remote_path, is_fault_test=is_fault_test)
+                (combined_outputs, last_exit_code, last_cmd, terminal_log,
+                 exec_stats) = await self._execute_unified(
+                    case, steps, default_remote_path, is_fault_test=is_fault_test)
             finally:
                 await self._end_terminal_capture()
 
@@ -1014,6 +1039,9 @@ class ExecutorAdapter:
             # 不并入规则匹配输入，否则说明文本里的 ".raw" 会让关键字永远命中。
             # 日志保持精简：只记录查找命令与查找结果。
             file_check_notes: list = []
+            # 文件检查是否真的执行过：没跑过就不能拿"0 个文件"去否决用例
+            file_checked = False
+            file_list: list = []
 
             # 文件类预期检查：执行后在板端查找本次生成的产物
             criteria = criteria_early  # 复用早期解析结果，避免重复 parse
@@ -1021,7 +1049,7 @@ class ExecutorAdapter:
                 search_dirs = self._resolve_file_search_dirs(
                     steps, default_remote_path, work_dir)
                 if search_dirs:
-                    file_list: list = []
+                    file_checked = True
                     for search_dir in search_dirs:
                         file_block, files = await self._check_remote_files(
                             case.case_id, search_dir, criteria.file_check,
@@ -1099,12 +1127,39 @@ class ExecutorAdapter:
                     f"[{case.case_id}] sr/hs 用例 — 已收集输出，交由 AI 判定",
                     "info")
 
-            passed, reason, _ = await self._apply_ai_judgment(
-                case=case,
-                result=result,
-                combined=combined,
-                last_exit_code=last_exit_code,
-            )
+            # 判据前置校验（oracle_gate）：默认关闭，关闭时这一行等于不存在。
+            # 开启后只做否决——确定性判据明确不满足时直接判 Fail，
+            # 省掉一次没有意义的 AI 调用；判据满足或本用例没有对应判据则放行。
+            gate_verdict = None
+            try:
+                from app.core import profile_oracle_gate, test_profile
+                if test_profile.oracle_gate_enabled(self.profile):
+                    gate_verdict = profile_oracle_gate.check(
+                        self.profile,
+                        case.expected_result or "",
+                        duration_seconds=result.duration,
+                        loop_rounds=(exec_stats or {}).get("loop_rounds"),
+                        file_count=len(file_list) if file_checked else None,
+                        actual_fps=profile_oracle_gate.detect_fps(combined),
+                        output=combined,
+                    )
+            except Exception as gate_err:  # 配置问题不能阻断执行
+                await self.ws.send_log(
+                    f"[{case.case_id}] 判据前置校验异常，已跳过：{gate_err}", "warning")
+                gate_verdict = None
+
+            if gate_verdict:
+                passed = gate_verdict["passed"]
+                reason = gate_verdict["reason"]
+                await self.ws.send_log(
+                    f"[{case.case_id}] {reason}（判据前置否决，跳过 AI 判定）", "warning")
+            else:
+                passed, reason, _ = await self._apply_ai_judgment(
+                    case=case,
+                    result=result,
+                    combined=combined,
+                    last_exit_code=last_exit_code,
+                )
             await self._send_progress("正在生成判定结果")
             result.match_reason = reason
             result.match_log_file = log_file
@@ -1184,6 +1239,19 @@ class ExecutorAdapter:
         result.end_time = datetime.now()
         case.duration_seconds = result.duration
         case.status = result.status
+        # 硬件不匹配：照跑，但结论不算数（评审结论 #3）。
+        # NA / Unresolved 保持原状；只有真正跑出结论的才被改写，避免污染统计。
+        if result.hardware_match == "mismatch" and result.status in ("Pass", "Fail", "Review"):
+            result.status = "HwMismatch"
+            case.status = "HwMismatch"
+            note = f"[HwMismatch] {result.hardware_reason}"
+            if result.hardware_suggestions:
+                note += "；建议：" + "；".join(result.hardware_suggestions)
+            case.judgment = (note if not case.judgment else f"{case.judgment}\n{note}")
+            case.remarks = (note if not case.remarks else f"{case.remarks}\n{note}")
+        case.hardware_match = result.hardware_match
+        case.hardware_reason = result.hardware_reason
+        case.hardware_suggestions = list(result.hardware_suggestions or [])
         case.ai_judged = getattr(result, "ai_judged", False)
         case.ai_status = getattr(result, "ai_status", "") or ""
         case.ai_confidence = getattr(result, "ai_confidence", 0.0) or 0.0

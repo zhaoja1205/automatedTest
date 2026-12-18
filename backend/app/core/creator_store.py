@@ -6,6 +6,7 @@
 """
 import json
 import os
+import re
 import shutil
 from datetime import datetime
 from typing import Optional
@@ -25,6 +26,21 @@ def _project_file(project_id: str) -> str:
 
 def _output_dir(project_id: str) -> str:
     return os.path.join(_project_dir(project_id), "output")
+
+
+def test_cases_dir(project_id: str) -> str:
+    """测试项目加载的用例目录：runtime/creator_projects/<id>/test_cases/"""
+    return os.path.join(_project_dir(project_id), "test_cases")
+
+
+def test_runs_dir(project_id: str) -> str:
+    """测试项目执行记录目录：runtime/creator_projects/<id>/test_runs/"""
+    return os.path.join(_project_dir(project_id), "test_runs")
+
+
+def _ensure_test_dirs(project_id: str) -> None:
+    os.makedirs(test_cases_dir(project_id), exist_ok=True)
+    os.makedirs(test_runs_dir(project_id), exist_ok=True)
 
 
 # ---- CRUD ----
@@ -69,8 +85,14 @@ def get_project(project_id: str) -> Optional[dict]:
     return _migrate_project_inplace(data)
 
 
-def create_project(name: str, project_type: str = "aspice") -> dict:
-    """创建空白项目，返回完整项目数据。"""
+def create_project(name: str, project_type: str = "aspice",
+                   test: dict | None = None) -> dict:
+    """创建空白项目，返回完整项目数据。
+
+    ``test`` 可选：创建时就带上 test 配置（如 ``{"profile": "...", "board": "..."}``）。
+    以前调用方传进来的 test 块会被静默丢弃，导致 test.profile 看起来设置成功、
+    实际没生效；现在显式合并进默认 test 配置。
+    """
     project_id = uuid4().hex[:12]
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     project = {
@@ -81,7 +103,13 @@ def create_project(name: str, project_type: str = "aspice") -> dict:
         "updated_at": now,
         "aspice": _default_aspice(),
     }
+    if project_type == "test":
+        project["test"] = _default_test()
+        if isinstance(test, dict):
+            project["test"].update({k: v for k, v in test.items() if v is not None})
     os.makedirs(_project_dir(project_id), exist_ok=True)
+    if project_type == "test":
+        _ensure_test_dirs(project_id)
     _save(project)
     return project
 
@@ -111,12 +139,206 @@ def get_download_path(project_id: str, filename: str) -> Optional[str]:
     return None
 
 
+# ---- 测试用例版本管理 ----
+
+def list_case_versions(project_id: str) -> list[str]:
+    """列出项目已保存的用例版本（按名称排序）。"""
+    d = test_cases_dir(project_id)
+    if not os.path.isdir(d):
+        return []
+    versions = []
+    for name in os.listdir(d):
+        if os.path.isfile(os.path.join(d, name, "cases.json")):
+            versions.append(name)
+    return sorted(versions)
+
+
+def save_test_cases(project_id: str, cases: list[dict], version: str = "v1") -> dict:
+    """把一组用例保存为项目的一个版本，更新 test.active_case_version。
+
+    仅 test 类型项目允许；同版本重复保存会覆盖（不重复登记）。返回摘要。
+    """
+    project = get_project(project_id)
+    if not project:
+        raise ValueError(f"项目不存在: {project_id}")
+    if _project_type(project) != "test":
+        raise ValueError(f"项目不是测试类型: {project_id}")
+
+    version = (version or "v1").strip() or "v1"
+    vdir = os.path.join(test_cases_dir(project_id), version)
+    os.makedirs(vdir, exist_ok=True)
+    with open(os.path.join(vdir, "cases.json"), "w", encoding="utf-8") as f:
+        json.dump(cases, f, ensure_ascii=False, indent=2)
+
+    test_block = project.setdefault("test", _default_test())
+    versions = [v for v in (test_block.get("case_versions") or []) if v != version]
+    versions.append(version)
+    test_block["case_versions"] = sorted(versions)
+    test_block["active_case_version"] = version
+    save_project(project)
+    return {"version": version, "case_count": len(cases)}
+
+
+def save_generated_cases(project_id: str, cases: list[dict], version: str = "v1") -> dict:
+    """保存用例生成器的产物到项目版本目录。
+
+    生成器产出的用例通常没有 case_id（只有 case_key / 描述），
+    入库前按顺序补齐 case_id，保证后续执行与结果回写能对齐。
+    """
+    normalized: list[dict] = []
+    for idx, raw in enumerate(cases or [], 1):
+        case = dict(raw or {})
+        if not case.get("case_id"):
+            case_key = str(case.get("case_key") or "").strip()
+            case["case_id"] = case_key or f"GEN_{idx:03d}"
+        normalized.append(case)
+    return save_test_cases(project_id, normalized, version=version)
+
+
+def next_case_version(project_id: str) -> str:
+    """返回下一个自动递增的版本号：v{最大已用 N + 1}。
+
+    用"已用 vN 的最大值 + 1"而非"版本数量 + 1"：删除过中途版本或手工
+    上传过非 vN 版本后再上传，也不会撞上仍在的旧版本把它覆盖掉。
+    """
+    used = set()
+    for name in list_case_versions(project_id):
+        if re.fullmatch(r"v\d+", name):
+            used.add(int(name[1:]))
+    return f"v{max(used) + 1}" if used else "v1"
+
+
+def delete_case_version(project_id: str, version: str) -> dict:
+    """删除项目的一个用例版本目录并从登记中移除。
+
+    active 版本不可删，需先把别的版本设为 active（例如重新加载一次，
+    上传新版本时也会自动成为 active）。非 test 项目、不存在的版本一并拒绝。
+    """
+    project = get_project(project_id)
+    if not project:
+        raise ValueError(f"项目不存在: {project_id}")
+    if _project_type(project) != "test":
+        raise ValueError(f"项目不是测试类型: {project_id}")
+
+    version = (version or "").strip()
+    if not version:
+        raise ValueError("版本号不能为空")
+    if os.sep in version or "/" in version or version in (".", ".."):
+        raise ValueError(f"非法版本号: {version}")
+
+    test_block = project.get("test") or {}
+    if test_block.get("active_case_version") == version:
+        raise ValueError(f"版本 {version} 是当前生效版本，不能删除")
+
+    vdir = os.path.join(test_cases_dir(project_id), version)
+    if not os.path.isfile(os.path.join(vdir, "cases.json")):
+        raise FileNotFoundError(f"版本不存在: {version}")
+
+    shutil.rmtree(vdir)
+    test_block = project.setdefault("test", _default_test())
+    test_block["case_versions"] = [
+        v for v in (test_block.get("case_versions") or []) if v != version
+    ]
+    save_project(project)
+    return {"version": version, "versions": list_case_versions(project_id)}
+
+
+def set_active_case_version(project_id: str, version: str) -> dict:
+    """把某个已存在的用例版本设为项目的生效版本。
+
+    "点击加载即设为生效版本"走这里：加载某个版本就把它变成 active，
+    这样项目页只有一个版本高亮，不会再出现"已加载的是 v1、生效的是 v2"。
+    只改登记，不动版本目录。
+    """
+    project = get_project(project_id)
+    if not project:
+        raise ValueError(f"项目不存在: {project_id}")
+    if _project_type(project) != "test":
+        raise ValueError(f"项目不是测试类型: {project_id}")
+
+    version = (version or "").strip()
+    if not version:
+        raise ValueError("版本号不能为空")
+    if os.sep in version or "/" in version or version in (".", ".."):
+        raise ValueError(f"非法版本号: {version}")
+    if version not in list_case_versions(project_id):
+        raise FileNotFoundError(f"版本不存在: {version}")
+
+    test_block = project.setdefault("test", _default_test())
+    test_block["active_case_version"] = version
+    # 版本目录存在但没登记进 case_versions 的情况（旧数据）顺手补上
+    registered = list(test_block.get("case_versions") or [])
+    if version not in registered:
+        registered.append(version)
+        test_block["case_versions"] = sorted(registered)
+    save_project(project)
+    return {"version": version}
+
+
+def set_project_profile(project_id: str, profile: str = "", board: str = "") -> dict:
+    """更新测试项目的 profile / board 引用（不校验文件是否存在，由调用方决定）。"""
+    project = get_project(project_id)
+    if not project:
+        raise ValueError(f"项目不存在: {project_id}")
+    if _project_type(project) != "test":
+        raise ValueError(f"项目不是测试类型: {project_id}")
+    test_block = project.setdefault("test", _default_test())
+    test_block["profile"] = (profile or "").strip()
+    test_block["board"] = (board or "").strip()
+    save_project(project)
+    return {"profile": test_block["profile"], "board": test_block["board"]}
+
+
+def load_test_cases(project_id: str, version: str = "") -> list[dict]:
+    if not version:
+        project = get_project(project_id) or {}
+        version = (project.get("test") or {}).get("active_case_version", "")
+    if not version:
+        return []
+    path = os.path.join(test_cases_dir(project_id), version, "cases.json")
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_case_excel(project_id: str, version: str, filename: str, content: bytes) -> str:
+    """把上传的 xlsx 原件存到版本目录，返回落盘路径。"""
+    version = (version or "v1").strip() or "v1"
+    vdir = os.path.join(test_cases_dir(project_id), version)
+    os.makedirs(vdir, exist_ok=True)
+    safe = os.path.basename(filename or "cases.xlsx") or "cases.xlsx"
+    path = os.path.join(vdir, safe)
+    with open(path, "wb") as f:
+        f.write(content)
+    return os.path.abspath(path)
+
+
 # ---- 内部辅助 ----
 
 def _save(project: dict) -> None:
     pf = _project_file(project["project_id"])
     with open(pf, "w", encoding="utf-8") as f:
         json.dump(project, f, ensure_ascii=False, indent=2)
+
+
+def _default_test() -> dict:
+    """测试项目外壳的默认结构。
+
+    - criteria：界面表单填写的判据与板卡配置（内联，一份配置只存这一个文件）。
+      非空时优先于 profile，见 profile_schema.project_criteria_ref
+    - profile：相对路径，指向 profiles/projects/<name>.yaml（可为空 → 用 defaults）
+    - active_case_version：当前生效的用例版本目录名（如 "v1"）
+    - case_versions：曾上传过的所有版本
+    - board：板卡 profile 引用，形如 "boards/bowneo.yaml#新石器 Hirain BowNeo"
+    """
+    return {
+        "criteria": {},
+        "profile": "",
+        "active_case_version": "",
+        "case_versions": [],
+        "board": "",
+    }
 
 
 def _default_aspice() -> dict:
@@ -281,9 +503,11 @@ def _migrate_swe3(swe3: dict, swe2: dict) -> dict:
 
 
 def _migrate_project_inplace(project: dict) -> dict:
-    """对完整项目字典做读时迁移：SWE.2 + SWE.3 字段补齐。"""
+    """对完整项目字典做读时迁移：ASPICE 字段补齐 + 测试外壳补齐。"""
     if not isinstance(project, dict):
         return project
+    if project.get("project_type") == "test" or isinstance(project.get("test"), dict):
+        _migrate_test_inplace(project)
     aspice = project.get("aspice")
     if isinstance(aspice, dict):
         swe2 = aspice.get("swe2")
@@ -339,16 +563,37 @@ def _default_requirement() -> dict:
     }
 
 
+def _migrate_test_inplace(project: dict) -> dict:
+    """测试外壳读时迁移：补齐 test 块字段 + test_cases/test_runs 目录。"""
+    pid = project.get("project_id", "")
+    defaults = _default_test()
+    block = project.get("test")
+    if not isinstance(block, dict):
+        block = {}
+        project["test"] = block
+    for k, v in defaults.items():
+        if k not in block:
+            # list 类型给新对象，避免共享默认值
+            block[k] = v.copy() if isinstance(v, (list, dict)) else v
+    if pid:
+        _ensure_test_dirs(pid)
+    return block
+
+
 def _project_type(project: dict) -> str:
-    """返回项目类型：creator / aspice。
+    """返回项目类型：creator / aspice / test。
 
     新项目直接读 project_type；历史项目没有该字段时做兼容推断：
-    已有测试用例的归 creator；已有 ASPICE 内容或名称包含 ASPICE 的归 aspice；
-    其余默认归 creator，避免旧普通项目从用例创建入口消失。
+    显式 test 或有 test 块的归 test；已有测试用例的归 creator；
+    已有 ASPICE 内容或名称包含 ASPICE 的归 aspice；其余归 creator。
     """
     explicit = project.get("project_type")
-    if explicit in ("creator", "aspice"):
+    if explicit in ("creator", "aspice", "test"):
         return explicit
+
+    # 有 test 块 → 测试项目（显式写 block 但漏写 project_type）
+    if isinstance(project.get("test"), dict):
+        return "test"
 
     if project.get("functional_cases") or project.get("fault_cases"):
         return "creator"

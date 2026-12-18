@@ -14,8 +14,15 @@ import type {
 
 // ---- 执行记录 ----
 
-export const listRuns = (limit = 50, offset = 0) =>
-  api.get<PaginatedRuns>('/runs', { params: { limit, offset } })
+export const listRuns = (limit = 50, offset = 0, projectId = '', caseVersion = '') =>
+  api.get<PaginatedRuns>('/runs', {
+    params: {
+      limit,
+      offset,
+      ...(projectId ? { project_id: projectId } : {}),
+      ...(caseVersion ? { case_version: caseVersion } : {}),
+    },
+  })
 
 export const getRunDetail = (runId: string) =>
   api.get<RunDetail>(`/runs/${runId}`)

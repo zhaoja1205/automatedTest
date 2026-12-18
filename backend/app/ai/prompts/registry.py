@@ -17,6 +17,7 @@ from app.ai.prompts import (
     statistics,
     step_parse,
     step_rewrite,
+    threshold_tuning,
     unit_module_division,
 )
 
@@ -93,6 +94,12 @@ AI_PROMPT_FEATURES: List[AIPromptFeature] = [
         name="数据统计文案",
         description="根据执行数据填写「数据统计」页的基本信息、质量目标与测试总结。",
         default_prompt=statistics.SYSTEM_PROMPT,
+    ),
+    AIPromptFeature(
+        key="threshold_tuning",
+        name="判据阈值调优",
+        description="分析环境噪音导致的 Fail 样本，给出 threshold / tolerance 的调整建议（仅草稿，需人工确认）。",
+        default_prompt=threshold_tuning.SYSTEM_PROMPT,
     ),
     AIPromptFeature(
         key="unit_module_division",

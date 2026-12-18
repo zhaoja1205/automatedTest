@@ -28,6 +28,11 @@ class SessionState:
 
         # --- 用例 & 配置（per-session） ---
         self.test_cases: list = []
+        # 绑定的项目外壳 ID（creator_projects/<id>）；空 = 临时会话
+        self.project_id: str = ""
+        # 当前 session 里的用例来自项目的哪个版本；执行开始时定格，
+        # 避免执行中途切换版本导致历史记录回写到别的版本名下
+        self.case_version: str = ""
         self.ssh_config: SSHConfig = config_store.load("ssh_config", SSHConfig, SSHConfig())
         self.ssh_status: SSHStatus = SSHStatus()
         self.workspace: WorkspaceConfig = config_store.load("workspace", WorkspaceConfig, WorkspaceConfig())

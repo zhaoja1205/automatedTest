@@ -334,10 +334,52 @@ export const checkLogArchivePath = (path: string) =>
 /** 读取当前执行任务摘要（断线重连后校准运行态） */
 export const getCurrentExecution = () => api.get<ExecutionTask>('/execute/current')
 
-export const startExecution = (caseIds?: string[]) =>
+export const startExecution = (caseIds?: string[], projectId?: string) =>
   api.post<ExecuteStartResponse>('/execute/start', {
     case_ids: caseIds || [],
+    ...(projectId ? { project_id: projectId } : {}),
   })
+
+export interface DryRunCaseRow {
+  case_key: string
+  case_id: string
+  description: string
+  bucket: 'auto' | 'unresolved' | 'hw_mismatch'
+  status: string
+  hardware_match: string
+  reason: string
+  keywords: string[]
+  simulated_output: string
+  export_status: string
+  confidence: number
+}
+
+export interface DryRunResponse {
+  total: number
+  auto: number
+  unresolved: number
+  hw_mismatch: number
+  ok: boolean
+  problems: string[]
+  profile_layers: string[]
+  board: string
+  skipped: Array<{ path: string; reason: string }>
+  rows: DryRunCaseRow[]
+  profile: string
+  /** 配置来源：inline = 项目界面表单里的判据，file = profile 文件 */
+  profile_source?: 'inline' | 'file'
+  keyword_threshold: number
+}
+
+/**
+ * Phase 5：dry-run。不连板，用假 SSH 跑完整判定链，
+ * 返回契约检查报告（多少条可自动 / unresolved / hw mismatch）。
+ */
+export const dryRunExecution = (caseIds?: string[], projectId?: string) =>
+  api.post<DryRunResponse>('/execute/dry-run', {
+    case_ids: caseIds || [],
+    ...(projectId ? { project_id: projectId } : {}),
+  }, { timeout: 60000 })
 
 /**
  * 下载结果 Excel（备注列始终附带实际执行日志）。

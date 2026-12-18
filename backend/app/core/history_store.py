@@ -38,6 +38,8 @@ class HistoryStore:
                 CREATE TABLE IF NOT EXISTS test_runs (
                     run_id          TEXT PRIMARY KEY,
                     session_id      TEXT NOT NULL,
+                    project_id      TEXT DEFAULT '',
+                    case_version    TEXT DEFAULT '',
                     status          TEXT NOT NULL DEFAULT 'finished',
                     started_at      TEXT NOT NULL,
                     ended_at        TEXT,
@@ -111,6 +113,19 @@ class HistoryStore:
                 conn.execute(
                     "ALTER TABLE test_run_results ADD COLUMN remarks TEXT DEFAULT ''"
                 )
+            # 兼容旧库：新增 project_id 列（测试记录归属项目外壳）
+            run_columns = {
+                row[1] for row in conn.execute("PRAGMA table_info(test_runs)")
+            }
+            if "project_id" not in run_columns:
+                conn.execute(
+                    "ALTER TABLE test_runs ADD COLUMN project_id TEXT DEFAULT ''"
+                )
+            # 兼容旧库：新增 case_version 列（本次执行所用用例版本）
+            if "case_version" not in run_columns:
+                conn.execute(
+                    "ALTER TABLE test_runs ADD COLUMN case_version TEXT DEFAULT ''"
+                )
             conn.commit()
         finally:
             conn.close()
@@ -124,7 +139,8 @@ class HistoryStore:
         with self._get_conn() as conn:
             # Insert run
             run_fields = [
-                "run_id", "session_id", "status", "started_at", "ended_at",
+                "run_id", "session_id", "project_id", "case_version", "status",
+                "started_at", "ended_at",
                 "duration_seconds", "excel_filename", "excel_path", "sheets_used",
                 "tester_name", "test_version", "total_count", "pass_count",
                 "fail_count", "block_count", "na_count", "nt_count",
@@ -152,19 +168,32 @@ class HistoryStore:
                     [{f: case.get(f, "") for f in result_fields} for case in case_results],
                 )
 
-    def list_runs(self, limit: int = 50, offset: int = 0) -> tuple[list[dict], int]:
-        """Return a paginated list of run metadata without case results."""
+    def list_runs(self, limit: int = 50, offset: int = 0,
+                  project_id: str = "", case_version: str = "") -> tuple[list[dict], int]:
+        """Return a paginated list of run metadata without case results.
+
+        project_id / case_version 非空时按对应列过滤；为空时不过滤（旧行为）。
+        """
+        clauses: list[str] = []
+        params: list = []
+        if project_id:
+            clauses.append("project_id = ?")
+            params.append(project_id)
+        if case_version:
+            clauses.append("case_version = ?")
+            params.append(case_version)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         with self._get_conn() as conn:
             total = conn.execute(
-                "SELECT COUNT(*) FROM test_runs"
+                f"SELECT COUNT(*) FROM test_runs {where}", tuple(params)
             ).fetchone()[0]
             rows = conn.execute(
-                """
-                SELECT * FROM test_runs
+                f"""
+                SELECT * FROM test_runs {where}
                 ORDER BY started_at DESC
                 LIMIT ? OFFSET ?
                 """,
-                (limit, offset),
+                (*params, limit, offset),
             ).fetchall()
             runs = [dict(r) for r in rows]
         return runs, total

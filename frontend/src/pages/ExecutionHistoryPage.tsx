@@ -5,6 +5,7 @@ import {
   Checkbox,
   Dropdown,
   Empty,
+  Input,
   message,
   Popconfirm,
   Progress,
@@ -69,11 +70,13 @@ const ExecutionHistoryPage: React.FC = () => {
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [selectingAll, setSelectingAll] = useState(false);
   const [generatingReport, setGeneratingReport] = useState(false);
+  // 按所用用例版本过滤（项目版本目录名，如 v1）；空 = 不过滤
+  const [caseVersion, setCaseVersion] = useState('');
 
-  const loadRuns = useCallback(async (p: number) => {
+  const loadRuns = useCallback(async (p: number, version: string) => {
     setLoading(true);
     try {
-      const res = await listRuns(PAGE_SIZE, (p - 1) * PAGE_SIZE);
+      const res = await listRuns(PAGE_SIZE, (p - 1) * PAGE_SIZE, '', version.trim());
       setRuns(res.data.runs ?? []);
       setTotal(res.data.total ?? 0);
     } catch (error: unknown) {
@@ -90,12 +93,18 @@ const ExecutionHistoryPage: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void loadRuns(page);
-  }, [page, loadRuns]);
+    void loadRuns(page, caseVersion);
+  }, [page, caseVersion, loadRuns]);
 
   const handleRefresh = async () => {
     setSelectedKeys([]);
-    await loadRuns(page);
+    await loadRuns(page, caseVersion);
+  };
+
+  const handleVersionFilter = (value: string) => {
+    setCaseVersion(value);
+    setSelectedKeys([]);
+    setPage(1);
   };
 
   // ---- 全选：支持本页与全部记录 ----
@@ -150,7 +159,7 @@ const ExecutionHistoryPage: React.FC = () => {
       if (runs.length === 1 && page > 1) {
         setPage(page - 1);
       } else {
-        await loadRuns(page);
+        await loadRuns(page, caseVersion);
       }
     } catch (error: unknown) {
       if (isAxiosError(error)) {
@@ -168,7 +177,7 @@ const ExecutionHistoryPage: React.FC = () => {
       const res = await batchDeleteRuns(selectedKeys);
       void message.success(res.data.message);
       setSelectedKeys([]);
-      await loadRuns(page);
+      await loadRuns(page, caseVersion);
     } catch (error: unknown) {
       if (isAxiosError(error)) {
         void message.error(
@@ -238,6 +247,13 @@ const ExecutionHistoryPage: React.FC = () => {
       dataIndex: 'test_version',
       key: 'test_version',
       width: 100,
+    },
+    {
+      title: '用例版本',
+      dataIndex: 'case_version',
+      key: 'case_version',
+      width: 110,
+      render: (v: string) => (v ? <Tag color="blue">{v}</Tag> : <span style={{ color: '#999' }}>-</span>),
     },
     {
       title: '测试文件',
@@ -337,9 +353,18 @@ const ExecutionHistoryPage: React.FC = () => {
               执行记录
             </Title>
           </Space>
-          <Button icon={<ReloadOutlined />} onClick={() => void handleRefresh()}>
-            刷新
-          </Button>
+          <Space>
+            <Input.Search
+              allowClear
+              placeholder="按用例版本过滤，如 v1"
+              style={{ width: 200 }}
+              defaultValue={caseVersion}
+              onSearch={handleVersionFilter}
+            />
+            <Button icon={<ReloadOutlined />} onClick={() => void handleRefresh()}>
+              刷新
+            </Button>
+          </Space>
         </div>
 
         {selectedKeys.length > 0 && (
