@@ -7,6 +7,27 @@
 
 ---
 
+## [未发布] — 2026-12-18 — 掩码列表添加快捷键
+
+### 新增 — 掩码列表快捷操作
+
+- **`frontend/src/components/casegen/FunctionalGenStep.tsx`** / **`frontend/src/components/casegen/StressGenStep.tsx`** — 「生成用例的掩码」标签列表下方新增三个快捷键按钮：「全删」清空掩码列表（该用例/压力测试不生成用例）；「单独相机各一条」在现有掩码列表后追加每台已启用相机对应的单相机掩码（已存在的不重复添加）；「全体相机」在现有掩码列表后追加一个包含全部已启用相机的组合掩码（已存在则不重复添加）
+- **`docs/user-guide.html`** — 补充掩码列表快捷键说明
+
+---
+
+## [未发布] — 2026-12-18 — 压力测试改为模板编辑与掩码列表
+
+### 变更 — 压力测试生成逻辑与功能测试对齐
+
+- **`frontend/src/types/casegen.ts`** — `StressTestOptions` 改为与功能测试预设一致的模板字段（`description` / `prerequisites` / `steps` / `expected` / `priority` / `repeat_count` / `masks?`），移除 `StressCameraCombination` 与 `combinations`；`DEFAULT_STRESS_TEST_OPTIONS` 内置默认模板，默认每台已启用相机各一个单相机掩码，每个掩码各生成一条用例
+- **`frontend/src/utils/casegen/functionalCases.ts`** — `generateStressCases()` 改为复用 `templateMasks()` / `rowsForMask()` / `buildCaseTemplateContext()` / `renderCaseTemplate()`，按掩码逐个生成压力测试用例，支持所有功能测试占位符并新增 `{repeat_count}`（`STRESS_TEMPLATE_PLACEHOLDERS`）；新增 `normalizeStressOptions()` 兼容旧草稿中的 `combinations` 结构（按平台拓扑换算为掩码列表并迁移反复起流次数）
+- **`frontend/src/components/casegen/StressGenStep.tsx`** — 重写为与功能测试一致的编辑界面：可编辑用例描述 / 前置条件 / 测试步骤 / 预期结果 / 优先级，测试步骤带可点击追加的占位符标签（含 `{repeat_count}`），「生成用例的掩码」使用 `Select mode="tags"` 标签列表（默认单相机掩码、手动输入组合掩码、恢复默认单相机掩码、空掩码提示），并保留反复起流次数输入、步骤预览与生成按钮；接收 `sensors` 以支持帧率等占位符
+- **`frontend/src/pages/casegen/CaseGenPage.tsx`** — 压力测试草稿恢复改用 `normalizeStressOptions()`，生成前校验与重置逻辑同步改为基于掩码列表，`StressGenStep` 传入 `sensors`
+- **`docs/user-guide.html`** — 补充压力测试模板编辑与掩码列表说明
+
+---
+
 ## [未发布] — 2026-12-18 — 功能测试标签支持拖拽排序
 
 ### 新增 — 拖拽调整功能测试标签顺序

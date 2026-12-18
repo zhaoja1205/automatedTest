@@ -321,28 +321,48 @@ export const DEFAULT_STRESS_REPEAT_COUNT = 10
 export const DEFAULT_STABILITY_DURATION_MINUTES = 60
 
 /**
- * 压力测试中的一条用例配置。
+ * 压力测试配置：与功能测试预设使用同一套模板字段（描述 / 前置条件 /
+ * 测试步骤 / 预期结果 / 优先级 / 掩码列表），另外增加反复起流次数。
  *
- * camera_keys 使用拓扑行 key（`<group_index>-<link_index>-<拓扑行号>`），
- * 一个组合里的相机同时起流，生成命令时会把各相机的 Group / linkIndex
- * 合并成同一个 -m 掩码。
+ * - 所有文本字段支持 {config} / {mask} / {sensorid} / {repeat_count} 等占位符；
+ * - masks 未填写时默认每台已启用相机各一个单相机掩码，每个掩码生成一条用例，
+ *   可手动输入组合掩码。
  */
-export interface StressCameraCombination {
-  /** 组合唯一标识（用于用例 key 与表格 rowKey） */
-  id: string
-  /** 参与起流的相机（拓扑行 key 列表） */
-  camera_keys: string[]
+export interface StressTestOptions {
+  /** 用例描述 */
+  description: string
+  /** 前置条件 */
+  prerequisites: string
+  /** 测试步骤（支持占位符） */
+  steps: string
+  /** 预期结果 */
+  expected: string
+  /** 优先级，例如 P1 */
+  priority: string
   /** 反复起流次数 */
   repeat_count: number
-}
-
-/** 压力测试配置：每条用例的相机组合与起流次数均可单独配置 */
-export interface StressTestOptions {
-  combinations: StressCameraCombination[]
+  /**
+   * 参与生成用例的 -m 掩码列表；未填写时默认为每台已启用相机各一个单相机掩码，
+   * 空数组表示不生成用例。
+   */
+  masks?: string[]
 }
 
 export const DEFAULT_STRESS_TEST_OPTIONS: StressTestOptions = {
-  combinations: [],
+  description: '验证 {mask} 反复起流 {repeat_count} 次的稳定性',
+  prerequisites: '1、模组已正确连接\n2、板端已上电，驱动已加载',
+  steps: [
+    '1、输入命令：./nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s ',
+    '①、-m 指定模组位置',
+    '②、-c 指定平台配置',
+    '2、起流后等待5s',
+    '3、反复起流{repeat_count}次',
+  ].join('\n'),
+  expected:
+    '1、每次执行起流命令均无报错，可正常起流\n2、反复起流{repeat_count}次均能正常出帧，帧率稳定\n3、全程无异常退出',
+  priority: 'P1',
+  repeat_count: DEFAULT_STRESS_REPEAT_COUNT,
+  masks: undefined,
 }
 
 /**

@@ -43,6 +43,9 @@ import {
   generateStabilityCases,
   generateStressCases,
   isCustomCaseTemplateUsable,
+  normalizeStressOptions,
+  platformMaskGroupCount,
+  templateMasks,
   topologyRowKey,
   upgradeLegacyPresetCaseEdits,
 } from '../../utils/casegen/functionalCases'
@@ -63,7 +66,7 @@ const STEPS = [
   { title: '平台配置', description: '选择硬件拓扑' },
   { title: 'Sensors 配置', description: '可选：读取 sensor 数据库' },
   { title: '功能测试', description: 'raw图 / YUV 图 / ro / al / 内参 / th' },
-  { title: '压力测试', description: '配置相机组合与反复起流次数' },
+  { title: '压力测试', description: '编辑测试模板、掩码列表与反复起流次数' },
   { title: '稳定性测试', description: '配置相机组合与起流时长（分钟）' },
   { title: '故障测试', description: '切换故障标签页，编辑模板并勾选故障项' },
   { title: '生成与预览', description: '查看生成的用例' },
@@ -99,7 +102,6 @@ export default function CaseGenPage() {
   })
   const [stressOptions, setStressOptions] = useState<StressTestOptions>({
     ...DEFAULT_STRESS_TEST_OPTIONS,
-    combinations: [],
   })
   const [stabilityOptions, setStabilityOptions] = useState<StabilityTestOptions>({
     ...DEFAULT_STABILITY_TEST_OPTIONS,
@@ -198,10 +200,17 @@ export default function CaseGenPage() {
     } else {
       setFaultOptions(normalizeFaultTestOptions(data.faultOptions))
     }
-    // 压力 / 稳定性测试配置：旧草稿没有对应字段时回退为空
-    setStressOptions({
-      combinations: data.stressOptions?.combinations ?? [],
-    })
+    // 压力测试配置：兼容旧版「相机组合」草稿，缺失字段使用默认模板。
+    // 恢复时 state 中的平台配置尚未更新，直接从草稿数据中取平台配置用于换算掩码
+    const draftPlatform =
+      data.platformConfigs?.find((config) => config.name === data.selectedPlatform) ??
+      data.platformConfigs?.[0]
+    setStressOptions(
+      normalizeStressOptions(
+        data.stressOptions as Parameters<typeof normalizeStressOptions>[0],
+        draftPlatform as PlatformConfig | null | undefined,
+      ),
+    )
     setStabilityOptions({
       // 兼容旧草稿：早期字段 duration_hours 以小时为单位，读取时换算为分钟
       combinations: (data.stabilityOptions?.combinations ?? []).map((combination) => {
@@ -358,10 +367,13 @@ export default function CaseGenPage() {
         row.enabled === false ? [] : [topologyRowKey(row, index)],
       ),
     )
-    const validStressCombinations = (stressOptions.combinations ?? []).filter(
-      (combination) =>
-        combination.camera_keys.length > 0 &&
-        combination.camera_keys.some((key) => enabledCameraKeys.has(key)),
+    const stressEnabledEntries = selectedPlatformConfig.topology
+      .map((row, index) => ({ row, index }))
+      .filter(({ row }) => row.enabled !== false)
+    const stressMasks = templateMasks(
+      stressOptions.masks,
+      stressEnabledEntries,
+      platformMaskGroupCount(selectedPlatformConfig),
     )
     const validStabilityCombinations = (stabilityOptions.combinations ?? []).filter(
       (combination) =>
@@ -388,8 +400,8 @@ export default function CaseGenPage() {
       message.warning('请在「故障测试」步骤中至少勾选一条故障')
       return
     }
-    if (testSelection.stress && validStressCombinations.length === 0) {
-      message.warning('请为压力测试至少配置一条包含相机的组合')
+    if (testSelection.stress && stressMasks.length === 0) {
+      message.warning('请为压力测试至少配置一个掩码')
       return
     }
     if (testSelection.stability && validStabilityCombinations.length === 0) {
@@ -485,7 +497,7 @@ export default function CaseGenPage() {
     setSensorPaths([])
     setFunctionalOptions({ ...DEFAULT_FUNCTIONAL_TEST_OPTIONS })
     setTestSelection({ ...DEFAULT_FUNCTIONAL_TEST_SELECTION })
-    setStressOptions({ ...DEFAULT_STRESS_TEST_OPTIONS, combinations: [] })
+    setStressOptions({ ...DEFAULT_STRESS_TEST_OPTIONS })
     setStabilityOptions({ ...DEFAULT_STABILITY_TEST_OPTIONS, combinations: [] })
     setFaultOptions(normalizeFaultTestOptions())
     setGeneratedCases([])
@@ -626,6 +638,7 @@ export default function CaseGenPage() {
             selection={testSelection}
             onSelectionChange={setTestSelection}
             onGenerate={handleGenerate}
+            sensors={sensorData?.sensors}
           />
           <StabilityGenStep
             visible={current === STEP_INDEX.stability}

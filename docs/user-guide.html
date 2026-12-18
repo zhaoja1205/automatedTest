@@ -850,13 +850,14 @@ OX03F10 → -m "0 0x1 0 0"</div>
           <tr><td class="field-name">起流测试</td><td class="field-desc">板端 sudo 执行起流命令，验证正常起流且帧率稳定在 30FPS</td></tr>
         </table>
         <p>模板内容支持占位符，生成时按所选组合自动替换：<code>{group}</code> / <code>{link_index}</code> / <code>{module}</code> / <code>{config}</code> / <code>{mask}</code> / <code>{sensorid}</code> 等；输出目录、NITO 目录、跳帧数与写帧数直接写在命令模板中编辑。</p>
-        <p>每条预设 / 自定义用例都通过「生成用例的掩码」标签列表配置参与生成的相机：默认列出每台已启用相机对应的单相机掩码（如 <code>0x0001</code>、<code>0 0 0x0100 0</code>），可直接输入掩码（如组合掩码 <code>0x0011</code>）后回车添加，也可删除已有标签；未配置任何掩码时该用例不会生成。</p>
+        <p>每条预设 / 自定义用例都通过「生成用例的掩码」标签列表配置参与生成的相机：默认列出每台已启用相机对应的单相机掩码（如 <code>0x0001</code>、<code>0 0 0x0100 0</code>），可直接输入掩码（如组合掩码 <code>0x0011</code>）后回车添加，也可删除已有标签；列表下方提供「全删」「单独相机各一条」「全体相机」快捷键，分别清空掩码、恢复每台已启用相机各一个单相机掩码、把全部已启用相机合并为一个组合掩码；未配置任何掩码时该用例不会生成。</p>
         <ul>
           <li><strong>还原默认模板</strong>：改乱了可一键恢复预设内容</li>
           <li><strong>关闭标签</strong>：× 只在本次隐藏，不删除；通过「重新打开预设标签」找回</li>
           <li><strong>拖拽排序</strong>：按住标签拖动可调整功能测试标签页顺序，顺序会自动保存到草稿</li>
           <li><strong>+ 自定义用例</strong>：新增自己的模板，标题取「测试类型」或「自定义用例 N」，可单独开关是否参与本次生成</li>
         </ul>
+        <p>「压力测试」步骤使用与功能测试相同的模板机制：可编辑用例描述、前置条件、测试步骤、预期结果与优先级，支持 <code>{config}</code> / <code>{mask}</code> / <code>{sensorid}</code> / <code>{repeat_count}</code> 等占位符；可配置反复起流次数（默认 10 次）；掩码列表操作与功能测试一致（默认每台已启用相机一个单相机掩码，可手动输入组合掩码），每个掩码各生成一条用例。</p>
       </div>
     </div>
 
@@ -866,7 +867,7 @@ OX03F10 → -m "0 0x1 0 0"</div>
         <table class="field-table">
           <tr><th>步骤</th><th>内容</th><th>用例 ID 前缀</th></tr>
           <tr><td class="field-name">功能测试</td><td class="field-desc">raw / YUV / ro / 内参 / dl el / 起流</td><td class="field-desc"><code>FT_组合号_序号</code></td></tr>
-          <tr><td class="field-name">压力测试</td><td class="field-desc">配置相机组合与反复起流次数</td><td class="field-desc"><code>ST_组合号_序号</code></td></tr>
+          <tr><td class="field-name">压力测试</td><td class="field-desc">编辑描述 / 前置 / 步骤 / 预期模板（支持占位符）与掩码列表，配置反复起流次数</td><td class="field-desc"><code>ST_组合号_序号</code></td></tr>
           <tr><td class="field-name">稳定性测试</td><td class="field-desc">配置相机组合与起流时长（分钟）</td><td class="field-desc"><code>SL_组合号_序号</code></td></tr>
         </table>
         <p>导出的 xlsx 按测试类型写入「功能测试 / 压力测试 / 稳定性测试」三个 sheet，沿用 <code>docs/case.xlsx</code> 的格式：自动扩展带格式的行、自动筛选、统计公式。</p>

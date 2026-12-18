@@ -11,7 +11,8 @@
  *   链路，验证帧率降为 0 后恢复
  * - 起流测试：在板端终端 sudo 执行起流命令，验证可正常起流且帧率稳定
  *
- * 压力测试单独成组：每条用例可配置同时起流的相机组合与「反复起流 N 次」。
+ * 压力测试单独成组：与功能测试预设共用模板编辑与掩码列表机制，
+ * 支持 {repeat_count} 占位符表示反复起流次数。
  * 后续新增类型时按同样结构扩展。
  */
 import type {
@@ -31,6 +32,7 @@ import type {
 import {
   DEFAULT_STABILITY_DURATION_MINUTES,
   DEFAULT_STRESS_REPEAT_COUNT,
+  DEFAULT_STRESS_TEST_OPTIONS,
   PRESET_CASE_KEYS,
   TEST_TYPE_CUSTOM,
   TEST_TYPE_DL_EL,
@@ -375,7 +377,7 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
   },
   stream: {
     test_type: TEST_TYPE_STREAM,
-    description: '验证 {mask} 的起流情况',
+    description: '验证 group{group} linkindex{link_index}: {module} 的起流情况',
     prerequisites: '1、模组已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.stream}`,
@@ -384,7 +386,7 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
       '2、正常起流后等待5s',
       '3、输入q退出'
     ].join('\n'),
-    expected: '1、执行命令无报错，可正常起流\n2、可以看到帧率稳定在30FPS',
+    expected: '1、执行命令无报错，可正常起流\n2、可以看到帧率稳定在{fps}FPS',
     priority: 'P1',
   },
 }
@@ -750,14 +752,24 @@ export function isCustomCaseTemplateUsable(template: CustomCaseTemplate): boolea
     .some((text) => (text || '').trim().length > 0)
 }
 
-// ============================================================================
-// 压力测试：反复起流
-// ============================================================================
+/**
+ * 压力测试：反复起流
+ *
+ * 与功能测试预设共用同一套模板机制：描述 / 前置条件 / 测试步骤 / 预期结果
+ * 均支持占位符，掩码列表（masks）未填写时默认每台已启用相机各一个单相机掩码，
+ * 每个掩码各生成一条用例；额外提供 {repeat_count} 占位符表示反复起流次数。
+ */
+
+/** 压力测试模板额外支持的占位符（在功能测试占位符基础上增加反复起流次数） */
+export const STRESS_TEMPLATE_PLACEHOLDERS: Array<{ key: string; label: string }> = [
+  ...CASE_TEMPLATE_PLACEHOLDERS,
+  { key: 'repeat_count', label: '反复起流次数' },
+]
 
 /**
  * 构造压力测试起流命令。
  *
- * 与功能测试不同，压力测试只关注反复起流本身，不落盘文件，因此不带
+ * 压力测试只关注反复起流本身，不落盘文件，因此不带
  * -f / --skipFrames / --writeFrames。掩码组数与平台配置 enableMasks 数量一致，
  * 例如四组平台：./nvsipl_camera -c <平台> -m "0 0x0001 0 0" -R -0 -1 -2 -s -Z
  */
@@ -795,22 +807,65 @@ function combinationSensorFps(
   return Array.from(fpsSet)
 }
 
-/** 组装压力测试预期结果：每次均可正常起流，反复 N 次帧率稳定 */
-function buildStressExpected(
-  rows: PlatformTopologyRow[],
-  repeatCount: number,
-  sensors?: SensorConfig[],
-): string {
-  const fpsList = combinationSensorFps(rows, sensors)
-  let line2 = `2、反复起流${repeatCount}次均能正常出帧，帧率稳定`
-  if (fpsList.length === 1) {
-    line2 = `2、反复起流${repeatCount}次均能正常出帧，帧率稳定在 ${fpsList[0]}fps 左右`
-  } else if (fpsList.length > 1) {
-    line2 =
-      `2、反复起流${repeatCount}次均能正常出帧，各相机帧率符合配置` +
-      `（${fpsList.join('/')}fps）`
+/** 旧版压力测试配置：按相机组合列表保存 */
+interface LegacyStressOptions {
+  combinations?: Array<{
+    camera_keys?: string[]
+    repeat_count?: number
+  }>
+  description?: string
+  prerequisites?: string
+  steps?: string
+  expected?: string
+  priority?: string
+  repeat_count?: number
+  masks?: string[]
+}
+
+/**
+ * 规范化压力测试配置，兼容旧草稿中的「相机组合」结构。
+ *
+ * 旧版 combinations 会按平台拓扑转换为对应的 -m 掩码列表（未能解析的组合忽略），
+ * 反复起流次数取第一条组合的 repeat_count；缺失字段使用默认模板。
+ */
+export function normalizeStressOptions(
+  raw?: LegacyStressOptions | null,
+  platform?: PlatformConfig | null,
+): StressTestOptions {
+  if (!raw) return { ...DEFAULT_STRESS_TEST_OPTIONS }
+  const base: StressTestOptions = {
+    ...DEFAULT_STRESS_TEST_OPTIONS,
+    ...raw,
+    masks: raw.masks,
   }
-  return `1、每次执行起流命令均无报错，可正常起流\n${line2}\n3、全程无异常退出`
+  if (base.masks !== undefined) return base
+  const combinations = raw.combinations ?? []
+  if (combinations.length === 0) return base
+
+  const groupCount = platformMaskGroupCount(platform)
+  const rowByKey = new Map<string, PlatformTopologyRow>()
+  ;(platform?.topology ?? []).forEach((row, index) => {
+    if (row.enabled === false) return
+    rowByKey.set(topologyRowKey(row, index), row)
+  })
+  const masks: string[] = []
+  combinations.forEach((combination) => {
+    const rows = Array.from(new Set(combination.camera_keys ?? []))
+      .map((key) => rowByKey.get(key))
+      .filter((row): row is PlatformTopologyRow => Boolean(row))
+    if (rows.length === 0) return
+    masks.push(buildMaskForRows(rows, groupCount))
+  })
+  const firstRepeat = combinations[0]?.repeat_count
+  return {
+    ...base,
+    repeat_count: Math.max(
+      1,
+      Math.floor(firstRepeat || base.repeat_count || DEFAULT_STRESS_REPEAT_COUNT),
+    ),
+    // 旧版未配置可用组合时保持空列表，避免意外回退到默认单相机掩码
+    masks,
+  }
 }
 
 interface GenerateStressOptions {
@@ -820,7 +875,7 @@ interface GenerateStressOptions {
   sensors?: SensorConfig[]
 }
 
-/** 按配置的每条「相机组合 + 起流次数」生成一条压力测试用例 */
+/** 按掩码列表生成压力测试用例（每个掩码一条） */
 export function generateStressCases({
   platform,
   selection,
@@ -829,48 +884,54 @@ export function generateStressCases({
 }: GenerateStressOptions): GeneratedCase[] {
   if (!selection.stress) return []
 
-  const rowByKey = new Map<string, PlatformTopologyRow>()
+  const groupCount = platformMaskGroupCount(platform)
+  const enabledRows: EnabledRowEntry[] = []
   platform.topology.forEach((row, index) => {
-    // 未启用的相机不参与测试组合（保留原始下标，保证草稿中的组合 key 仍可解析）
-    if (row.enabled === false) return
-    rowByKey.set(topologyRowKey(row, index), row)
+    if (row.enabled !== false) enabledRows.push({ row, index })
   })
 
+  const repeatCount = Math.max(
+    1,
+    Math.floor(options.repeat_count || DEFAULT_STRESS_REPEAT_COUNT),
+  )
+  const template: StressTestOptions = {
+    ...DEFAULT_STRESS_TEST_OPTIONS,
+    ...options,
+  }
+  const masks = templateMasks(template.masks, enabledRows, groupCount)
+
   const cases: GeneratedCase[] = []
-  const groupCount = platformMaskGroupCount(platform)
-  ;(options.combinations ?? []).forEach((combination) => {
-    const cameraKeys = Array.from(new Set(combination.camera_keys ?? []))
-    const rows = cameraKeys
-      .map((key) => rowByKey.get(key))
-      .filter((row): row is PlatformTopologyRow => Boolean(row))
-    if (rows.length === 0) return
-
-    const repeatCount = Math.max(
-      1,
-      Math.floor(combination.repeat_count || DEFAULT_STRESS_REPEAT_COUNT),
+  masks.forEach((mask, maskIndex) => {
+    const matched = rowsForMask(mask, enabledRows, groupCount)
+    // 掩码未匹配到已启用相机时（用户手动配置的掩码），用第一台已启用相机替换其他占位符
+    const rows = matched.length > 0 ? matched : enabledRows.slice(0, 1)
+    const first = rows[0]
+    if (!first) return
+    const combined = rows.length > 1
+    const context = buildCaseTemplateContext(
+      platform,
+      first.row,
+      sensors,
+      groupCount,
+      mask,
     )
-    const mask = buildMaskForRows(rows, groupCount)
-    const sensorId = rows[0].sensor_id ?? rows[0].link_index
-
+    if (combined) {
+      context.group = rows.map(({ row }) => row.group).join('+')
+      context.module = rows.map(({ row }) => row.module || '-').join('+')
+    }
+    context.repeat_count = String(repeatCount)
     cases.push({
-      key: `stress-${combination.id}`,
-      group: rows.map((row) => row.group).join('+'),
-      link_index: rows[0].link_index,
-      module: rows.map((row) => row.module || '-').join('+'),
-      sensor_id: rows.length === 1 ? rows[0].sensor_id : null,
+      key: `stress-${maskIndex}--${first.row.group_index}-${first.row.link_index}-${first.index}`,
+      group: rows.map(({ row }) => row.group).join('+'),
+      link_index: first.row.link_index,
+      module: rows.map(({ row }) => row.module || '-').join('+'),
+      sensor_id: combined ? null : first.row.sensor_id,
       test_type: TEST_TYPE_STRESS,
-      description: `验证相机组合掩码 "${mask}" 反复起流 ${repeatCount} 次的稳定性`,
-      prerequisites: buildStressPrerequisites(rows),
-      steps: [
-        appendCommandNotes(
-          `1、输入命令：${buildStressCommand(platform.name, rows, groupCount)}`,
-          BASE_COMMAND_NOTES,
-        ),
-        `2、输入gc ${sensorId}`,
-        `3、反复起流${repeatCount}次`,
-      ].join('\n'),
-      expected: buildStressExpected(rows, repeatCount, sensors),
-      priority: 'P1',
+      description: renderCaseTemplate(template.description, context),
+      prerequisites: renderCaseTemplate(template.prerequisites, context),
+      steps: renderCaseTemplate(template.steps, context),
+      expected: renderCaseTemplate(template.expected, context),
+      priority: (template.priority || '').trim() || 'P1',
     })
   })
 

@@ -36,6 +36,7 @@ import {
 } from 'antd'
 import {
   buildCaseTemplateContext,
+  buildMaskForRows,
   CASE_TEMPLATE_PLACEHOLDERS,
   defaultTemplateMasks,
   isCustomCaseTemplateUsable,
@@ -666,9 +667,6 @@ export default function FunctionalGenStep({
         <Text type="secondary">生成用例的掩码（-m，默认每台已启用相机一个单相机掩码，可直接输入掩码后回车添加）</Text>
         {(() => {
           const effectiveMasks = templateMasks(fields.masks, enabledCameraEntries, maskGroupCount)
-          const isSameAsDefault =
-            effectiveMasks.length === defaultMasks.length &&
-            effectiveMasks.every((mask, i) => mask === defaultMasks[i])
           return (
             <>
               <Select
@@ -690,17 +688,57 @@ export default function FunctionalGenStep({
                 optionFilterProp="label"
                 notFoundContent="平台拓扑中没有已启用的相机"
               />
-              <div style={{ marginTop: 4 }}>
-                {effectiveMasks.length === 0 ? (
-                  <Text type="danger" style={{ fontSize: 12 }}>
-                    未配置任何掩码，该用例不会生成
-                  </Text>
-                ) : (
-                  !isSameAsDefault && (
-                    <Button size="small" onClick={() => onChange({ masks: undefined })}>
-                      恢复默认单相机掩码
-                    </Button>
-                  )
+              <div style={{ marginTop: 6 }}>
+                <Space wrap size={[6, 6]}>
+                  <Button
+                    size="small"
+                    disabled={effectiveMasks.length === 0}
+                    onClick={() => onChange({ masks: [] })}
+                  >
+                    全删
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={defaultMasks.length === 0}
+                    onClick={() => {
+                      const nextMasks = [...effectiveMasks]
+                      defaultMasks.forEach((mask) => {
+                        if (!nextMasks.includes(mask)) nextMasks.push(mask)
+                      })
+                      const sameAsDefault =
+                        nextMasks.length === defaultMasks.length &&
+                        nextMasks.every((mask, i) => mask === defaultMasks[i])
+                      onChange({ masks: sameAsDefault ? undefined : nextMasks })
+                    }}
+                  >
+                    单独相机各一条
+                  </Button>
+                  <Button
+                    size="small"
+                    disabled={defaultMasks.length === 0}
+                    onClick={() => {
+                      const allMask = buildMaskForRows(
+                        enabledCameraEntries.map(({ row }) => row),
+                        maskGroupCount,
+                      )
+                      if (!effectiveMasks.includes(allMask)) {
+                        const nextMasks = [...effectiveMasks, allMask]
+                        const sameAsDefault =
+                          nextMasks.length === defaultMasks.length &&
+                          nextMasks.every((mask, i) => mask === defaultMasks[i])
+                        onChange({ masks: sameAsDefault ? undefined : nextMasks })
+                      }
+                    }}
+                  >
+                    全体相机
+                  </Button>
+                </Space>
+                {effectiveMasks.length === 0 && (
+                  <div style={{ marginTop: 4 }}>
+                    <Text type="danger" style={{ fontSize: 12 }}>
+                      未配置任何掩码，该用例不会生成
+                    </Text>
+                  </div>
                 )}
               </div>
             </>

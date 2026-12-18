@@ -1,12 +1,12 @@
 /**
  * 生成测试用例 — 压力测试配置步骤。
  *
- * 每条用例可单独配置：
- * - 起流相机组合：选择一个或多个平台拓扑中的相机，生成命令时合并为同一个 -m 掩码
- * - 反复起流次数：步骤 2 的「反复起流 N 次」
- *
- * 起流命令固定为：
- * ./nvsipl_camera -c <平台> -m "<组合掩码>" -R -0 -1 -2 -s -Z
+ * 与功能测试预设使用同一套模板机制：
+ * - 可编辑用例描述 / 前置条件 / 测试步骤 / 预期结果 / 优先级，所有文本字段
+ *   支持 {config} / {mask} / {sensorid} / {repeat_count} 等占位符；
+ * - 掩码列表与功能测试一致：默认每台已启用相机各一个单相机掩码，可直接输入
+ *   组合掩码后回车添加，每个掩码各生成一条用例；
+ * - 反复起流次数通过 repeat_count 配置，可在模板中用 {repeat_count} 引用。
  */
 import {
   Alert,
@@ -14,31 +14,34 @@ import {
   Checkbox,
   Col,
   Empty,
+  Input,
   InputNumber,
   Row,
   Select,
   Space,
-  Table,
   Tag,
   Tooltip,
   Typography,
 } from 'antd'
-import type { ColumnsType } from 'antd/es/table'
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
 import {
-  buildStressCommand,
+  buildCaseTemplateContext,
+  buildMaskForRows,
+  defaultTemplateMasks,
   platformMaskGroupCount,
-  topologyRowKey,
+  renderCaseTemplate,
+  rowsForMask,
+  STRESS_TEMPLATE_PLACEHOLDERS,
+  templateMasks,
 } from '../../utils/casegen/functionalCases'
 import {
   DEFAULT_STRESS_REPEAT_COUNT,
+  DEFAULT_STRESS_TEST_OPTIONS,
   TEST_TYPE_STRESS,
 } from '../../types/casegen'
 import type {
   FunctionalTestSelection,
   PlatformConfig,
-  PlatformTopologyRow,
-  StressCameraCombination,
+  SensorConfig,
   StressTestOptions,
 } from '../../types/casegen'
 
@@ -52,6 +55,8 @@ interface Props {
   selection: FunctionalTestSelection
   onSelectionChange: (selection: FunctionalTestSelection) => void
   onGenerate: () => void
+  /** 已添加的 sensor 配置（可为空） */
+  sensors?: SensorConfig[]
 }
 
 const codeStyle: React.CSSProperties = {
@@ -66,28 +71,11 @@ const codeStyle: React.CSSProperties = {
   wordBreak: 'break-all',
 }
 
-/** 生成组合唯一 id（同时用于用例 key 与表格 rowKey） */
-function newCombinationId(): string {
-  return `combo-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-}
-
-function createCombination(
-  cameraKeys: string[],
-  repeatCount = DEFAULT_STRESS_REPEAT_COUNT,
-): StressCameraCombination {
-  return {
-    id: newCombinationId(),
-    camera_keys: cameraKeys,
-    repeat_count: repeatCount,
-  }
-}
-
-/** 相机选择项的展示文本：Group / linkIndex / 模组 / sensor */
-function cameraLabel(row: PlatformTopologyRow, index: number): string {
-  return (
-    `Group ${row.group} / link ${row.link_index} · ${row.module || '-'}` +
-    `${row.sensor ? ` · ${row.sensor}` : ''}（拓扑行 ${index + 1}）`
-  )
+/** 在测试步骤末尾追加占位符 */
+const appendPlaceholderText = (steps: string, placeholder: string): string => {
+  const current = steps || ''
+  const separator = current && !current.endsWith('\n') ? '\n' : ''
+  return `${current}${separator}${placeholder}`
 }
 
 export default function StressGenStep({
@@ -98,155 +86,48 @@ export default function StressGenStep({
   selection,
   onSelectionChange,
   onGenerate,
+  sensors,
 }: Props) {
-  const combinations = options.combinations ?? []
-  const cameraOptions = (platform?.topology ?? []).flatMap((row, index) =>
-    row.enabled === false
-      ? []
-      : [{ value: topologyRowKey(row, index), label: cameraLabel(row, index) }],
-  )
-  const rowByKey = new Map<string, PlatformTopologyRow>()
-  platform?.topology.forEach((row, index) => {
-    if (row.enabled === false) return
-    rowByKey.set(topologyRowKey(row, index), row)
-  })
+  const fields: StressTestOptions = { ...DEFAULT_STRESS_TEST_OPTIONS, ...options }
+  const enabledCameraEntries = (platform?.topology ?? [])
+    .map((row, index) => ({ row, index }))
+    .filter(({ row }) => row.enabled !== false)
+  const maskGroupCount = platformMaskGroupCount(platform)
+  /** 默认掩码：每台已启用相机各一个单相机掩码 */
+  const defaultMasks = defaultTemplateMasks(enabledCameraEntries, maskGroupCount)
+  const defaultMaskOptions = defaultMasks.map((mask) => ({
+    value: mask,
+    label: mask,
+  }))
+  const effectiveMasks = templateMasks(fields.masks, enabledCameraEntries, maskGroupCount)
 
-  /** 能生成用例的组合：至少选择了一台已启用的相机 */
-  const validCombinations = combinations.filter(
-    (combination) =>
-      combination.camera_keys.length > 0 &&
-      combination.camera_keys.some((key) => rowByKey.has(key)),
-  )
-  const selectedCameraTotal = validCombinations.reduce(
-    (total, combination) => total + combination.camera_keys.length,
-    0,
-  )
+  const updateFields = (patch: Partial<StressTestOptions>) => {
+    onOptionsChange({ ...fields, ...patch })
+  }
 
-  const firstPreview = validCombinations[0]
-  const previewRows = firstPreview
-    ? firstPreview.camera_keys
-        .map((key) => rowByKey.get(key))
-        .filter((row): row is PlatformTopologyRow => Boolean(row))
+  const previewMask = effectiveMasks[0]
+  const previewRows = previewMask
+    ? rowsForMask(previewMask, enabledCameraEntries, maskGroupCount)
     : []
-
-  const updateCombination = (
-    id: string,
-    patch: Partial<StressCameraCombination>,
-  ) => {
-    onOptionsChange({
-      ...options,
-      combinations: combinations.map((combination) =>
-        combination.id === id ? { ...combination, ...patch } : combination,
-      ),
-    })
-  }
-
-  const addCombination = () => {
-    const firstEnabled = (platform?.topology ?? [])
-      .map((row, index) => ({ row, index }))
-      .find(({ row }) => row.enabled !== false)
-    const firstKey =
-      platform && firstEnabled
-        ? topologyRowKey(firstEnabled.row, firstEnabled.index)
-        : ''
-    onOptionsChange({
-      ...options,
-      combinations: [...combinations, createCombination(firstKey ? [firstKey] : [])],
-    })
-  }
-
-  /** 每个已启用的相机各生成一条用例（追加到现有配置） */
-  const addOnePerCamera = () => {
-    if (!platform) return
-    const next = platform.topology.flatMap((row, index) =>
-      row.enabled === false
-        ? []
-        : [createCombination([topologyRowKey(row, index)])],
-    )
-    onOptionsChange({ ...options, combinations: [...combinations, ...next] })
-  }
-
-  /** 所有已启用的相机放在同一个组合中同时起流（追加到现有配置） */
-  const addAllInOne = () => {
-    if (!platform) return
-    const allKeys = platform.topology.flatMap((row, index) =>
-      row.enabled === false ? [] : [topologyRowKey(row, index)],
-    )
-    if (allKeys.length === 0) return
-    onOptionsChange({
-      ...options,
-      combinations: [...combinations, createCombination(allKeys)],
-    })
-  }
-
-  const removeCombination = (id: string) => {
-    onOptionsChange({
-      ...options,
-      combinations: combinations.filter((combination) => combination.id !== id),
-    })
-  }
-
-  const columns: ColumnsType<StressCameraCombination> = [
-    {
-      title: '#',
-      key: 'index',
-      width: 50,
-      render: (_value, _record, index) => index + 1,
-    },
-    {
-      title: '起流相机组合',
-      dataIndex: 'camera_keys',
-      key: 'camera_keys',
-      render: (_value, record) => (
-        <Select
-          mode="multiple"
-          allowClear
-          style={{ width: '100%' }}
-          placeholder="请选择参与同时起流的相机"
-          value={record.camera_keys}
-          onChange={(value) => updateCombination(record.id, { camera_keys: value })}
-          options={cameraOptions}
-          optionFilterProp="label"
-          notFoundContent="平台拓扑中没有相机"
-        />
-      ),
-    },
-    {
-      title: '反复起流次数',
-      dataIndex: 'repeat_count',
-      key: 'repeat_count',
-      width: 150,
-      render: (_value, record) => (
-        <InputNumber
-          min={1}
-          max={10000}
-          precision={0}
-          style={{ width: '100%' }}
-          value={record.repeat_count}
-          onChange={(value) =>
-            updateCombination(record.id, {
-              repeat_count: Math.max(1, Math.floor(Number(value ?? DEFAULT_STRESS_REPEAT_COUNT))),
-            })
+  const previewEntry = previewRows[0] ?? enabledCameraEntries[0]
+  const previewContext =
+    platform && previewEntry
+      ? (() => {
+          const context = buildCaseTemplateContext(
+            platform,
+            previewEntry.row,
+            sensors,
+            maskGroupCount,
+            previewMask,
+          )
+          if (previewRows.length > 1) {
+            context.group = previewRows.map(({ row }) => row.group).join('+')
+            context.module = previewRows.map(({ row }) => row.module || '-').join('+')
           }
-        />
-      ),
-    },
-    {
-      title: '操作',
-      key: 'actions',
-      width: 80,
-      render: (_value, record) => (
-        <Button
-          danger
-          type="link"
-          icon={<DeleteOutlined />}
-          onClick={() => removeCombination(record.id)}
-        >
-          删除
-        </Button>
-      ),
-    },
-  ]
+          context.repeat_count = String(fields.repeat_count)
+          return context
+        })()
+      : null
 
   return (
     <div style={{ display: visible ? undefined : 'none' }}>
@@ -255,94 +136,235 @@ export default function StressGenStep({
         showIcon
         style={{ marginBottom: 16 }}
         message="压力测试：反复起流"
-        description='每条用例可单独配置同时起流的相机组合与反复起流次数。起流命令固定为 ./nvsipl_camera -c <平台> -m "<组合掩码>" -R -0 -1 -2 -s -Z，步骤 2 写为「输入gc N」，步骤 3 写为「反复起流N次」；系统会按轮次执行显式 gc、检测帧率并退出，不会自动注入 gc。'
+        description='描述 / 前置条件 / 测试步骤 / 预期结果均可编辑并支持占位符（{config} {mask} {sensorid} {repeat_count} 等）；掩码列表与功能测试一致，默认每台已启用相机一个单相机掩码，每个掩码各生成一条用例。系统会按轮次执行显式 gc、检测帧率并退出，不会自动注入 gc。'
       />
 
       {!platform ? (
         <Empty description="请先在「平台配置」步骤选择平台配置" style={{ padding: '32px 0' }} />
       ) : (
-        <>
-          <Space direction="vertical" size={12} style={{ width: '100%' }}>
-            <Space wrap>
-              <Checkbox
-                checked={selection.stress}
-                onChange={(event) =>
-                  onSelectionChange({ ...selection, stress: event.target.checked })
-                }
-              >
-                {TEST_TYPE_STRESS}
-              </Checkbox>
-              <Tag color="volcano">反复起流</Tag>
-              <Text type="secondary">
-                {!selection.stress
-                  ? '未启用压力测试，不会生成压力测试用例'
-                  : validCombinations.length === 0
-                    ? '请至少添加一条包含相机的组合'
-                    : `将生成 ${validCombinations.length} 条用例（共 ${selectedCameraTotal} 个相机配置）`}
-              </Text>
-            </Space>
-
-            {selection.stress && (
-              <>
-                <Space wrap>
-                  <Button icon={<PlusOutlined />} onClick={addCombination}>
-                    添加相机组合
-                  </Button>
-                  <Tooltip title="为平台拓扑中的每个相机各追加一条单独起流的压力测试用例">
-                    <Button onClick={addOnePerCamera}>每个已启用相机各一条</Button>
-                  </Tooltip>
-                  <Tooltip title="把平台拓扑中的所有相机追加为同一个组合，验证多相机同时起流">
-                    <Button onClick={addAllInOne}>全部已启用相机一条组合</Button>
-                  </Tooltip>
-                </Space>
-
-                {combinations.length === 0 ? (
-                  <Empty
-                    image={Empty.PRESENTED_IMAGE_SIMPLE}
-                    description="尚未配置压力测试组合，点击「添加相机组合」开始配置"
-                    style={{ padding: '16px 0' }}
-                  />
-                ) : (
-                  <Table
-                    size="small"
-                    bordered
-                    rowKey="id"
-                    columns={columns}
-                    dataSource={combinations}
-                    pagination={false}
-                  />
-                )}
-
-                {previewRows.length > 0 && (
-                  <Row gutter={16}>
-                    <Col span={24}>
-                      <Text strong>
-                        压测命令预览（组合 {firstPreview.id.slice(-6)}：
-                        {firstPreview.repeat_count} 次）
-                      </Text>
-                      <pre style={codeStyle}>
-                        {[
-                          `1、输入命令：${buildStressCommand(platform.name, previewRows, platformMaskGroupCount(platform))}`,
-                          `2、反复起流${firstPreview.repeat_count}次`,
-                        ].join('\n')}
-                      </pre>
-                    </Col>
-                  </Row>
-                )}
-              </>
-            )}
-
-            <div style={{ textAlign: 'right' }}>
-              <Button
-                type="primary"
-                disabled={!selection.stress || validCombinations.length === 0}
-                onClick={onGenerate}
-              >
-                生成用例
-              </Button>
-            </div>
+        <Space direction="vertical" size={12} style={{ width: '100%' }}>
+          <Space wrap align="center">
+            <Checkbox
+              checked={selection.stress}
+              onChange={(event) =>
+                onSelectionChange({ ...selection, stress: event.target.checked })
+              }
+            >
+              {TEST_TYPE_STRESS}
+            </Checkbox>
+            <Tag color="volcano">反复起流</Tag>
+            <Text type="secondary">
+              {!selection.stress
+                ? '未启用压力测试，不会生成压力测试用例'
+                : effectiveMasks.length === 0
+                  ? '请至少配置一个掩码'
+                  : `将生成 ${effectiveMasks.length} 条用例`}
+            </Text>
+            <Button
+              size="small"
+              onClick={() =>
+                onOptionsChange({
+                  ...DEFAULT_STRESS_TEST_OPTIONS,
+                  masks: undefined,
+                })
+              }
+            >
+              恢复默认模板
+            </Button>
           </Space>
-        </>
+
+          {selection.stress && (
+            <>
+              <Row gutter={12}>
+                <Col xs={12} md={6}>
+                  <Text type="secondary">优先级</Text>
+                  <Input
+                    value={fields.priority}
+                    onChange={(e) => updateFields({ priority: e.target.value })}
+                    placeholder="P1"
+                  />
+                </Col>
+                <Col xs={12} md={6}>
+                  <Text type="secondary">反复起流次数</Text>
+                  <InputNumber
+                    min={1}
+                    max={10000}
+                    precision={0}
+                    style={{ width: '100%' }}
+                    value={fields.repeat_count}
+                    onChange={(value) =>
+                      updateFields({
+                        repeat_count: Math.max(
+                          1,
+                          Math.floor(Number(value ?? DEFAULT_STRESS_REPEAT_COUNT)),
+                        ),
+                      })
+                    }
+                  />
+                </Col>
+              </Row>
+
+              <div>
+                <Text type="secondary">生成用例的掩码（-m，默认每台已启用相机一个单相机掩码，可直接输入掩码后回车添加）</Text>
+                <Select
+                  mode="tags"
+                  allowClear
+                  style={{ width: '100%', marginTop: 4 }}
+                  placeholder="选择默认单相机掩码，或直接输入掩码（如 0x0011 0 0 0）后回车"
+                  value={effectiveMasks}
+                  onChange={(value: string[]) => {
+                    const cleaned = Array.from(
+                      new Set(value.map((item) => item.trim()).filter(Boolean)),
+                    )
+                    const sameAsDefault =
+                      cleaned.length === defaultMasks.length &&
+                      cleaned.every((mask, i) => mask === defaultMasks[i])
+                    updateFields({ masks: sameAsDefault ? undefined : cleaned })
+                  }}
+                  options={defaultMaskOptions}
+                  optionFilterProp="label"
+                  notFoundContent="平台拓扑中没有已启用的相机"
+                />
+                <div style={{ marginTop: 6 }}>
+                  <Space wrap size={[6, 6]}>
+                    <Button
+                      size="small"
+                      disabled={effectiveMasks.length === 0}
+                      onClick={() => updateFields({ masks: [] })}
+                    >
+                      全删
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={defaultMasks.length === 0}
+                      onClick={() => {
+                        const nextMasks = [...effectiveMasks]
+                        defaultMasks.forEach((mask) => {
+                          if (!nextMasks.includes(mask)) nextMasks.push(mask)
+                        })
+                        const sameAsDefault =
+                          nextMasks.length === defaultMasks.length &&
+                          nextMasks.every((mask, i) => mask === defaultMasks[i])
+                        updateFields({ masks: sameAsDefault ? undefined : nextMasks })
+                      }}
+                    >
+                      单独相机各一条
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={defaultMasks.length === 0}
+                      onClick={() => {
+                        const allMask = buildMaskForRows(
+                          enabledCameraEntries.map(({ row }) => row),
+                          maskGroupCount,
+                        )
+                        if (!effectiveMasks.includes(allMask)) {
+                          const nextMasks = [...effectiveMasks, allMask]
+                          const sameAsDefault =
+                            nextMasks.length === defaultMasks.length &&
+                            nextMasks.every((mask, i) => mask === defaultMasks[i])
+                          updateFields({ masks: sameAsDefault ? undefined : nextMasks })
+                        }
+                      }}
+                    >
+                      全体相机
+                    </Button>
+                  </Space>
+                  {effectiveMasks.length === 0 && (
+                    <div style={{ marginTop: 4 }}>
+                      <Text type="danger" style={{ fontSize: 12 }}>
+                        未配置任何掩码，压力测试不会生成用例
+                      </Text>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <Text type="secondary">用例描述</Text>
+                <Input.TextArea
+                  autoSize={{ minRows: 2, maxRows: 4 }}
+                  value={fields.description}
+                  onChange={(e) => updateFields({ description: e.target.value })}
+                />
+              </div>
+
+              <div>
+                <Text type="secondary">前置条件</Text>
+                <Input.TextArea
+                  autoSize={{ minRows: 2, maxRows: 4 }}
+                  value={fields.prerequisites}
+                  onChange={(e) => updateFields({ prerequisites: e.target.value })}
+                />
+              </div>
+
+              <div>
+                <Text type="secondary">测试步骤（支持占位符）</Text>
+                <Input.TextArea
+                  autoSize={{ minRows: 4, maxRows: 12 }}
+                  value={fields.steps}
+                  onChange={(e) => updateFields({ steps: e.target.value })}
+                  style={{ fontFamily: 'monospace' }}
+                />
+                <div style={{ marginTop: 6 }}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    点击占位符追加到测试步骤末尾：
+                  </Text>
+                  <div style={{ marginTop: 4 }}>
+                    <Space wrap size={[4, 4]}>
+                      {STRESS_TEMPLATE_PLACEHOLDERS.map((item) => (
+                        <Tooltip key={item.key} title={item.label}>
+                          <Tag
+                            color="geekblue"
+                            style={{ cursor: 'pointer', marginInlineEnd: 0, fontSize: 12 }}
+                            onClick={() =>
+                              updateFields({
+                                steps: appendPlaceholderText(fields.steps, `{${item.key}}`),
+                              })
+                            }
+                          >
+                            {`{${item.key}}`}
+                          </Tag>
+                        </Tooltip>
+                      ))}
+                    </Space>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <Text type="secondary">预期结果</Text>
+                <Input.TextArea
+                  autoSize={{ minRows: 3, maxRows: 8 }}
+                  value={fields.expected}
+                  onChange={(e) => updateFields({ expected: e.target.value })}
+                />
+              </div>
+
+              {previewContext && previewEntry && (
+                <div>
+                  <Text type="secondary" style={{ fontSize: 12 }}>
+                    测试步骤预览（{previewMask ? `掩码 ${previewMask} · ` : ''}
+                    {previewEntry.row.group}: {previewEntry.row.link_index}: {previewEntry.row.module}）
+                  </Text>
+                  <pre style={codeStyle}>
+                    {renderCaseTemplate(fields.steps, previewContext)}
+                  </pre>
+                </div>
+              )}
+            </>
+          )}
+
+          <div style={{ textAlign: 'right' }}>
+            <Button
+              type="primary"
+              disabled={!selection.stress || effectiveMasks.length === 0}
+              onClick={onGenerate}
+            >
+              生成用例
+            </Button>
+          </div>
+        </Space>
       )}
     </div>
   )
