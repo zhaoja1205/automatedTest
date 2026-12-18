@@ -69,6 +69,7 @@ const UNIT_SIDER_MENUS = [
   { key: 'divider-integration', type: 'divider' as const },
   { key: '/casegen/integration', icon: <ApartmentOutlined />, label: '集成测试用例' },
   { key: '/integrationtest/run', icon: <PlayCircleOutlined />, label: '集成测试执行' },
+  { key: '/integrationtest/report', icon: <FileDoneOutlined />, label: '集成测试报告' },
   { key: 'divider-unit-config', type: 'divider' as const },
   { key: '/unittest/config', icon: <SettingOutlined />, label: '单元测试配置' },
 ]
@@ -175,6 +176,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/unittest/run')) return '/unittest/run'
     if (path.startsWith('/casegen/unit')) return '/casegen/unit'
     // 集成测试模块
+    if (path.startsWith('/integrationtest/report')) return '/integrationtest/report'
     if (path.startsWith('/integrationtest/run')) return '/integrationtest/run'
     if (path.startsWith('/casegen/integration')) return '/casegen/integration'
     // 软件测试模块（用例生成）

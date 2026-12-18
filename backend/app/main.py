@@ -30,6 +30,7 @@ from app.api.merge_routes import router as merge_router
 from app.api.unit_run_routes import router as unit_run_router
 from app.api.unit_report_routes import router as unit_report_router
 from app.api.integration_routes import router as integration_router
+from app.api.integration_report_routes import router as integration_report_router
 
 # 全局 session 注册表（替代原来的单 app_state）
 session_store = SessionStore()
@@ -131,6 +132,7 @@ app.include_router(merge_router, prefix="/api/merge")
 app.include_router(unit_run_router, prefix="/api/casegen")
 app.include_router(unit_report_router, prefix="/api/casegen")
 app.include_router(integration_router, prefix="/api/casegen")
+app.include_router(integration_report_router, prefix="/api/casegen")
 
 SESSION_HEADER = "X-Session-ID"
 

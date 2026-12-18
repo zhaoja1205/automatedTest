@@ -22,6 +22,7 @@ import MergeCasesPage from './pages/casegen/MergeCasesPage'
 import UnitTestRunPage from './pages/unittest/UnitTestRunPage'
 import IntegrationTestGenPage from './pages/casegen/IntegrationTestGenPage'
 import IntegrationTestRunPage from './pages/integrationtest/IntegrationTestRunPage'
+import IntegrationTestReportPage from './pages/integrationtest/IntegrationTestReportPage'
 import UnitTestReportPage from './pages/unittest/UnitTestReportPage'
 import UnitTestConfigPage from './pages/unittest/UnitTestConfigPage'
 import AspiceProjectsPage from './pages/aspice/AspiceProjectsPage'
@@ -69,6 +70,7 @@ function App() {
           {/* 集成测试模块 */}
           <Route path="/casegen/integration" element={<IntegrationTestGenPage />} />
           <Route path="/integrationtest/run" element={<IntegrationTestRunPage />} />
+          <Route path="/integrationtest/report" element={<IntegrationTestReportPage />} />
           {/* ASPICE 文档模块 */}
           <Route path="/aspice/projects" element={<AspiceProjectsPage />} />
           <Route path="/aspice/new" element={<AspiceWizardPage />} />

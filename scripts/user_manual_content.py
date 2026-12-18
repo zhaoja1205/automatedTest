@@ -56,6 +56,9 @@ BODY: list[tuple] = [
             ["单元测试用例", "单元测试", "扫描源码、划分 Module、生成测试目录"],
             ["单元测试执行", "单元测试", "运行 / 清除单个 gtest 用例并查看覆盖率"],
             ["单元测试报告", "单元测试", "按源文件汇总用例结果，导出 Excel"],
+            ["集成测试用例", "单元测试", "扫描源码、勾选文件并生成集成测试目录"],
+            ["集成测试执行", "单元测试", "运行 / 清除集成测试并查看报告与覆盖率"],
+            ["集成测试报告", "单元测试", "解析集成测试用例并导出集成测试报告"],
             ["单元测试配置", "单元测试", "测试人员、默认测试环境、默认目录"],
             ["执行记录", "记录报告", "历史执行列表、查看明细、对比、下载结果"],
             ["测试报告", "记录报告", "基于某次执行生成摘要报告或 AI 报告"],
@@ -379,7 +382,22 @@ BODY: list[tuple] = [
     ("p", "尚未生成 gtest 报告的文件会标出「未执行」并给出提示；无用例的文件默认隐藏，可用开关显示。"
           "测试人员与测试环境默认值来自「单元测试配置」。"),
 
-    ("h2", "7.4  单元测试配置"),
+    ("h2", "7.4  集成测试"),
+    ("p", "集成测试不划分 Module：在「集成测试用例」勾选参与集成的源文件后生成一个集成测试目录，"
+          "在「集成测试执行」运行 run.sh 并查看 gtest 结果与覆盖率，与单元测试页面一致。"),
+    ("p", "测试文件 test_*.cpp 中每个 TEST / TEST_F 正上方需要写 CASE_BEGIN / CASE_END 注释块，"
+          "字段依次为 Test Class / Test API / Test Case ID / Test Case / Test Case Types / Test method / "
+          "Test case design method / precondition / Test Procedure / Expect Result / Automation / Test Module。"),
+    ("h3", "7.4.1  集成测试报告"),
+    ("steps", [
+        "进入「单元测试 → 集成测试报告」，填写集成测试目录，按需填写测试人员、软件版本、测试日期。",
+        "点击 **生成报告**，按测试文件分组展示用例表与通过 / 失败 / 跳过 / 未执行统计，并显示覆盖率。",
+        "用关键字搜索或「全部结论」下拉过滤。",
+        "点击 **导出 Excel**，按《软件集成测试用例模板.xlsx》导出：用例明细写入「2-测试用例」，"
+        "按 Test Module 汇总的 API 覆盖与用例执行统计写入「1-测试用例统计」，测试对象写入「Introduction 简介」。",
+    ]),
+
+    ("h2", "7.5  单元测试配置"),
     ("table", {
         "cols": ["字段", "作用"],
         "rows": [
@@ -671,6 +689,8 @@ BODY: list[tuple] = [
             ["POST", "/api/unit-run/clear", "清除用例产物"],
             ["POST", "/api/unit-report/build", "生成单元测试报告"],
             ["POST", "/api/unit-report/export", "导出单元测试报告"],
+            ["POST", "/api/casegen/integration-report/build", "生成集成测试报告"],
+            ["POST", "/api/casegen/integration-report/export", "导出集成测试报告"],
             ["POST", "/api/merge/preview", "预览合并"],
             ["POST", "/api/merge/execute", "执行合并"],
         ],

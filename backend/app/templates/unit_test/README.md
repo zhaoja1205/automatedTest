@@ -21,7 +21,7 @@
   - `mirror/`：源文件与源文件同目录、同主文件名的头文件
   - `Makefile`：由 `Makefile.template` 渲染
   - `test_<源文件主名>.cpp`：空文件，后续补充 gtest 代码
-  - `AI_PROMPT.md`：交给 AI 工具的单文件提示词，包含源码项目根目录、被测源文件路径、头文件查找 / 拷贝要求、stubs 与高覆盖率要求、static 函数 direct-call wrappers（`UT_*` / `UT_Addr_*`，`UNIT_TEST_ENABLED` + `LCOV_EXCL_START/STOP`）、每个用例固定的 Case 注释格式，以及最终必须生成的固定格式 `doc/UNCOVERED_REPORT.md` 未覆盖部分报告
+  - `AI_PROMPT.md`：交给 AI 工具的单文件提示词，只基于测试目录内 `mirror/` 的被测代码编写用例（不提供源码项目路径，缺失头文件在 `stubs/` 中建立 shadow 头文件）、stubs 与高覆盖率要求、static 函数 direct-call wrappers（`UT_*` / `UT_Addr_*`，`UNIT_TEST_ENABLED` + `LCOV_EXCL_START/STOP`）、每个用例固定的 Case 注释格式，以及最终必须生成的固定格式 `doc/UNCOVERED_REPORT.md` 未覆盖部分报告
   - `stubs/`：只创建空目录，不预置文件，后续按源文件依赖补充
   - `doc/`：只创建空目录，运行 `make test` / `make coverage` / `run.sh` 后存放 gtest XML、执行日志、覆盖率 summary 与 HTML 报告
   - `run.sh`：由 `run.sh.template` 渲染

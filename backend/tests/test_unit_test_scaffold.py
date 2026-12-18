@@ -130,9 +130,13 @@ def test_generate_creates_fixed_template_and_is_idempotent(tmp_path):
     prompt_file = test_dir / "AI_PROMPT.md"
     assert prompt_file.is_file()
     prompt = prompt_file.read_text()
-    assert str(source) in prompt
+    # 提示词不再暴露源码目录，只让 AI 根据测试目录内的被测代码编写单元测试
+    assert str(source) not in prompt
+    assert "源码项目根目录" not in prompt
+    assert "源码项目路径" not in prompt
     assert "cdi_imx728.c" in prompt
-    assert "需要用的头文件" in prompt or "直接复制到本测试目录内" in prompt
+    assert "直接使用" in prompt
+    assert "shadow 头文件" in prompt
     assert "尽可能高覆盖率" in prompt
     assert "// CASE_BEGIN" in prompt
     assert "// Case 序号:" in prompt
@@ -167,7 +171,8 @@ def test_generate_creates_fixed_template_and_is_idempotent(tmp_path):
     root_prompt_file = test_root / "AI_PROMPT.md"
     assert root_prompt_file.is_file()
     root_prompt = root_prompt_file.read_text()
-    assert str(source) in root_prompt
+    assert str(source) not in root_prompt
+    assert "源码项目根目录" not in root_prompt
     assert "AI_PROMPT.md" in root_prompt
     assert "1_Serializer/1.1_imx728v3/1.1.1_cdi_imx728" in root_prompt
     assert "direct-call wrapper" in root_prompt

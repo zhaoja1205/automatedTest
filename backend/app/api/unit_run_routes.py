@@ -1072,11 +1072,9 @@ async def get_unit_test_case_report(case_directory: str):
         None, _parse_case_report, case_path, root, token)
 
 
-@router.post("/artifact-text")
-async def get_unit_test_artifact_text(req: UnitArtifactTextRequest):
+def _read_artifact_text(case_path: str, name: str) -> str:
     """读取 doc/ 下单个产物文件内容（用于日志 / XML / Markdown 在线预览）。"""
-    _root, case_path = _resolve_case_directory(req.case_directory)
-    name = (req.name or "").strip()
+    name = (name or "").strip()
     if not name or "/" in name or "\\" in name or name in (".", ".."):
         raise HTTPException(status_code=400, detail="产物文件名不合法")
     if os.path.splitext(name)[1].lower() not in _TEXT_SUFFIXES:
@@ -1096,10 +1094,19 @@ async def get_unit_test_artifact_text(req: UnitArtifactTextRequest):
         )
     try:
         with open(target, "r", encoding="utf-8", errors="ignore") as handle:
-            content = handle.read()
+            return handle.read()
     except OSError as exc:
         raise HTTPException(status_code=400, detail=f"读取产物失败: {exc}") from exc
-    return PlainTextResponse(content, media_type="text/plain; charset=utf-8")
+
+
+@router.post("/artifact-text")
+async def get_unit_test_artifact_text(req: UnitArtifactTextRequest):
+    """读取 doc/ 下单个产物文件内容（用于日志 / XML / Markdown 在线预览）。"""
+    _root, case_path = _resolve_case_directory(req.case_directory)
+    return PlainTextResponse(
+        _read_artifact_text(case_path, req.name),
+        media_type="text/plain; charset=utf-8",
+    )
 
 
 @router.get("/files/{token}/{file_path:path}")

@@ -19,11 +19,14 @@ sys.path.insert(0, str(_BACKEND_DIR))
 
 from app.api.integration_routes import (  # noqa: E402
     GenerateIntegrationScaffoldRequest,
+    IntegrationArtifactTextRequest,
     ScanIntegrationTestTreeRequest,
     _generate_integration_test_scaffold,
     _plan_integration_suite,
     _scan_integration_root,
     generate_integration_test_scaffold,
+    get_integration_test_artifact_text,
+    get_integration_test_case_report,
     scan_integration_test_tree,
 )
 
@@ -112,7 +115,9 @@ def test_generate_creates_one_suite_at_test_root_and_is_idempotent(tmp_path):
     prompt_file = test_root / "AI_PROMPT.md"
     assert prompt_file.is_file()
     prompt = prompt_file.read_text()
-    assert str(source) in prompt
+    # 提示词不再暴露源码目录，只让 AI 根据测试目录内的被测代码编写集成测试
+    assert str(source) not in prompt
+    assert "源码项目根目录" not in prompt
     assert "lib/cdi_dev.c" in prompt
     assert "power/cdi_dev.c" in prompt
     assert "mirror/lib/cdi_dev.c" in prompt
@@ -122,6 +127,26 @@ def test_generate_creates_one_suite_at_test_root_and_is_idempotent(tmp_path):
     assert "stubs/" in prompt
     assert "INTEGRATION_TEST_ENABLED" in prompt
     assert "UT_<原函数名>" in prompt
+    # 每个用例正上方的固定格式注释块：字段与顺序固定
+    assert "## 4. 每个用例必须带固定格式注释" in prompt
+    assert "// CASE_BEGIN" in prompt
+    assert "// CASE_END" in prompt
+    expected_fields = [
+        "// Test Class:",
+        "// Test API:",
+        "// Test Case ID:",
+        "// Test Case:",
+        "// Test Case Types:",
+        "// Test method:",
+        "// Test case design method:",
+        "// precondition:",
+        "// Test Procedure:",
+        "// Expect Result:",
+        "// Automation:",
+        "// Test Module:",
+    ]
+    positions = [prompt.index(field) for field in expected_fields]
+    assert positions == sorted(positions)
     # 不再出现 Module / 器件划分概念
     assert "Module 类别" not in prompt
     assert "器件：" not in prompt
@@ -233,3 +258,43 @@ def test_scan_recognizes_single_integration_suite(tmp_path):
         )
     )
     assert result["totals"]["case_count"] == 1
+
+
+def test_report_and_artifact_text_match_unit_test_detail(tmp_path):
+    source = tmp_path / "src"
+    test_root = tmp_path / "tests"
+    _make_source_tree(source)
+    plan = _plan_integration_suite(str(source), _selected())
+    _generate_integration_test_scaffold(str(source), str(test_root), plan)
+
+    doc = test_root / "doc"
+    doc.mkdir(exist_ok=True)
+    (doc / "test_results.xml").write_text(
+        '<testsuites tests="1" name="AllTests">'
+        '<testsuite name="Suite" tests="1">'
+        '<testcase name="Case" classname="Suite" time="0.01" />'
+        "</testsuite></testsuites>",
+        encoding="utf-8",
+    )
+    (doc / "coverage_summary.txt").write_text(
+        "  lines......: 50.0% (1 of 2 lines)\n"
+        "  functions..: 100.0% (1 of 1 function)\n"
+        "  branches...: 0.0% (0 of 0 branches)\n",
+        encoding="utf-8",
+    )
+    (doc / "build.log").write_text("compiler output\n", encoding="utf-8")
+
+    asyncio.run(scan_integration_test_tree(
+        ScanIntegrationTestTreeRequest(directory=str(test_root))
+    ))
+    report = asyncio.run(get_integration_test_case_report(str(test_root)))
+    assert report["test_results"]["totals"]["tests"] == 1
+    assert report["coverage"]["summary"]["lines"]["pct"] == 50.0
+    assert {"test_results.xml", "coverage_summary.txt", "build.log"} <= {
+        item["name"] for item in report["artifacts"]
+    }
+
+    text = asyncio.run(get_integration_test_artifact_text(
+        IntegrationArtifactTextRequest(case_directory=str(test_root), name="build.log")
+    ))
+    assert "compiler output" in text.body.decode("utf-8")
