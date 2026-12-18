@@ -839,7 +839,7 @@ OX03F10 → -m "0 0x1 0 0"</div>
     <div class="card">
       <div class="card-title"><span class="icon icon-green">F</span>功能测试预设标签</div>
       <div class="card-body">
-        <p>「功能测试」步骤内置 5 个预设用例模板，按标签页切换，每个标签都可以单独修改描述、前置条件、步骤、预期结果和优先级：</p>
+        <p>「功能测试」步骤内置 6 个预设用例模板，按标签页切换，每个标签都可以单独修改描述、前置条件、步骤、预期结果和优先级：</p>
         <table class="field-table">
           <tr><th>标签</th><th>用途</th></tr>
           <tr><td class="field-name">raw图</td><td class="field-desc">起流产出 <code>.raw</code> 并校验文件</td></tr>
@@ -847,11 +847,14 @@ OX03F10 → -m "0 0x1 0 0"</div>
           <tr><td class="field-name">ro测试</td><td class="field-desc">读取 readout 参数</td></tr>
           <tr><td class="field-name">内参测试</td><td class="field-desc">读取内参并做 CRC 校验</td></tr>
           <tr><td class="field-name">dl el测试</td><td class="field-desc">dl el 热插拔验证</td></tr>
+          <tr><td class="field-name">起流测试</td><td class="field-desc">板端 sudo 执行起流命令，验证正常起流且帧率稳定在 30FPS</td></tr>
         </table>
         <p>模板内容支持占位符，生成时按所选组合自动替换：<code>{group}</code> / <code>{link_index}</code> / <code>{module}</code> / <code>{config}</code> / <code>{mask}</code> / <code>{sensorid}</code> 等；输出目录、NITO 目录、跳帧数与写帧数直接写在命令模板中编辑。</p>
+        <p>每条预设 / 自定义用例都通过「生成用例的掩码」标签列表配置参与生成的相机：默认列出每台已启用相机对应的单相机掩码（如 <code>0x0001</code>、<code>0 0 0x0100 0</code>），可直接输入掩码（如组合掩码 <code>0x0011</code>）后回车添加，也可删除已有标签；未配置任何掩码时该用例不会生成。</p>
         <ul>
           <li><strong>还原默认模板</strong>：改乱了可一键恢复预设内容</li>
           <li><strong>关闭标签</strong>：× 只在本次隐藏，不删除；通过「重新打开预设标签」找回</li>
+          <li><strong>拖拽排序</strong>：按住标签拖动可调整功能测试标签页顺序，顺序会自动保存到草稿</li>
           <li><strong>+ 自定义用例</strong>：新增自己的模板，标题取「测试类型」或「自定义用例 N」，可单独开关是否参与本次生成</li>
         </ul>
       </div>
@@ -862,7 +865,7 @@ OX03F10 → -m "0 0x1 0 0"</div>
       <div class="card-body">
         <table class="field-table">
           <tr><th>步骤</th><th>内容</th><th>用例 ID 前缀</th></tr>
-          <tr><td class="field-name">功能测试</td><td class="field-desc">raw / YUV / ro / 内参 / dl el</td><td class="field-desc"><code>FT_组合号_序号</code></td></tr>
+          <tr><td class="field-name">功能测试</td><td class="field-desc">raw / YUV / ro / 内参 / dl el / 起流</td><td class="field-desc"><code>FT_组合号_序号</code></td></tr>
           <tr><td class="field-name">压力测试</td><td class="field-desc">配置相机组合与反复起流次数</td><td class="field-desc"><code>ST_组合号_序号</code></td></tr>
           <tr><td class="field-name">稳定性测试</td><td class="field-desc">配置相机组合与起流时长（分钟）</td><td class="field-desc"><code>SL_组合号_序号</code></td></tr>
         </table>

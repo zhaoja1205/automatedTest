@@ -7,6 +7,41 @@
 
 ---
 
+## [未发布] — 2026-12-18 — 功能测试标签支持拖拽排序
+
+### 新增 — 拖拽调整功能测试标签顺序
+
+- **`frontend/src/types/casegen.ts`** — `FunctionalTestOptions` 新增 `tab_order: string[]`（预设 key 与自定义用例 id 的混合顺序，默认空数组）
+- **`frontend/src/components/casegen/FunctionalGenStep.tsx`** — 标签拖拽改为指针事件实现：按下后移动超过 4px 才进入拖拽（不影响普通点击切换标签），渲染与标签同尺寸的浮动标签跟随鼠标；拖拽时直接用 `transform: translate3d` 更新浮动标签位置（不触发 React 重渲染），位置计算与换位判断合并到 `requestAnimationFrame` 每帧一次，并在拖拽开始时缓存各标签位置、换位后下一帧重新测量，解决拖动卡顿；按鼠标所在标签行与其他标签中点判断插入位置并实时更新 `tab_order`（随草稿自动保存），原标签半透明占位，拖拽结束抑制一次 click 防止误切换；未在 `tab_order` 中的标签按默认顺序（预设在前、自定义在后）追加；标签说明补充拖拽排序提示
+- **`frontend/src/utils/casegen/functionalCases.ts`** — 新增 `orderedFunctionalTabs()`，`generateFunctionalCases()` 改为按标签页顺序（`tab_order`，未记录的预设在前、自定义用例在后，跳过已关闭预设）交替生成预设与自定义用例，生成结果的用例顺序与界面标签顺序一致
+- **`frontend/src/components/casegen/FunctionalGenStep.tsx`** — 标签顺序复用 `orderedFunctionalTabs()`，与生成顺序保持一致
+- **`docs/user-guide.html`** — 功能测试预设标签说明补充拖拽排序
+
+---
+
+## [未发布] — 2026-12-18 — 新增内置功能测试「起流测试」
+
+### 新增 — 起流测试预设
+
+- **`frontend/src/types/casegen.ts`** — `PRESET_CASE_KEYS` 新增 `stream`，新增 `TEST_TYPE_STREAM = '起流测试'`，`FunctionalTestSelection` 新增 `stream`（默认启用）
+- **`frontend/src/utils/casegen/functionalCases.ts`** — `PRESET_COMMAND_TEMPLATES` 新增起流命令 `sudo ./nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s`；`PRESET_CASE_DEFAULTS` 新增 `stream` 模板（步骤为在板端终端执行该命令，预期可正常起流且帧率稳定在 30FPS）
+- **`frontend/src/components/casegen/FunctionalGenStep.tsx`** — 新增「起流测试」预设标签及说明
+- **`frontend/src/pages/casegen/CaseGenPage.tsx`** — 生成前校验的功能测试类型列表加入 `stream`，草稿恢复补充 `stream` 默认值
+- **`docs/user-guide.html`** / **`scripts/user_manual_content.py`** — 预设数量 5 → 6，补充起流测试说明
+
+---
+
+## [未发布] — 2026-12-17 — 功能测试用例支持按掩码配置生成相机
+
+### 新增 — 每条功能测试用例通过掩码指定生成相机
+
+- **`frontend/src/types/casegen.ts`** — `PresetCaseEdit` 与 `CustomCaseTemplate` 新增可选字段 `masks`（`-m` 掩码字符串列表），未填写时默认每台已启用相机各一个单相机掩码；删除 `per_camera` 字段，每个掩码固定各生成一条用例
+- **`frontend/src/utils/casegen/functionalCases.ts`** — 新增 `defaultTemplateMasks()`、`templateMasks()`、`maskMatchesRow()`、`rowsForMask()`：按掩码解析各 Group 位掩码并匹配已启用相机；预设与自定义用例按掩码逐个生成用例（每个掩码各一条），`{mask}` 占位符取当前掩码，组合掩码的 `{group}` / `{module}` 合并为 `+` 连接、`sensor_id` 置空；掩码未匹配到已启用相机时仍用第一台已启用相机替换其他占位符；内置预设模板描述改为「验证 {mask} 的…」并恢复 ro 预设模板
+- **`frontend/src/components/casegen/FunctionalGenStep.tsx`** — 原「生成用例的相机」多选改为「生成用例的掩码」标签列表（`Select mode="tags"`）：默认列出每台已启用相机的单相机掩码，可直接输入掩码后回车添加或删除标签，非默认配置时可一键恢复默认；删除「每个掩码各生成一条（否则仅生成一条）」开关，默认每个掩码各生成一条；未配置掩码时提示该用例不会生成；用例条数统计与测试步骤预览按掩码计算
+- **`docs/user-guide.html`** — 更新功能测试按掩码配置生成相机的说明
+
+---
+
 ## [未发布] — 2026-12-17 — 功能测试移除公共参数配置与对应占位符
 
 ### 移除 — 功能测试不再提供公共参数配置

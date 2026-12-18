@@ -185,12 +185,12 @@ export interface CustomCaseTemplate {
   /** 优先级，例如 P1 */
   priority: string
   /**
-   * 是否按相机生成。
+   * 参与生成该用例的 -m 掩码列表（如 `0x0001`、`0x0011 0 0 0`）。
    *
-   * true（默认）：每台已启用相机各生成一条，占位符按该相机替换；
-   * false：只生成一条，占位符按第一台已启用相机替换。
+   * 未填写时默认为每台已启用相机各一个单相机掩码；填写后按掩码逐个生成用例，
+   * 每个掩码各生成一条，掩码可组合多台相机。
    */
-  per_camera: boolean
+  masks?: string[]
   /** 是否参与本次用例生成（自定义标签页内的「参与本次生成」开关） */
   enabled: boolean
 }
@@ -202,6 +202,7 @@ export const PRESET_CASE_KEYS = [
   'ro',
   'intrinsic',
   'dl_el',
+  'stream',
 ] as const
 
 export type PresetCaseKey = (typeof PRESET_CASE_KEYS)[number]
@@ -224,8 +225,13 @@ export interface PresetCaseEdit {
   expected: string
   /** 优先级，例如 P1 */
   priority: string
-  /** 是否按相机生成 */
-  per_camera: boolean
+  /**
+   * 参与生成该用例的 -m 掩码列表（如 `0x0001`、`0x0011 0 0 0`）。
+   *
+   * 未填写时默认为每台已启用相机各一个单相机掩码；填写后按掩码逐个生成用例，
+   * 每个掩码各生成一条，掩码可组合多台相机。
+   */
+  masks?: string[]
 }
 
 /** 内置预设用例的编辑内容，按预设 key 保存；未编辑的 key 使用默认模板 */
@@ -249,12 +255,19 @@ export interface FunctionalTestOptions {
    * 仍保留，点击标签栏的 + 可重新打开。为空时 + 直接新增自定义用例。
    */
   closed_presets: PresetCaseKey[]
+  /**
+   * 功能测试标签页的显示顺序（预设 key 与自定义用例 id 的混合列表）。
+   *
+   * 通过拖拽标签调整顺序后保存；未列出的标签按默认顺序（预设在前、自定义在后）追加。
+   */
+  tab_order: string[]
 }
 
 export const DEFAULT_FUNCTIONAL_TEST_OPTIONS: FunctionalTestOptions = {
   custom_cases: [],
   preset_cases: {},
   closed_presets: [],
+  tab_order: [],
 }
 
 /** 选择要生成哪几类测试用例 */
@@ -269,6 +282,8 @@ export interface FunctionalTestSelection {
   intrinsic: boolean
   /** dl el 热插拔测试（输入 dl 关闭链路、输入 el 恢复链路，验证帧率降为 0 后恢复） */
   dl_el: boolean
+  /** 起流测试（sudo 执行起流命令，验证可正常起流且帧率稳定） */
+  stream: boolean
   /** 压力测试（反复起流，组合与次数在压力测试步骤中配置） */
   stress: boolean
   /** 稳定性测试（长时间起流，组合与时长在稳定性测试步骤中配置） */
@@ -281,6 +296,7 @@ export const DEFAULT_FUNCTIONAL_TEST_SELECTION: FunctionalTestSelection = {
   ro: true,
   intrinsic: true,
   dl_el: true,
+  stream: true,
   stress: false,
   stability: false,
 }
@@ -291,6 +307,7 @@ export const TEST_TYPE_YUV = 'YUV图'
 export const TEST_TYPE_RO = 'ro测试'
 export const TEST_TYPE_INTRINSIC = '内参测试'
 export const TEST_TYPE_DL_EL = 'dl el测试'
+export const TEST_TYPE_STREAM = '起流测试'
 export const TEST_TYPE_CUSTOM = '自定义测试'
 export const TEST_TYPE_STRESS = '压力测试'
 export const TEST_TYPE_STABILITY = '稳定性测试'

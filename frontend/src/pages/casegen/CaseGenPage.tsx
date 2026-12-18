@@ -184,6 +184,9 @@ export default function CaseGenPage() {
         // 旧草稿没有 dl el 热插拔开关，按默认值处理
         dl_el:
           data.testSelection.dl_el ?? DEFAULT_FUNCTIONAL_TEST_SELECTION.dl_el,
+        // 旧草稿没有起流测试开关，回退为默认值
+        stream:
+          data.testSelection.stream ?? DEFAULT_FUNCTIONAL_TEST_SELECTION.stream,
         // 旧草稿没有压力 / 稳定性测试开关，回退为不生成
         stress: data.testSelection.stress ?? false,
         stability: data.testSelection.stability ?? false,
@@ -346,7 +349,7 @@ export default function CaseGenPage() {
     // 已关闭的预设标签不参与生成，即使其启用状态仍保留
     const closedPresets = functionalOptions.closed_presets ?? []
     const activeFunctionalTypes = (
-      ['lighting', 'yuv', 'ro', 'intrinsic', 'dl_el'] as const
+      ['lighting', 'yuv', 'ro', 'intrinsic', 'dl_el', 'stream'] as const
     ).filter((key) => testSelection[key] && !closedPresets.includes(key))
     const hasFunctionalTypes = activeFunctionalTypes.length > 0 || hasCustomCases
     // 未启用的相机不参与压力 / 稳定性用例，因此组合中至少要有 1 台已启用相机

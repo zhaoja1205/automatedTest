@@ -9,6 +9,7 @@
  * - 内参读取：通过 -e 参数读取模组内参（寄存器内容），并校验 CRC
  * - dl el 热插拔：起流后输入 gc 触发出帧，再输入 dl 关闭链路、输入 el 恢复
  *   链路，验证帧率降为 0 后恢复
+ * - 起流测试：在板端终端 sudo 执行起流命令，验证可正常起流且帧率稳定
  *
  * 压力测试单独成组：每条用例可配置同时起流的相机组合与「反复起流 N 次」。
  * 后续新增类型时按同样结构扩展。
@@ -37,13 +38,14 @@ import {
   TEST_TYPE_LIGHTING,
   TEST_TYPE_RO,
   TEST_TYPE_STABILITY,
+  TEST_TYPE_STREAM,
   TEST_TYPE_STRESS,
   TEST_TYPE_YUV,
 } from '../../types/casegen'
 import { findSensorConfig } from './sensors'
 
 const INTRINSIC_EXPECTED =
-  '1、执行命令无报错\n2、日志中打印出eeprom芯片内容\n3、CRC校验通过'
+  '1、执行命令无报错\n2、日志中打印出eeprom芯片内容'
 
 /** 带圈数字；①②… 开头的行会被执行器视为注释，不参与命令执行 */
 const CIRCLED_NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩']
@@ -237,6 +239,7 @@ const PRESET_COMMAND_TEMPLATES = {
   readout: `./nvsipl_camera -c {config} -m "{mask}" -R -1 -2 -s  --nito ${DEFAULT_NITO_PATH}`,
   intrinsic: './nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -e -r 4',
   dl_el: './nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s ',
+  stream: './nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s',
 } as const
 
 /**
@@ -288,7 +291,7 @@ export function upgradeLegacyPresetCaseEdits(
 }
 
 /**
- * 七类内置测试的默认用例模板。
+ * 内置测试的默认用例模板。
  *
  * 默认模板与自定义用例使用同一套基础占位符，命令直接写在步骤里，
  * 用户可在功能测试标签页中直接编辑这些字段；未编辑时生成结果与旧版保持一致。
@@ -296,8 +299,8 @@ export function upgradeLegacyPresetCaseEdits(
 export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
   lighting: {
     test_type: TEST_TYPE_LIGHTING,
-    description: '验证 group{group} linkindex{link_index}: {module} 的 raw 图生成情况',
-    prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
+    description: '验证 {mask} 的 raw 图生成情况',
+    prerequisites: '1、模组已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.lighting}`,
       '①、-m 指定模组位置',
@@ -309,30 +312,27 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
     expected:
       '1、执行命令无报错，可生成.raw文件\n2、raw可正常查看，无异常',
     priority: 'P1',
-    per_camera: true,
   },
   yuv: {
     test_type: TEST_TYPE_YUV,
     description:
-      '验证 group{group} linkindex{link_index}: {module} 的 YUV 出图情况',
-    prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
+      '验证 {mask} 的 YUV 出图情况',
+    prerequisites: '1、模组已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.yuv}`,
       '①、-m 指定模组位置',
       '②、-c 指定平台配置',
       '③、--nito 指定NITO目录',
       '④、-f 指定输出目录',
-      '2、输入gc {sensorid}',
     ].join('\n'),
     expected:
       '1、执行命令无报错，可生成.yuv文件\n2、yuv图可正常查看，无异常',
     priority: 'P1',
-    per_camera: true,
   },
   ro: {
     test_type: TEST_TYPE_RO,
-    description: '验证 group{group} linkindex{link_index}: {module} 的 ro 读取情况',
-    prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
+    description: '验证 {mask} 的 ro 读取情况',
+    prerequisites: '1、模组已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.readout}`,
       '①、-m 指定模组位置',
@@ -344,12 +344,11 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
     expected:
       '1、执行命令无报错，输入gc后帧率正常\n2、ro可正常读取readout信息，无异常',
     priority: 'P1',
-    per_camera: true,
   },
   intrinsic: {
     test_type: TEST_TYPE_INTRINSIC,
     description: '验证 group{group} linkindex{link_index}: {module} 的内参读取情况',
-    prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
+    prerequisites: '1、模组已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.intrinsic}`,
       '①、-m 指定模组位置',
@@ -359,22 +358,34 @@ export const PRESET_CASE_DEFAULTS: Record<PresetCaseKey, PresetCaseDefault> = {
     ].join('\n'),
     expected: INTRINSIC_EXPECTED,
     priority: 'P1',
-    per_camera: true,
   },
   dl_el: {
     test_type: TEST_TYPE_DL_EL,
     description:
-      '验证 group{group} linkindex{link_index}: {module} 的dl el 热插拔测试情况',
+      '验证 group{group} linkindex{link_index}: {module} 的dl el 测试情况',
     prerequisites: '1、模组 {module} 已正确连接\n2、板端已上电，驱动已加载',
     steps: [
       `1、输入命令：${PRESET_COMMAND_TEMPLATES.dl_el}`,
-      '2、输入gc {sensorid}',
-      '3、输入dl {sensorid} 等待4秒',
-      '4、输入el {sensorid} 等待4秒',
+      '2、输入dl {sensorid} 等待4秒',
+      '3、输入el {sensorid} 等待4秒',
+      '4、输入q退出'
     ].join('\n'),
-    expected: '1、执行命令无报错\n2、输入dl后帧率降为0,输入el后帧率恢复',
+    expected: '1、执行命令无报错\n2、输入dl后帧率降为0,输入el后帧率恢复{fps}FPS',
     priority: 'P1',
-    per_camera: true,
+  },
+  stream: {
+    test_type: TEST_TYPE_STREAM,
+    description: '验证 {mask} 的起流情况',
+    prerequisites: '1、模组已正确连接\n2、板端已上电，驱动已加载',
+    steps: [
+      `1、输入命令：${PRESET_COMMAND_TEMPLATES.stream}`,
+      '①、-m 指定模组位置',
+      '②、-c 指定平台配置',
+      '2、正常起流后等待5s',
+      '3、输入q退出'
+    ].join('\n'),
+    expected: '1、执行命令无报错，可正常起流\n2、可以看到帧率稳定在30FPS',
+    priority: 'P1',
   },
 }
 
@@ -394,6 +405,68 @@ export function presetCaseEditOf(key: PresetCaseKey): PresetCaseEdit {
   return editable
 }
 
+type EnabledRowEntry = { row: PlatformTopologyRow; index: number }
+
+/**
+ * 默认的单相机掩码列表：每台已启用相机各一个 -m 掩码。
+ */
+export function defaultTemplateMasks(
+  enabledRows: EnabledRowEntry[],
+  groupCount = 4,
+): string[] {
+  return enabledRows.map(({ row }) => buildMask(row, groupCount))
+}
+
+/**
+ * 取某条用例模板实际生效的掩码列表。
+ *
+ * masks 未填写时默认返回每台已启用相机各一个单相机掩码；填写后按用户配置的
+ * 掩码列表（可包含组合多台相机的掩码），空数组表示不生成用例。
+ */
+export function templateMasks(
+  masks: string[] | undefined,
+  enabledRows: EnabledRowEntry[],
+  groupCount = 4,
+): string[] {
+  if (masks === undefined) return defaultTemplateMasks(enabledRows, groupCount)
+  return masks.map((mask) => (mask || '').trim()).filter(Boolean)
+}
+
+/** 把 -m 掩码解析成各 Group 的位掩码（与 buildMaskForRows 的输出格式对应） */
+function parseMaskGroups(mask: string, groupCount = 4): number[] | null {
+  const tokens = (mask || '').trim().split(/\s+/).filter(Boolean)
+  if (tokens.length === 0) return null
+  const count = Math.max(1, Math.min(4, Math.floor(groupCount) || 1))
+  const groups = new Array<number>(count).fill(0)
+  tokens.slice(0, count).forEach((token, i) => {
+    const value = Number(token)
+    if (Number.isFinite(value)) groups[i] = value >>> 0
+  })
+  return groups
+}
+
+/** 掩码是否选中了该相机（按 Group 下标与 linkIndex 对应的掩码位判断） */
+export function maskMatchesRow(
+  mask: string,
+  row: PlatformTopologyRow,
+  groupCount = 4,
+): boolean {
+  const groups = parseMaskGroups(mask, groupCount)
+  if (!groups) return false
+  if (row.group_index < 0 || row.group_index >= groups.length) return false
+  if (row.link_index < 0 || row.link_index > 3) return false
+  return (groups[row.group_index] & (1 << (row.link_index * 4))) !== 0
+}
+
+/** 取掩码匹配到的已启用相机（组合掩码会返回多台相机） */
+export function rowsForMask(
+  mask: string,
+  enabledRows: EnabledRowEntry[],
+  groupCount = 4,
+): EnabledRowEntry[] {
+  return enabledRows.filter(({ row }) => maskMatchesRow(mask, row, groupCount))
+}
+
 interface GenerateOptions {
   platform: PlatformConfig
   selection: FunctionalTestSelection
@@ -401,37 +474,71 @@ interface GenerateOptions {
   sensors?: SensorConfig[]
 }
 
-/** 按预设模板为每台相机生成内置功能测试用例 */
-function buildPresetCases(
+/**
+ * 功能测试标签页顺序（预设 key 与自定义用例 id 的混合列表）。
+ *
+ * 与界面标签顺序保持一致：先按 tab_order 中已记录的顺序，未记录的预设在前、
+ * 自定义用例在后；已关闭的预设不参与生成。
+ */
+export function orderedFunctionalTabs(options: FunctionalTestOptions): string[] {
+  const closed = new Set(options.closed_presets ?? [])
+  const visiblePresetKeys = PRESET_CASE_KEYS.filter((key) => !closed.has(key))
+  const customTemplates = options.custom_cases ?? []
+  const validKeys = new Set<string>([
+    ...visiblePresetKeys,
+    ...customTemplates.map((template) => template.id),
+  ])
+  const ordered: string[] = []
+  const seen = new Set<string>()
+  ;(options.tab_order ?? []).forEach((key) => {
+    if (seen.has(key) || !validKeys.has(key)) return
+    seen.add(key)
+    ordered.push(key)
+  })
+  visiblePresetKeys.forEach((key) => {
+    if (seen.has(key)) return
+    seen.add(key)
+    ordered.push(key)
+  })
+  customTemplates.forEach((template) => {
+    if (seen.has(template.id)) return
+    seen.add(template.id)
+    ordered.push(template.id)
+  })
+  return ordered
+}
+
+/** 为平台配置中的每个相机 / 每个掩码生成内置功能测试用例（单个预设模板） */
+function buildPresetCasesFor(
+  key: PresetCaseKey,
   platform: PlatformConfig,
-  selection: FunctionalTestSelection,
   options: FunctionalTestOptions,
+  enabledRows: EnabledRowEntry[],
+  groupCount: number,
   sensors?: SensorConfig[],
 ): GeneratedCase[] {
   const cases: GeneratedCase[] = []
-  const groupCount = platformMaskGroupCount(platform)
-  // 已关闭的预设标签不参与生成（其启用状态与编辑内容仍保留，重新打开后生效）
-  const closedPresets = options.closed_presets ?? []
+  const template = resolvePresetCaseTemplate(key, options.preset_cases)
+  const masks = templateMasks(template.masks, enabledRows, groupCount)
 
-  const enabledRows: Array<{ row: PlatformTopologyRow; index: number }> = []
-  platform.topology.forEach((row, index) => {
-    // 未启用的相机不生成任何功能测试用例（保留原始下标，避免影响用例 key）
-    if (row.enabled !== false) enabledRows.push({ row, index })
-  })
-
-  const pushCase = (
-    key: PresetCaseKey,
-    template: PresetCaseDefault,
-    row: PlatformTopologyRow,
-    index: number,
-  ) => {
-    const context = buildCaseTemplateContext(platform, row, sensors, groupCount)
+  const pushCase = (mask: string, maskIndex: number) => {
+    const matched = rowsForMask(mask, enabledRows, groupCount)
+    // 掩码未匹配到已启用相机时（用户手动配置的掩码），用第一台已启用相机替换其他占位符
+    const rows = matched.length > 0 ? matched : enabledRows.slice(0, 1)
+    const first = rows[0]
+    if (!first) return
+    const combined = rows.length > 1
+    const context = buildCaseTemplateContext(platform, first.row, sensors, groupCount, mask)
+    if (combined) {
+      context.group = rows.map(({ row }) => row.group).join('+')
+      context.module = rows.map(({ row }) => row.module || '-').join('+')
+    }
     cases.push({
-      key: `${key}-${row.group_index}-${row.link_index}-${index}`,
-      group: row.group,
-      link_index: row.link_index,
-      module: row.module,
-      sensor_id: row.sensor_id,
+      key: `${key}-${maskIndex}-${first.row.group_index}-${first.row.link_index}-${first.index}`,
+      group: rows.map(({ row }) => row.group).join('+'),
+      link_index: first.row.link_index,
+      module: rows.map(({ row }) => row.module || '-').join('+'),
+      sensor_id: combined ? null : first.row.sensor_id,
       test_type: template.test_type,
       description: renderCaseTemplate(template.description, context),
       prerequisites: renderCaseTemplate(template.prerequisites, context),
@@ -441,25 +548,50 @@ function buildPresetCases(
     })
   }
 
-  // 逐相机生成，保持与原实现一致的用例顺序
-  enabledRows.forEach(({ row, index }) => {
-    PRESET_CASE_KEYS.forEach((key) => {
-      if (!selection[key] || closedPresets.includes(key)) return
-      const template = resolvePresetCaseTemplate(key, options.preset_cases)
-      if (template.per_camera === false) return
-      pushCase(key, template, row, index)
+  masks.forEach((mask, maskIndex) => pushCase(mask, maskIndex))
+  return cases
+}
+
+/** 根据单条自定义模板，按掩码生成用例 */
+function buildCustomCasesFor(
+  template: CustomCaseTemplate,
+  templateIndex: number,
+  platform: PlatformConfig,
+  enabledRows: EnabledRowEntry[],
+  groupCount: number,
+  sensors?: SensorConfig[],
+): GeneratedCase[] {
+  const cases: GeneratedCase[] = []
+  const masks = templateMasks(template.masks, enabledRows, groupCount)
+
+  const pushCase = (mask: string, maskIndex: number) => {
+    const matched = rowsForMask(mask, enabledRows, groupCount)
+    const rows = matched.length > 0 ? matched : enabledRows.slice(0, 1)
+    const first = rows[0]
+    if (!first) return
+    const combined = rows.length > 1
+    const context = buildCaseTemplateContext(platform, first.row, sensors, groupCount, mask)
+    if (combined) {
+      context.group = rows.map(({ row }) => row.group).join('+')
+      context.module = rows.map(({ row }) => row.module || '-').join('+')
+    }
+    const testType = (template.test_type || '').trim() || TEST_TYPE_CUSTOM
+    cases.push({
+      key: `custom-${templateIndex}-${maskIndex}-${first.row.group_index}-${first.row.link_index}-${first.index}`,
+      group: rows.map(({ row }) => row.group).join('+'),
+      link_index: first.row.link_index,
+      module: rows.map(({ row }) => row.module || '-').join('+'),
+      sensor_id: combined ? null : first.row.sensor_id,
+      test_type: testType,
+      description: renderCaseTemplate(template.description, context),
+      prerequisites: renderCaseTemplate(template.prerequisites, context),
+      steps: renderCaseTemplate(template.steps, context),
+      expected: renderCaseTemplate(template.expected, context),
+      priority: (template.priority || '').trim() || 'P1',
     })
-  })
+  }
 
-  // 「仅生成一条」的预设：使用第一台已启用相机
-  PRESET_CASE_KEYS.forEach((key) => {
-    if (!selection[key] || closedPresets.includes(key)) return
-    const template = resolvePresetCaseTemplate(key, options.preset_cases)
-    if (template.per_camera !== false) return
-    const target = enabledRows[0]
-    if (target) pushCase(key, template, target.row, target.index)
-  })
-
+  masks.forEach((mask, maskIndex) => pushCase(mask, maskIndex))
   return cases
 }
 
@@ -470,9 +602,52 @@ export function generateFunctionalCases({
   options,
   sensors,
 }: GenerateOptions): GeneratedCase[] {
-  // 内置预设与自定义用例都使用模板 + 占位符生成
-  const cases = buildPresetCases(platform, selection, options, sensors)
-  cases.push(...buildCustomCases(platform, options, sensors))
+  const groupCount = platformMaskGroupCount(platform)
+  const enabledRows: EnabledRowEntry[] = []
+  platform.topology.forEach((row, index) => {
+    // 未启用的相机不生成任何功能测试用例（保留原始下标，避免影响用例 key）
+    if (row.enabled !== false) enabledRows.push({ row, index })
+  })
+
+  const closedPresets = options.closed_presets ?? []
+  // 自定义用例沿用「有效模板列表」中的下标生成用例 key
+  const usableCustomTemplates = (options.custom_cases ?? []).filter(
+    (template) => template.enabled !== false && isCustomCaseTemplateUsable(template),
+  )
+
+  const cases: GeneratedCase[] = []
+  // 按界面标签顺序依次生成：预设与自定义用例交错时也保持标签顺序
+  orderedFunctionalTabs(options).forEach((key) => {
+    if ((PRESET_CASE_KEYS as readonly string[]).includes(key)) {
+      const presetKey = key as PresetCaseKey
+      if (!selection[presetKey] || closedPresets.includes(presetKey)) return
+      cases.push(
+        ...buildPresetCasesFor(
+          presetKey,
+          platform,
+          options,
+          enabledRows,
+          groupCount,
+          sensors,
+        ),
+      )
+      return
+    }
+    const templateIndex = usableCustomTemplates.findIndex(
+      (template) => template.id === key,
+    )
+    if (templateIndex < 0) return
+    cases.push(
+      ...buildCustomCasesFor(
+        usableCustomTemplates[templateIndex],
+        templateIndex,
+        platform,
+        enabledRows,
+        groupCount,
+        sensors,
+      ),
+    )
+  })
   return cases
 }
 
@@ -520,6 +695,7 @@ export function buildCaseTemplateContext(
   row: PlatformTopologyRow,
   sensors?: SensorConfig[],
   groupCount = platformMaskGroupCount(platform),
+  maskOverride?: string,
 ): CaseTemplateContext {
   const sensorConfig = findSensorConfig(sensors, row.sensor)
   const size = sensorResolutionSize(sensorConfig)
@@ -529,7 +705,7 @@ export function buildCaseTemplateContext(
   return {
     config: platform.name,
     platform: platform.name,
-    mask: buildMask(row, groupCount),
+    mask: (maskOverride || '').trim() || buildMask(row, groupCount),
     group: row.group,
     group_index: String(row.group_index),
     link: String(row.link_index),
@@ -572,65 +748,6 @@ export function renderCaseTemplate(
 export function isCustomCaseTemplateUsable(template: CustomCaseTemplate): boolean {
   return [template.description, template.steps, template.expected]
     .some((text) => (text || '').trim().length > 0)
-}
-
-/** 根据自定义模板，按相机生成用例；仅生成「参与本次生成」且内容有效的模板 */
-function buildCustomCases(
-  platform: PlatformConfig,
-  options: FunctionalTestOptions,
-  sensors?: SensorConfig[],
-): GeneratedCase[] {
-  const templates = (options.custom_cases ?? []).filter(
-    (template) => template.enabled !== false && isCustomCaseTemplateUsable(template),
-  )
-  if (templates.length === 0) return []
-
-  const groupCount = platformMaskGroupCount(platform)
-  const cases: GeneratedCase[] = []
-
-  const pushCase = (
-    template: CustomCaseTemplate,
-    templateIndex: number,
-    row: PlatformTopologyRow,
-    rowIndex: number,
-    global: boolean,
-  ) => {
-    const context = buildCaseTemplateContext(platform, row, sensors, groupCount)
-    const testType = (template.test_type || '').trim() || TEST_TYPE_CUSTOM
-    cases.push({
-      key: global
-        ? `custom-${templateIndex}-global`
-        : `custom-${templateIndex}-${row.group_index}-${row.link_index}-${rowIndex}`,
-      group: row.group,
-      link_index: row.link_index,
-      module: row.module,
-      sensor_id: row.sensor_id,
-      test_type: testType,
-      description: renderCaseTemplate(template.description, context),
-      prerequisites: renderCaseTemplate(template.prerequisites, context),
-      steps: renderCaseTemplate(template.steps, context),
-      expected: renderCaseTemplate(template.expected, context),
-      priority: (template.priority || '').trim() || 'P1',
-    })
-  }
-
-  const enabledRows: Array<{ row: PlatformTopologyRow; index: number }> = []
-  platform.topology.forEach((row, index) => {
-    if (row.enabled !== false) enabledRows.push({ row, index })
-  })
-
-  templates.forEach((template, templateIndex) => {
-    if (template.per_camera === false) {
-      const first = enabledRows[0]
-      if (first) pushCase(template, templateIndex, first.row, first.index, true)
-      return
-    }
-    enabledRows.forEach(({ row, index }) => {
-      pushCase(template, templateIndex, row, index, false)
-    })
-  })
-
-  return cases
 }
 
 // ============================================================================
