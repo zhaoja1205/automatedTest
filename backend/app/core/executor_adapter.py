@@ -363,6 +363,8 @@ class ExecutorAdapter:
         self._progress_case_key = ""
         # 当前进度文案与等待倒计时（等待步骤 / 等待输出时推送给前端进度条）
         self._progress_message = ""
+        # 进度文案前缀（执行后复位阶段标注「执行后复位」，普通用例为空）
+        self._progress_phase = ""
         self._progress_wait_total = 0.0
         self._progress_wait_remaining = 0.0
         self._progress_wait_deadline = 0.0
@@ -390,6 +392,10 @@ class ExecutorAdapter:
         # 每条用例本次执行累计的完整日志（id(case) → 文本），
         # 追加写入时不被内部日志上限截断，归档内容保持完整
         self._archive_buffers: dict = {}
+        # 已开启执行复位但未配置复位步骤时，只提示一次
+        self._reset_empty_warned = False
+        # 最近执行的用例：未显式传参时供等待日志等使用（执行后复位不会覆盖它）
+        self._current_case: Optional[TestCase] = None
 
     async def _send_progress(self, message: str,
                              wait_remaining: Optional[float] = None,
@@ -400,6 +406,8 @@ class ExecutorAdapter:
         显示剩余等待时间；不传时清空倒计时。
         """
         self._progress_message = message
+        if self._progress_phase and message:
+            message = f"{self._progress_phase}{message}"
         if wait_remaining is None:
             self._progress_wait_remaining = 0.0
             self._progress_wait_total = 0.0
@@ -711,17 +719,21 @@ class ExecutorAdapter:
         if shell is not None and shell not in watched:
             watched.append(shell)
 
+        # 执行后复位等内部步骤：日志前缀与当前用例的进度上下文保持一致
+        case_id = self._current_case.case_id if self._current_case is not None else case.case_id
+        log_prefix = self._progress_phase or ""
+
         # 本步骤启动的前台程序在等待开始前就已结束：等待不再有意义，
         # 直接跳过并提示，避免空等满配置时长。
         if skip_if_ended:
             await self.ws.send_log(
-                f"[{case.case_id}] {prefix}前台程序已结束，跳过步骤等待"
+                f"[{case_id}] {log_prefix}{prefix}前台程序已结束，跳过步骤等待"
                 f"（{self._format_wait(seconds)}）", "warning")
             return _StepWaitResult(skipped=True,
                                    label=getattr(shell, "label", "") or "")
 
         await self.ws.send_log(
-            f"[{case.case_id}] {prefix}等待 {self._format_wait(seconds)}"
+            f"[{case_id}] {log_prefix}{prefix}等待 {self._format_wait(seconds)}"
             f"（步骤等待）...", "info")
         await self._begin_wait_progress(seconds)
         deadline = self._progress_wait_deadline
@@ -739,13 +751,13 @@ class ExecutorAdapter:
         await self._clear_wait_progress()
         if self._stop:
             await self.ws.send_log(
-                f"[{case.case_id}] {prefix}步骤等待被用户停止", "warning")
+                f"[{case_id}] {log_prefix}{prefix}步骤等待被用户停止", "warning")
         elif result.exited_early:
             code_text = (
                 f"（exit_code={result.exit_code}）"
                 if result.exit_code is not None else "")
             await self.ws.send_log(
-                f"[{case.case_id}] {prefix}[{result.label}] 前台程序已结束"
+                f"[{case_id}] {log_prefix}{prefix}[{result.label}] 前台程序已结束"
                 f"{code_text}，提前结束步骤等待", "warning")
         return result
 
@@ -814,6 +826,8 @@ class ExecutorAdapter:
 
             self._progress_current = idx
             self._progress_total = total
+            self._progress_phase = ""
+            self._current_case = case
             self._progress_case_id = case.case_id
             self._progress_case_key = case.case_key
             await self._send_progress("正在开始执行用例")
@@ -830,11 +844,69 @@ class ExecutorAdapter:
                 build_remark_from_case(case),
                 duration_seconds=result.duration,
             )
+            # 执行后复位：每执行完一条用例，按工作区配置的复位步骤执行一次
+            await self._run_reset_after_case(case)
 
         return results
 
+    async def _run_reset_after_case(self, case: TestCase) -> None:
+        """用例执行结束后的复位：开启复位功能时按工作区配置的复位步骤执行一次。
+
+        复位步骤的解析与执行与用例「测试步骤」完全一致；失败 / 异常 / 停止
+        只记录日志，不改变本条用例的执行结果，也不中断后续用例。
+        """
+        if self._stop:
+            return
+        if not getattr(self.workspace, "reset_enabled", False):
+            return
+        reset_steps = (getattr(self.workspace, "reset_steps", "") or "").strip()
+        if not reset_steps:
+            if not self._reset_empty_warned:
+                self._reset_empty_warned = True
+                await self.ws.send_log(
+                    "已开启执行复位，但未配置复位步骤，已跳过复位", "warning")
+            return
+
+        await self.ws.send_log(f"[{case.case_id}] 执行后复位...", "info")
+        self._progress_phase = "执行后复位 · "
+        try:
+            await self._execute_reset(case.case_id, reset_steps)
+        except Exception as exc:
+            await self.ws.send_log(
+                f"[{case.case_id}] 执行后复位失败: {type(exc).__name__}: {exc}",
+                "warning")
+        finally:
+            # 阶段前缀保持到收尾进度推送，最后再清除
+            try:
+                await self._clear_wait_progress(
+                    "复位完成" if self._progress_total else "")
+            finally:
+                self._progress_phase = ""
+
+    async def _execute_reset(self, trigger_case_id: str, reset_steps: str) -> None:
+        """按复位步骤文本执行一次复位（不判定结果、不写用例日志 / 归档）。"""
+        default_remote_path = getattr(self.workspace, "default_remote_path", "") or ""
+        steps = CommandParser.parse(reset_steps, default_remote_path=default_remote_path)
+        if not steps:
+            await self.ws.send_log(
+                f"[{trigger_case_id}] 复位步骤未解析出可执行命令", "warning")
+            return
+        await self.ws.send_log(
+            f"[{trigger_case_id}] 执行复位步骤（共 {len(steps)} 步）", "info")
+        reset_case = TestCase(
+            case_id=f"{trigger_case_id} 执行后复位",
+            case_key=f"reset:{trigger_case_id}",
+            description="执行后复位",
+            test_steps=reset_steps,
+        )
+        await self._execute_unified(
+            reset_case, steps, default_remote_path, is_fault_test=True,
+            log_prefix=f"[{trigger_case_id}] 执行后复位",
+        )
+
     async def _execute_single(self, case: TestCase) -> TestResult:
         result = TestResult(case_id=case.case_id, start_time=datetime.now())
+        self._current_case = case
         # 同一条用例重跑时重新开始归档：清掉上一轮的基名与累计日志，
         # 否则新一次执行的日志会覆盖到上一次的归档文件里。
         self._reset_archive_state(case)
@@ -1763,7 +1835,8 @@ class ExecutorAdapter:
     # ------------------------------------------------------------------
     # 统一执行器：多终端持久化 Shell
     # ------------------------------------------------------------------
-    async def _execute_unified(self, case, steps, work_dir, is_fault_test=False):
+    async def _execute_unified(self, case, steps, work_dir, is_fault_test=False,
+                               log_prefix: str = ""):
         """逐步执行测试步骤，所有命令都跑在按终端标签复用的持久化 shell 里。
 
         设计要点：
@@ -1775,6 +1848,8 @@ class ExecutorAdapter:
           硬编码具体子命令语义；
         - 返回值与旧实现一致：``(combined_outputs, last_exit_code, last_cmd, raw)``，
           其中 log 按 ``parts`` 分段，日志侧按终端汇总。
+        - ``log_prefix`` 非空时执行日志使用该前缀（执行后复位复用本方法，
+          标注为「[原用例] 执行后复位」）。
         """
         from app.core.terminal_session import TerminalPool
 
@@ -1783,9 +1858,10 @@ class ExecutorAdapter:
         seq_outputs: list = []    # 供判定/AI 使用的按时间序输出
         last_exit_code = 0
         last_cmd = ""
+        prefix = log_prefix or f"[{case.case_id}]"
 
         async def _log(message: str, level: str = "info"):
-            await self.ws.send_log(f"[{case.case_id}] {message}", level)
+            await self.ws.send_log(f"{prefix} {message}", level)
 
         last_seq_label = {"label": None}  # 时间序输出里当前分段对应的终端
 

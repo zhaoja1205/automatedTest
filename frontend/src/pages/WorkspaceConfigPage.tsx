@@ -5,12 +5,15 @@ import { useState, useEffect, useRef } from 'react'
 import { isAxiosError } from 'axios'
 import {
   Card, Form, Input, Row, Col, Checkbox, Collapse, Button, message,
-  InputNumber, Radio,
+  InputNumber, Radio, Modal, Spin, Alert, Typography,
 } from 'antd'
-import { SaveOutlined, FolderOpenOutlined, CheckCircleOutlined } from '@ant-design/icons'
+import {
+  SaveOutlined, FolderOpenOutlined, CheckCircleOutlined, EyeOutlined,
+} from '@ant-design/icons'
 import { useStore } from '../stores/useStore'
 import {
   getWorkspace, setWorkspace as apiSetWorkspace, checkLogArchivePath,
+  previewStepCommands,
 } from '../api/axios'
 import {
   isWorkspaceConfigChanged,
@@ -18,7 +21,8 @@ import {
   mergeWorkspaceConfig,
   saveStoredWorkspace,
 } from '../utils/workspaceStorage'
-import type { WorkspaceConfig } from '../types'
+import { CaseCommands } from '../components/CommandPreviewModal'
+import type { CommandPreviewCase, WorkspaceConfig } from '../types'
 
 export default function WorkspaceConfigPage() {
   const setWorkspace = useStore(s => s.setWorkspace)
@@ -26,6 +30,11 @@ export default function WorkspaceConfigPage() {
   const [saving, setSaving] = useState(false)
   // 日志归档目录检查中
   const [checkingArchive, setCheckingArchive] = useState(false)
+  // 复位步骤命令预览
+  const [resetPreviewOpen, setResetPreviewOpen] = useState(false)
+  const [resetPreviewLoading, setResetPreviewLoading] = useState(false)
+  const [resetPreview, setResetPreview] = useState<CommandPreviewCase | null>(null)
+  const [resetPreviewError, setResetPreviewError] = useState('')
   // 最近一次从后端/本地加载的完整配置，保存时作为兜底基线
   const loadedConfigRef = useRef<WorkspaceConfig | null>(null)
 
@@ -86,6 +95,28 @@ export default function WorkspaceConfigPage() {
       message.error(msg)
     } finally {
       setCheckingArchive(false)
+    }
+  }
+
+  /** 预览复位步骤实际会下发到板端的命令（不执行、不连接 SSH） */
+  const handlePreviewReset = async () => {
+    const steps = String(form.getFieldValue('reset_steps') || '').trim()
+    if (!steps) {
+      message.warning('请先填写复位步骤')
+      return
+    }
+    setResetPreviewOpen(true)
+    setResetPreviewLoading(true)
+    setResetPreviewError('')
+    setResetPreview(null)
+    try {
+      const res = await previewStepCommands(steps)
+      setResetPreview(res.data)
+    } catch (err) {
+      const msg = isAxiosError(err) ? err.response?.data?.detail || err.message : '命令预览失败'
+      setResetPreviewError(msg)
+    } finally {
+      setResetPreviewLoading(false)
     }
   }
 
@@ -381,8 +412,78 @@ export default function WorkspaceConfigPage() {
               </>
             ),
           },
+          {
+            key: 'reset',
+            label: '执行复位配置',
+            forceRender: true,
+            children: (
+              <>
+                <Form.Item
+                  name="reset_enabled"
+                  valuePropName="checked"
+                  initialValue={false}
+                  style={{ marginBottom: 4 }}
+                >
+                  <Checkbox>执行完每条用例后复位</Checkbox>
+                </Form.Item>
+                <div style={{ color: '#888', fontSize: 12, marginBottom: 12 }}>
+                  开启后，每执行完一条用例都会按下方「复位步骤」执行一次复位，再继续执行下一条用例；
+                  复位失败只记录日志，不影响本条用例的判定结果，也不中断后续用例。
+                </div>
+                <Form.Item noStyle shouldUpdate={(prev, cur) => prev.reset_enabled !== cur.reset_enabled}>
+                  {({ getFieldValue }) => getFieldValue('reset_enabled') ? (
+                    <>
+                      <Form.Item name="reset_steps" style={{ marginBottom: 8 }}>
+                        <Input.TextArea
+                          autoSize={{ minRows: 6, maxRows: 18 }}
+                          style={{ fontFamily: 'monospace', fontSize: 13 }}
+                          placeholder={'例如：\n1、终端A：./reset.sh\n2、等待2秒\n3、输入 gc 0'}
+                        />
+                      </Form.Item>
+                      <div style={{ color: '#888', fontSize: 12, marginBottom: 8 }}>
+                        复位步骤的写法和解析规则与用例的「测试步骤」完全相同：按序号分行，支持多终端（终端A / 终端B）、
+                        等待、交互输入、路径覆盖等，执行时同样会经过 sudo 注入与路径替换。
+                      </div>
+                      <Button
+                        size="small"
+                        icon={<EyeOutlined />}
+                        onClick={handlePreviewReset}
+                        style={{ marginBottom: 8 }}
+                      >
+                        查看将执行的复位命令
+                      </Button>
+                    </>
+                  ) : null}
+                </Form.Item>
+              </>
+            ),
+          },
         ]} />
       </Form>
+      <Modal
+        open={resetPreviewOpen}
+        onCancel={() => setResetPreviewOpen(false)}
+        footer={null}
+        width={1000}
+        title="复位步骤将执行的命令"
+        styles={{ body: { paddingTop: 12, maxHeight: '75vh', overflow: 'auto' } }}
+      >
+        {resetPreviewLoading ? (
+          <div style={{ textAlign: 'center', padding: '40px 0' }}>
+            <Spin tip="解析命令..." />
+          </div>
+        ) : resetPreviewError ? (
+          <Alert type="error" showIcon message={resetPreviewError} />
+        ) : resetPreview ? (
+          <>
+            <Typography.Paragraph type="secondary" style={{ fontSize: 12, marginBottom: 8 }}>
+              以下为复位步骤实际下发到板端的命令（当前填写的步骤，无需先保存配置）；
+              sudo 密码不会显示，执行时自动注入。
+            </Typography.Paragraph>
+            <CaseCommands data={resetPreview} />
+          </>
+        ) : null}
+      </Modal>
     </Card>
   )
 }

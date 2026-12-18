@@ -338,6 +338,8 @@ ws://host:port/ws?session_id=<32位hex>
 | `case_log_max_kb` | int | `2048` | 用例执行日志上限（KB），超出时从末尾截取；`0` 表示不限制。只约束 `logs/` 下的内部日志，不影响归档文件 |
 | `log_archive_enabled` | bool | `False` | 是否把每条用例的**完整**日志另存到 `log_archive_path` |
 | `log_archive_path` | str | `""` | 日志归档根目录（PC 本地，支持 `~`），归档结构为 `<路径>/<Sheet>/<用例编号>/` |
+| `reset_enabled` | bool | `False` | 执行复位：每执行完一条用例后按 `reset_steps` 执行一次复位 |
+| `reset_steps` | str | `""` | 复位步骤文本，写法和解析规则与用例「测试步骤」相同 |
 | `syslog_capture_enabled` | bool | `False` | 板端系统日志采集开关 |
 | `syslog_capture_mode` | str | `"auto"` | 采集模式：`auto` / `journalctl` / `slog2info` |
 | `syslog_capture_extra_args` | str | `""` | 追加参数 |

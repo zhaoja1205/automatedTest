@@ -485,6 +485,19 @@ li code {
       </div>
     </div>
 
+    <div class="card">
+      <div class="card-title"><span class="icon icon-blue">↺</span>执行复位配置</div>
+      <div class="card-body">
+        <p>展开「执行复位配置」，开启「执行完每条用例后复位」并填写「复位步骤」：每执行完一条用例，按复位步骤执行一次复位，再继续执行下一条用例。复位步骤的写法和解析规则与用例的「测试步骤」完全相同（按序号分行，支持多终端、等待、交互输入、路径覆盖等），同样经过 sudo 注入与路径替换。</p>
+        <table class="field-table">
+          <tr><th>选项</th><th>作用</th></tr>
+          <tr><td class="field-name">reset_enabled</td><td class="field-desc">执行完每条用例后复位（默认关闭）。开启后，每条用例（含 NA 用例）执行结束后按复位步骤执行一次复位；复位在新建立的终端会话中执行，结束后自动关闭，不复用也不影响用例自己的终端会话。开启但复位步骤留空时只在实时日志中提示一次并跳过。</td></tr>
+          <tr><td class="field-name">reset_steps</td><td class="field-desc">复位步骤文本，仅在开启复位时填写。例如 <code>1、终端A：./reset.sh</code>、<code>2、等待2秒</code>、<code>3、输入 gc 0</code>。「查看将执行的复位命令」可按当前填写的文本预览实际下发到板端的命令（不执行、不连接 SSH）。</td></tr>
+        </table>
+        <div class="note">复位不参与 AI 判定，也不写入用例日志 / 归档与备注；实时日志前缀为「[原用例] 执行后复位」，进度条阶段文案带「执行后复位 · 」前缀。复位失败、异常或用户已停止时只记录日志，不改变本条用例的判定结果，也不中断后续用例。</div>
+      </div>
+    </div>
+
   </div>
 
   <!-- Upload -->

@@ -226,6 +226,10 @@ class WorkspaceConfig(BaseModel):
     # 另外保存一份到指定目录，目录结构为 <归档路径>/<Sheet>/<用例编号>/
     log_archive_enabled: bool = False
     log_archive_path: str = ""
+    # 执行复位：开启后每执行完一条用例，按 reset_steps 执行一次复位
+    # （步骤解析与执行方式与用例「测试步骤」相同）
+    reset_enabled: bool = False
+    reset_steps: str = ""
     auto_save: bool = True
     output_dir: str = "output"
     # 单元测试模块：默认测试目录与报告中的「测试环境」默认值

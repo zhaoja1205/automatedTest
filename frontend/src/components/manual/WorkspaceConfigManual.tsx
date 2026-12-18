@@ -254,7 +254,7 @@ export default function WorkspaceConfigManual() {
       <Section id="overview" title="入口与生效方式" extra="软件测试 → 工作区配置">
         <Paragraph style={{ marginBottom: 6 }}>
           <Text strong>入口：</Text>「软件测试 → 工作区配置」。页面包含基础信息、路径覆盖配置、
-          拍图下载配置、日志备注配置、报告生成配置、AI 判定配置六个部分；单元测试的专属字段在
+          拍图下载配置、日志备注配置、报告生成配置、AI 判定配置、执行复位配置七个部分；单元测试的专属字段在
           「单元测试 → 单元测试配置」中维护。
         </Paragraph>
         <Paragraph style={{ marginBottom: 6 }}>
@@ -438,6 +438,53 @@ export default function WorkspaceConfigManual() {
         />
       </Section>
 
+      <Section id="reset" title="执行复位配置" extra="每条用例执行结束后执行一次复位">
+        <Paragraph style={{ marginBottom: 8 }}>
+          展开「执行复位配置」，勾选 <Text code>执行完每条用例后复位</Text> 后在「复位步骤」中
+          填写复位命令（写法和解析规则与用例的「测试步骤」完全相同，按序号分行，支持多终端、
+          等待、交互输入、路径覆盖等，同样经过 sudo 注入与路径替换）。
+        </Paragraph>
+        <Table<FieldRow>
+          size="small"
+          pagination={false}
+          rowKey="key"
+          columns={fieldColumns()}
+          dataSource={[
+            {
+              key: 'reset-enabled',
+              name: '执行完每条用例后复位',
+              desc: (
+                <>
+                  默认关闭。开启后，每执行完一条用例（包括 NA 用例）都会按复位步骤执行一次复位，
+                  再继续执行下一条；复位在一个新建立的终端会话中执行，结束后自动关闭，
+                  不复用也不影响用例自己的终端会话。关闭则完全不执行复位。开启但复位步骤留空时
+                  只在执行日志中提示一次并跳过。
+                </>
+              ),
+            },
+            {
+              key: 'reset-steps',
+              name: '复位步骤',
+              desc: (
+                <>
+                  复位命令文本，仅在勾选「执行完每条用例后复位」时显示。写法和用例「测试步骤」一致，
+                  例如：
+                  <Text code>1、终端A：./reset.sh</Text>、
+                  <Text code>2、等待2秒</Text>、
+                  <Text code>3、输入 gc 0</Text>。
+                  点击「查看将执行的复位命令」可按当前填写的文本预览实际下发到板端的命令（不执行、不连接 SSH）。
+                </>
+              ),
+            },
+          ]}
+        />
+        <Paragraph style={{ marginTop: 8, marginBottom: 0, fontSize: 12 }} type="secondary">
+          复位不参与 AI 判定，也不写入用例日志 / 归档与备注：实时日志前缀为「[原用例] 执行后复位」，
+          进度条阶段文案带「执行后复位 · 」前缀。复位步骤失败、执行异常或用户停止时只记录日志，
+          不改变本条用例的判定结果，也不中断后续用例；用户已点停止后不再执行复位。
+        </Paragraph>
+      </Section>
+
       <Section id="notes" title="注意事项" extra="配置与生效边界">
         <Paragraph style={{ marginBottom: 6 }}>
           1. 修改配置后需点击「保存配置」；未保存的修改不会参与执行、命令预览与下载结果。
@@ -450,7 +497,7 @@ export default function WorkspaceConfigManual() {
           上限 / 行数填 0 表示不限制，留白 / 间距填 0 表示不留白、不分隔。
         </Paragraph>
         <Paragraph style={{ marginBottom: 6 }}>
-          4. 各开关（路径覆盖、拍图下载、日志归档）开启但路径留空时不生效，请同时填写路径。
+          4. 各开关（路径覆盖、拍图下载、日志归档、执行复位）开启但对应路径 / 步骤留空时不生效，请同时填写。
         </Paragraph>
         <Paragraph style={{ marginBottom: 0 }}>
           5. 配置同时保存在浏览器本地与后端会话中，以浏览器本地保存的值为准并自动同步到后端；

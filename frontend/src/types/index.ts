@@ -103,6 +103,10 @@ export interface WorkspaceConfig {
   log_archive_enabled: boolean
   /** 日志归档根目录，归档结构为 <路径>/<Sheet>/<用例编号>/ */
   log_archive_path: string
+  /** 执行复位：开启后每执行完一条用例执行一次复位 */
+  reset_enabled: boolean
+  /** 复位步骤文本，写法和解析规则与用例「测试步骤」相同 */
+  reset_steps: string
   auto_save: boolean
   output_dir: string
   /** 单元测试模块默认测试目录 */

@@ -7,6 +7,19 @@
 
 ---
 
+## [未发布] — 2026-12-18 — 执行测试支持执行后复位
+
+### 新增 — 工作区配置新增「执行复位配置」
+
+- **`backend/app/core/test_case.py`** — `WorkspaceConfig` 新增 `reset_enabled`（默认关闭）与 `reset_steps`（复位步骤文本，写法和解析规则与用例「测试步骤」相同）
+- **`backend/app/core/executor_adapter.py`** — 新增执行后复位：`execute_all()` 在每条用例完成通知之后调用 `_run_reset_after_case()`，开启复位时按 `reset_steps` 用与用例测试步骤相同的解析器与统一执行器执行一次复位（新建终端会话、执行后自动关闭，不复用也不影响用例自己的终端会话）；复位不参与 AI 判定、不写用例日志 / 归档与备注，实时日志前缀为「[原用例] 执行后复位」，进度条阶段文案带「执行后复位 · 」前缀；复位失败 / 异常 / 用户已停止只记录日志，不改变本条用例结果也不中断后续用例；开启但复位步骤为空时只提示一次；`_execute_unified()` 新增 `log_prefix` 参数并复用 `_current_case` 作为等待日志的用例标识；防抖字段 `_progress_phase` 统一给进度文案加阶段前缀
+- **`frontend/src/types/index.ts`** — `WorkspaceConfig` 新增 `reset_enabled` / `reset_steps`
+- **`frontend/src/pages/WorkspaceConfigPage.tsx`** — 新增「执行复位配置」折叠分组：勾选「执行完每条用例后复位」后显示复位步骤文本框（等宽字体）、说明文案与「查看将执行的复位命令」按钮（调用 `/steps/preview-commands` 按当前填写文本预览，不执行、不连接 SSH）
+- **`frontend/src/components/manual/WorkspaceConfigManual.tsx`** / **`docs/user-guide.html`** / **`scripts/user_manual_content.py`** / **`docs/DETAILED_DESIGN.md`** — 补充执行复位配置说明与字段文档
+- **`backend/tests/test_reset_after_case.py`** — 新增执行后复位测试：关闭时不执行、空步骤只提示一次、每条用例后按解析结果执行、异常吞掉并记日志、停止后跳过、进度阶段前缀、配置默认值与复位步骤解析
+
+---
+
 ## [未发布] — 2026-12-18 — 稳定性测试改为模板编辑与掩码列表
 
 ### 变更 — 稳定性测试生成逻辑与压力测试对齐
