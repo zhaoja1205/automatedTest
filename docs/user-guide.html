@@ -857,7 +857,7 @@ OX03F10 → -m "0 0x1 0 0"</div>
           <li><strong>拖拽排序</strong>：按住标签拖动可调整功能测试标签页顺序，顺序会自动保存到草稿</li>
           <li><strong>+ 自定义用例</strong>：新增自己的模板，标题取「测试类型」或「自定义用例 N」，可单独开关是否参与本次生成</li>
         </ul>
-        <p>「压力测试」步骤使用与功能测试相同的模板机制：可编辑用例描述、前置条件、测试步骤、预期结果与优先级，支持 <code>{config}</code> / <code>{mask}</code> / <code>{sensorid}</code> / <code>{repeat_count}</code> 等占位符；可配置反复起流次数（默认 10 次）；掩码列表操作与功能测试一致（默认每台已启用相机一个单相机掩码，可手动输入组合掩码），每个掩码各生成一条用例。</p>
+        <p>「压力测试」与「稳定性测试」步骤使用与功能测试相同的模板机制：可编辑用例描述、前置条件、测试步骤、预期结果与优先级，支持 <code>{config}</code> / <code>{mask}</code> / <code>{sensorid}</code> 等占位符（压力测试另有 <code>{repeat_count}</code>、稳定性测试另有 <code>{duration}</code>）；可分别配置反复起流次数（默认 10 次）与持续起流时长（自由填写，默认 <code>1小时30分钟</code>，例如 <code>60分钟</code>、<code>2小时</code>）；掩码列表操作与功能测试一致（默认每台已启用相机一个单相机掩码，可手动输入组合掩码，提供全删 / 单独相机各一条 / 全体相机快捷键），每个掩码各生成一条用例。</p>
       </div>
     </div>
 
@@ -868,7 +868,7 @@ OX03F10 → -m "0 0x1 0 0"</div>
           <tr><th>步骤</th><th>内容</th><th>用例 ID 前缀</th></tr>
           <tr><td class="field-name">功能测试</td><td class="field-desc">raw / YUV / ro / 内参 / dl el / 起流</td><td class="field-desc"><code>FT_组合号_序号</code></td></tr>
           <tr><td class="field-name">压力测试</td><td class="field-desc">编辑描述 / 前置 / 步骤 / 预期模板（支持占位符）与掩码列表，配置反复起流次数</td><td class="field-desc"><code>ST_组合号_序号</code></td></tr>
-          <tr><td class="field-name">稳定性测试</td><td class="field-desc">配置相机组合与起流时长（分钟）</td><td class="field-desc"><code>SL_组合号_序号</code></td></tr>
+          <tr><td class="field-name">稳定性测试</td><td class="field-desc">编辑描述 / 前置 / 步骤 / 预期模板（支持占位符）与掩码列表，配置起流时长</td><td class="field-desc"><code>SL_组合号_序号</code></td></tr>
         </table>
         <p>导出的 xlsx 按测试类型写入「功能测试 / 压力测试 / 稳定性测试」三个 sheet，沿用 <code>docs/case.xlsx</code> 的格式：自动扩展带格式的行、自动筛选、统计公式。</p>
         <div class="note">第 2 步「平台配置」必须先完成才能继续。平台配置与 sensor 配置都是读服务器上的 JSON 文件路径，UI 不直接贴内容。</div>

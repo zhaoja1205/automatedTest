@@ -20,6 +20,19 @@ interface Props {
   onUpdateCase?: (caseKey: string, patch: Partial<GeneratedCase>) => void
 }
 
+/** 各列固定宽度（px），总宽与表格横向滚动宽度一致，避免列宽随内容 / 窗口变化 */
+const COLUMN_WIDTHS = {
+  index: 56,
+  description: 280,
+  test_type: 100,
+  prerequisites: 300,
+  steps: 560,
+  expected: 300,
+  priority: 80,
+} as const
+
+const TABLE_SCROLL_X = Object.values(COLUMN_WIDTHS).reduce((total, width) => total + width, 0)
+
 const multiLineStyle: React.CSSProperties = {
   margin: 0,
   whiteSpace: 'pre-wrap',
@@ -83,18 +96,18 @@ export default function CasePreviewStep({
   }
 
   const columns = useMemo<ColumnsType<GeneratedCase>>(() => [
-    { title: '#', key: 'index', width: 50, render: (_v, _r, index) => index + 1 },
-    { title: '用例描述', dataIndex: 'description', key: 'description', width: 300 },
+    { title: '#', key: 'index', width: COLUMN_WIDTHS.index, render: (_v, _r, index) => index + 1 },
+    { title: '用例描述', dataIndex: 'description', key: 'description', width: COLUMN_WIDTHS.description },
     {
-      title: '测试类型', dataIndex: 'test_type', key: 'test_type', width: 90,
+      title: '测试类型', dataIndex: 'test_type', key: 'test_type', width: COLUMN_WIDTHS.test_type,
       render: (value: string) => <Tag color={TYPE_COLORS[value] ?? 'blue'}>{value}</Tag>,
     },
     {
-      title: '前置条件', dataIndex: 'prerequisites', key: 'prerequisites', width: 320,
+      title: '前置条件', dataIndex: 'prerequisites', key: 'prerequisites', width: COLUMN_WIDTHS.prerequisites,
       render: (value: string) => <pre className="case-cell-scroll" style={multiLineStyle}>{value || '-'}</pre>,
     },
     {
-      title: '测试步骤', dataIndex: 'steps', key: 'steps', width: 560,
+      title: '测试步骤', dataIndex: 'steps', key: 'steps', width: COLUMN_WIDTHS.steps,
       render: (value: string, record: GeneratedCase) => (
         <Space size={4} align="start" style={{ width: '100%' }}>
           <pre className="case-cell-scroll" style={{ ...multiLineStyle, flex: 1, minWidth: 0 }}>{value}</pre>
@@ -113,7 +126,7 @@ export default function CasePreviewStep({
       ),
     },
     {
-      title: '预期结果', dataIndex: 'expected', key: 'expected', width: 300,
+      title: '预期结果', dataIndex: 'expected', key: 'expected', width: COLUMN_WIDTHS.expected,
       render: (value: string, record: GeneratedCase) => (
         <Space size={4} align="start" style={{ width: '100%' }}>
           <pre className="case-cell-scroll" style={{ ...multiLineStyle, flex: 1, minWidth: 0 }}>{value}</pre>
@@ -131,7 +144,7 @@ export default function CasePreviewStep({
         </Space>
       ),
     },
-    { title: '优先级', dataIndex: 'priority', key: 'priority', width: 80 },
+    { title: '优先级', dataIndex: 'priority', key: 'priority', width: COLUMN_WIDTHS.priority },
   ], [onUpdateCase])
 
   const typeCounts = useMemo(() => countTypes(cases), [cases])
@@ -230,7 +243,8 @@ export default function CasePreviewStep({
               columns={columns}
               dataSource={filteredCases}
               pagination={false}
-              scroll={{ x: 1740 }}
+              tableLayout="fixed"
+              scroll={{ x: TABLE_SCROLL_X }}
             />
           )}
         </>

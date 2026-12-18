@@ -51,15 +51,13 @@ import {
  */
 export function faultCaseStepsTemplate(scriptPath: string): string {
   return [
-    '1、终端A输入命令：./nvsipl_camera -c {config} -m "{mask}" -R -1 -2 -s --nito ./nito/ -Z',
-    '①、查看配置名称的方法：./nvsipl_camera -l',
-    '②、"{config}"改为需要的配置名称',
-    '③、-m 指定模组位置',
-    '2、终端A输入gc {sensorid}选择要查看的模组',
-    `3、终端B输入${scriptPath} -i 9 -a 4c -n {fault_no} 注入故障`,
-    '4、终端A输入df指令查看相关的sensor故障情况',
-    `5、终端B输入${scriptPath} -i 9 -a 4c -n {fault_no} -c 1清除故障`,
-    '6、终端A输入q退出应用',
+    '1、终端A输入命令：./nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s ',
+    '①、-m 指定模组位置',
+    '②、-c 指定平台配置',
+    `2、终端B输入${scriptPath} -i 9 -a 4c -n {fault_no} ,注入故障`,
+    '3、终端A输入df指令查看相关的sensor故障情况',
+    `4、终端B输入${scriptPath} -i 9 -a 4c -n {fault_no} -c 1 ,清除故障`,
+    '5、终端A输入q退出应用',
   ].join('\n')
 }
 
@@ -68,19 +66,21 @@ export const FAULT_CASE_STEPS_TEMPLATE = faultCaseStepsTemplate(
   './fault_simulation_728_qnx.sh',
 )
 
-/** 故障用例的预期结果模板；清除步骤未被选中时去掉第 3 行 */
+/** 故障用例的预期结果模板 */
 export const FAULT_CASE_EXPECTED_TEMPLATE = [
   '1、执行命令正常起流,',
   '2、故障注入后能检测到{error_code}故障',
-  '3、清除故障后故障状态恢复，画面与帧率正常',
 ].join('\n')
 
-/** 故障用例的前置条件模板（脚本路径按故障单替换） */
-export function faultCasePrerequisitesTemplate(scriptPath: string): string {
+/**
+ * 故障用例的前置条件模板。
+ * 保留 scriptPath 参数以兼容调用方；模板文案不再写入具体脚本路径。
+ */
+export function faultCasePrerequisitesTemplate(_scriptPath: string): string {
   return [
-    '1、驱动文件放入目录：/usr/libnvidia/nvsipl_drv',
-    '2、板子连接模组见附录1',
-    `3、故障注入脚本已拷贝到板端当前目录：${scriptPath}`,
+    '1、模组已正确连接',
+    '2、板端已上,驱动已加载',
+    `3、故障注入脚本已拷贝到板端工作目录`,
   ].join('\n')
 }
 
@@ -90,7 +90,7 @@ export const FAULT_CASE_PREREQUISITES_TEMPLATE = faultCasePrerequisitesTemplate(
 )
 
 /** 故障用例的描述模板 */
-export const FAULT_CASE_DESCRIPTION_TEMPLATE = '第{fault_no}号故障验证'
+export const FAULT_CASE_DESCRIPTION_TEMPLATE = '{sensor}的{error_code}故障上报验证'
 
 /** 按故障注入脚本路径生成内置默认模板 */
 export function defaultFaultCaseTemplate(

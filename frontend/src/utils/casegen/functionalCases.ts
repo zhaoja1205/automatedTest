@@ -30,8 +30,9 @@ import type {
   StressTestOptions,
 } from '../../types/casegen'
 import {
-  DEFAULT_STABILITY_DURATION_MINUTES,
+  DEFAULT_STABILITY_DURATION,
   DEFAULT_STRESS_REPEAT_COUNT,
+  DEFAULT_STABILITY_TEST_OPTIONS,
   DEFAULT_STRESS_TEST_OPTIONS,
   PRESET_CASE_KEYS,
   TEST_TYPE_CUSTOM,
@@ -48,28 +49,6 @@ import { findSensorConfig } from './sensors'
 
 const INTRINSIC_EXPECTED =
   '1、执行命令无报错\n2、日志中打印出eeprom芯片内容'
-
-/** 带圈数字；①②… 开头的行会被执行器视为注释，不参与命令执行 */
-const CIRCLED_NUMBERS = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩']
-
-/**
- * 在命令步骤后追加参数备注。
- *
- * 命令本身为第 1 步，备注从 ① 开始编号，例如：
- *   1、输入命令：./nvsipl_camera ...
- *   ①、-m 指定模组位置
- */
-function appendCommandNotes(commandStep: string, notes: string[]): string {
-  const lines = [commandStep]
-  notes.forEach((note, index) => {
-    const symbol = CIRCLED_NUMBERS[index]
-    if (symbol) lines.push(`${symbol}、${note}`)
-  })
-  return lines.join('\n')
-}
-
-/** nvsipl_camera 通用参数备注 */
-const BASE_COMMAND_NOTES = ['-m 指定模组位置', '-c 指定平台配置']
 
 /** 从 sensor 配置中取期望帧率（取第一个配置了 fps 的 virtual channel） */
 function sensorFps(sensor?: SensorConfig): number | null {
@@ -781,32 +760,6 @@ export function buildStressCommand(
   return `./nvsipl_camera -c ${platformName} -m "${buildMaskForRows(rows, groupCount)}" -R -0 -1 -2 -s -Z`
 }
 
-/**
- * 组装压力测试前置条件：与功能测试保持一致，保持简短。
- * 只有一台相机时保留模组名称；多台相机时统一描述为组合内模组已连接。
- */
-export function buildStressPrerequisites(rows: PlatformTopologyRow[]): string {
-  const modules = Array.from(
-    new Set(rows.map((row) => row.module).filter(Boolean)),
-  )
-  const moduleText =
-    modules.length === 1 ? `模组 ${modules[0]} 已正确连接` : '组合内模组均已正确连接'
-  return `1、${moduleText}\n2、板端已上电，驱动已加载`
-}
-
-/** 取组合内各相机在 sensor 配置中声明的帧率（去重） */
-function combinationSensorFps(
-  rows: PlatformTopologyRow[],
-  sensors?: SensorConfig[],
-): number[] {
-  const fpsSet = new Set<number>()
-  rows.forEach((row) => {
-    const fps = sensorFps(findSensorConfig(sensors, row.sensor))
-    if (fps !== null) fpsSet.add(fps)
-  })
-  return Array.from(fpsSet)
-}
-
 /** 旧版压力测试配置：按相机组合列表保存 */
 interface LegacyStressOptions {
   combinations?: Array<{
@@ -921,7 +874,7 @@ export function generateStressCases({
     }
     context.repeat_count = String(repeatCount)
     cases.push({
-      key: `stress-${maskIndex}--${first.row.group_index}-${first.row.link_index}-${first.index}`,
+      key: `stress-${maskIndex}-${first.row.group_index}-${first.row.link_index}-${first.index}`,
       group: rows.map(({ row }) => row.group).join('+'),
       link_index: first.row.link_index,
       module: rows.map(({ row }) => row.module || '-').join('+'),
@@ -943,6 +896,21 @@ export function generateStressCases({
 // ============================================================================
 
 /**
+ * 稳定性测试：持续起流
+ *
+ * 与压力测试 / 功能测试预设共用同一套模板机制：描述 / 前置条件 / 测试步骤 /
+ * 预期结果均支持占位符，掩码列表（masks）未填写时默认每台已启用相机各一个
+ * 单相机掩码，每个掩码各生成一条用例；额外提供 {duration} 占位符
+ * 表示持续起流时长（自由文本，用户填写什么就替换成什么）。
+ */
+
+/** 稳定性测试模板额外支持的占位符（在功能测试占位符基础上增加持续起流时长） */
+export const STABILITY_TEMPLATE_PLACEHOLDERS: Array<{ key: string; label: string }> = [
+  ...CASE_TEMPLATE_PLACEHOLDERS,
+  { key: 'duration', label: '持续起流时长（自由填写，如 60分钟 / 1小时）' },
+]
+
+/**
  * 构造稳定性测试起流命令。
  * 与样例保持一致，只指定平台配置与相机组合掩码，不带其他功能参数。
  */
@@ -954,28 +922,76 @@ export function buildStabilityCommand(
   return `./nvsipl_camera -c ${platformName} -m "${buildMaskForRows(rows, groupCount)}"`
 }
 
-/** 稳定性测试前置条件：与压力测试保持一致，保持简短 */
-export function buildStabilityPrerequisites(rows: PlatformTopologyRow[]): string {
-  return buildStressPrerequisites(rows)
+/** 旧版稳定性测试配置：按相机组合列表保存 */
+interface LegacyStabilityOptions {
+  combinations?: Array<{
+    camera_keys?: string[]
+    duration_minutes?: number
+    duration_hours?: number
+    duration?: string
+  }>
+  description?: string
+  prerequisites?: string
+  steps?: string
+  expected?: string
+  priority?: string
+  duration?: string
+  duration_minutes?: number
+  masks?: string[]
 }
 
-/** 组装稳定性测试预期结果：持续起流期间无报错、无异常退出 */
-function buildStabilityExpected(
-  rows: PlatformTopologyRow[],
-  durationMinutes: number,
-  sensors?: SensorConfig[],
-): string {
-  const fpsList = combinationSensorFps(rows, sensors)
-  const lines = [
-    '1、起流命令执行无报错，可正常起流',
-    `2、持续起流${durationMinutes}分钟期间无报错，画面正常、无异常退出`,
-  ]
-  if (fpsList.length === 1) {
-    lines.push(`3、帧率稳定在 ${fpsList[0]}fps 左右`)
-  } else if (fpsList.length > 1) {
-    lines.push(`3、各相机帧率符合配置（${fpsList.join('/')}fps）`)
+/**
+ * 规范化稳定性测试配置，兼容旧草稿中的「相机组合」结构。
+ *
+ * 旧版 combinations 会按平台拓扑转换为对应的 -m 掩码列表（未能解析的组合忽略），
+ * 持续起流时长取第一条组合的 duration；旧草稿的 duration_minutes / duration_hours
+ * 自动换算为文本；缺失字段使用默认模板。
+ */
+export function normalizeStabilityOptions(
+  raw?: LegacyStabilityOptions | null,
+  platform?: PlatformConfig | null,
+): StabilityTestOptions {
+  if (!raw) return { ...DEFAULT_STABILITY_TEST_OPTIONS }
+  const base: StabilityTestOptions = {
+    ...DEFAULT_STABILITY_TEST_OPTIONS,
+    ...raw,
+    masks: raw.masks,
   }
-  return lines.join('\n')
+  if (base.masks !== undefined) return base
+  const combinations = raw.combinations ?? []
+  if (combinations.length === 0) return base
+
+  const groupCount = platformMaskGroupCount(platform)
+  const rowByKey = new Map<string, PlatformTopologyRow>()
+  ;(platform?.topology ?? []).forEach((row, index) => {
+    if (row.enabled === false) return
+    rowByKey.set(topologyRowKey(row, index), row)
+  })
+  const masks: string[] = []
+  combinations.forEach((combination) => {
+    const rows = Array.from(new Set(combination.camera_keys ?? []))
+      .map((key) => rowByKey.get(key))
+      .filter((row): row is PlatformTopologyRow => Boolean(row))
+    if (rows.length === 0) return
+    masks.push(buildMaskForRows(rows, groupCount))
+  })
+  const first = combinations[0]
+  const legacyMinutes =
+    first?.duration_minutes ??
+    (first?.duration_hours === undefined
+      ? undefined
+      : Math.max(1, Math.round(first.duration_hours * 60)))
+  const duration =
+    (raw.duration || '').trim() ||
+    (first?.duration || '').trim() ||
+    (legacyMinutes === undefined ? '' : `${legacyMinutes}分钟`) ||
+    base.duration
+  return {
+    ...base,
+    duration,
+    // 旧版未配置可用组合时保持空列表，避免意外回退到默认单相机掩码
+    masks,
+  }
 }
 
 interface GenerateStabilityOptions {
@@ -985,7 +1001,7 @@ interface GenerateStabilityOptions {
   sensors?: SensorConfig[]
 }
 
-/** 按配置的每条「相机组合 + 起流时长」生成一条稳定性测试用例 */
+/** 按掩码列表生成稳定性测试用例（每个掩码一条） */
 export function generateStabilityCases({
   platform,
   selection,
@@ -994,48 +1010,51 @@ export function generateStabilityCases({
 }: GenerateStabilityOptions): GeneratedCase[] {
   if (!selection.stability) return []
 
-  const rowByKey = new Map<string, PlatformTopologyRow>()
+  const groupCount = platformMaskGroupCount(platform)
+  const enabledRows: EnabledRowEntry[] = []
   platform.topology.forEach((row, index) => {
-    // 未启用的相机不参与测试组合（保留原始下标，保证草稿中的组合 key 仍可解析）
-    if (row.enabled === false) return
-    rowByKey.set(topologyRowKey(row, index), row)
+    if (row.enabled !== false) enabledRows.push({ row, index })
   })
 
+  const duration = (options.duration ?? '').trim() || DEFAULT_STABILITY_DURATION
+  const template: StabilityTestOptions = {
+    ...DEFAULT_STABILITY_TEST_OPTIONS,
+    ...options,
+  }
+  const masks = templateMasks(template.masks, enabledRows, groupCount)
+
   const cases: GeneratedCase[] = []
-  const groupCount = platformMaskGroupCount(platform)
-  ;(options.combinations ?? []).forEach((combination) => {
-    const cameraKeys = Array.from(new Set(combination.camera_keys ?? []))
-    const rows = cameraKeys
-      .map((key) => rowByKey.get(key))
-      .filter((row): row is PlatformTopologyRow => Boolean(row))
-    if (rows.length === 0) return
-
-    const durationMinutes = Math.max(
-      1,
-      Math.round(combination.duration_minutes || DEFAULT_STABILITY_DURATION_MINUTES),
+  masks.forEach((mask, maskIndex) => {
+    const matched = rowsForMask(mask, enabledRows, groupCount)
+    // 掩码未匹配到已启用相机时（用户手动配置的掩码），用第一台已启用相机替换其他占位符
+    const rows = matched.length > 0 ? matched : enabledRows.slice(0, 1)
+    const first = rows[0]
+    if (!first) return
+    const combined = rows.length > 1
+    const context = buildCaseTemplateContext(
+      platform,
+      first.row,
+      sensors,
+      groupCount,
+      mask,
     )
-    const mask = buildMaskForRows(rows, groupCount)
-    const sensorId = rows[0].sensor_id ?? rows[0].link_index
-
+    if (combined) {
+      context.group = rows.map(({ row }) => row.group).join('+')
+      context.module = rows.map(({ row }) => row.module || '-').join('+')
+    }
+    context.duration = duration
     cases.push({
-      key: `stability-${combination.id}`,
-      group: rows.map((row) => row.group).join('+'),
-      link_index: rows[0].link_index,
-      module: rows.map((row) => row.module || '-').join('+'),
-      sensor_id: rows.length === 1 ? rows[0].sensor_id : null,
+      key: `stability-${maskIndex}-${first.row.group_index}-${first.row.link_index}-${first.index}`,
+      group: rows.map(({ row }) => row.group).join('+'),
+      link_index: first.row.link_index,
+      module: rows.map(({ row }) => row.module || '-').join('+'),
+      sensor_id: combined ? null : first.row.sensor_id,
       test_type: TEST_TYPE_STABILITY,
-      description: `验证相机组合掩码 "${mask}" 持续起流 ${durationMinutes} 分钟的稳定性`,
-      prerequisites: buildStabilityPrerequisites(rows),
-      steps: [
-        appendCommandNotes(
-          `1、输入命令：${buildStabilityCommand(platform.name, rows, groupCount)}`,
-          BASE_COMMAND_NOTES,
-        ),
-        `2、输入gc ${sensorId}`,
-        `3、验证${durationMinutes}分钟起流是否报错`,
-      ].join('\n'),
-      expected: buildStabilityExpected(rows, durationMinutes, sensors),
-      priority: 'P1',
+      description: renderCaseTemplate(template.description, context),
+      prerequisites: renderCaseTemplate(template.prerequisites, context),
+      steps: renderCaseTemplate(template.steps, context),
+      expected: renderCaseTemplate(template.expected, context),
+      priority: (template.priority || '').trim() || 'P1',
     })
   })
 

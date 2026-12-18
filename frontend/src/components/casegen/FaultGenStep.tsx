@@ -338,9 +338,6 @@ export default function FaultGenStep({
           value={template.expected}
           onChange={(event) => onChange({ expected: event.target.value })}
         />
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          建议保留「故障注入」「{'{error_code}'}」等描述，执行器会据此将用例识别为故障测试。
-        </Text>
       </div>
 
       {context && (

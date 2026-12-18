@@ -25,14 +25,12 @@ import type {
   FunctionalTestSelection,
   PlatformConfig,
   SensorConfigParseResult,
-  StabilityCameraCombination,
   StabilityTestOptions,
   StressTestOptions,
 } from '../../types/casegen'
 import {
   DEFAULT_FUNCTIONAL_TEST_OPTIONS,
   DEFAULT_FUNCTIONAL_TEST_SELECTION,
-  DEFAULT_STABILITY_DURATION_MINUTES,
   DEFAULT_STABILITY_TEST_OPTIONS,
   DEFAULT_STRESS_TEST_OPTIONS,
   TEST_TYPE_STABILITY,
@@ -43,10 +41,10 @@ import {
   generateStabilityCases,
   generateStressCases,
   isCustomCaseTemplateUsable,
+  normalizeStabilityOptions,
   normalizeStressOptions,
   platformMaskGroupCount,
   templateMasks,
-  topologyRowKey,
   upgradeLegacyPresetCaseEdits,
 } from '../../utils/casegen/functionalCases'
 import {
@@ -67,7 +65,7 @@ const STEPS = [
   { title: 'Sensors 配置', description: '可选：读取 sensor 数据库' },
   { title: '功能测试', description: 'raw图 / YUV 图 / ro / al / 内参 / th' },
   { title: '压力测试', description: '编辑测试模板、掩码列表与反复起流次数' },
-  { title: '稳定性测试', description: '配置相机组合与起流时长（分钟）' },
+  { title: '稳定性测试', description: '编辑测试模板、掩码列表与持续起流时长' },
   { title: '故障测试', description: '切换故障标签页，编辑模板并勾选故障项' },
   { title: '生成与预览', description: '查看生成的用例' },
   { title: '导出', description: '下载 Excel' },
@@ -105,7 +103,6 @@ export default function CaseGenPage() {
   })
   const [stabilityOptions, setStabilityOptions] = useState<StabilityTestOptions>({
     ...DEFAULT_STABILITY_TEST_OPTIONS,
-    combinations: [],
   })
   const [faultOptions, setFaultOptions] = useState<FaultTestOptions>(() =>
     normalizeFaultTestOptions(),
@@ -211,26 +208,13 @@ export default function CaseGenPage() {
         draftPlatform as PlatformConfig | null | undefined,
       ),
     )
-    setStabilityOptions({
-      // 兼容旧草稿：早期字段 duration_hours 以小时为单位，读取时换算为分钟
-      combinations: (data.stabilityOptions?.combinations ?? []).map((combination) => {
-        const legacy = combination as StabilityCameraCombination & {
-          duration_hours?: number
-        }
-        return {
-          id: combination.id,
-          camera_keys: combination.camera_keys,
-          duration_minutes:
-            combination.duration_minutes ??
-            Math.max(
-              1,
-              Math.round(
-                (legacy.duration_hours ?? DEFAULT_STABILITY_DURATION_MINUTES / 60) * 60,
-              ),
-            ),
-        }
-      }),
-    })
+    // 稳定性测试配置：兼容旧版「相机组合」草稿（含 duration_hours 换算），缺失字段使用默认模板
+    setStabilityOptions(
+      normalizeStabilityOptions(
+        data.stabilityOptions as Parameters<typeof normalizeStabilityOptions>[0],
+        draftPlatform as PlatformConfig | null | undefined,
+      ),
+    )
   }, [])
 
   // ── Mount: restore saved state from localStorage ──────────────────────
@@ -361,24 +345,20 @@ export default function CaseGenPage() {
       ['lighting', 'yuv', 'ro', 'intrinsic', 'dl_el', 'stream'] as const
     ).filter((key) => testSelection[key] && !closedPresets.includes(key))
     const hasFunctionalTypes = activeFunctionalTypes.length > 0 || hasCustomCases
-    // 未启用的相机不参与压力 / 稳定性用例，因此组合中至少要有 1 台已启用相机
-    const enabledCameraKeys = new Set(
-      selectedPlatformConfig.topology.flatMap((row, index) =>
-        row.enabled === false ? [] : [topologyRowKey(row, index)],
-      ),
-    )
+    // 未启用的相机不参与压力 / 稳定性用例，掩码列表按已启用相机校验
     const stressEnabledEntries = selectedPlatformConfig.topology
       .map((row, index) => ({ row, index }))
       .filter(({ row }) => row.enabled !== false)
+    const maskGroupCount = platformMaskGroupCount(selectedPlatformConfig)
     const stressMasks = templateMasks(
       stressOptions.masks,
       stressEnabledEntries,
-      platformMaskGroupCount(selectedPlatformConfig),
+      maskGroupCount,
     )
-    const validStabilityCombinations = (stabilityOptions.combinations ?? []).filter(
-      (combination) =>
-        combination.camera_keys.length > 0 &&
-        combination.camera_keys.some((key) => enabledCameraKeys.has(key)),
+    const stabilityMasks = templateMasks(
+      stabilityOptions.masks,
+      stressEnabledEntries,
+      maskGroupCount,
     )
     // 故障测试：至少启用一个标签页，并在启用的标签页中勾选一条故障
     const enabledFaultTabList = enabledFaultTabs(faultOptions)
@@ -404,8 +384,8 @@ export default function CaseGenPage() {
       message.warning('请为压力测试至少配置一个掩码')
       return
     }
-    if (testSelection.stability && validStabilityCombinations.length === 0) {
-      message.warning('请为稳定性测试至少配置一条包含相机的组合')
+    if (testSelection.stability && stabilityMasks.length === 0) {
+      message.warning('请为稳定性测试至少配置一个掩码')
       return
     }
     const functionalCases = generateFunctionalCases({
@@ -498,7 +478,7 @@ export default function CaseGenPage() {
     setFunctionalOptions({ ...DEFAULT_FUNCTIONAL_TEST_OPTIONS })
     setTestSelection({ ...DEFAULT_FUNCTIONAL_TEST_SELECTION })
     setStressOptions({ ...DEFAULT_STRESS_TEST_OPTIONS })
-    setStabilityOptions({ ...DEFAULT_STABILITY_TEST_OPTIONS, combinations: [] })
+    setStabilityOptions({ ...DEFAULT_STABILITY_TEST_OPTIONS })
     setFaultOptions(normalizeFaultTestOptions())
     setGeneratedCases([])
     setExportedFilename('')
@@ -648,6 +628,7 @@ export default function CaseGenPage() {
             selection={testSelection}
             onSelectionChange={setTestSelection}
             onGenerate={handleGenerate}
+            sensors={sensorData?.sensors}
           />
           <FaultGenStep
             visible={current === STEP_INDEX.fault}

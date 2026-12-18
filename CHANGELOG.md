@@ -7,6 +7,26 @@
 
 ---
 
+## [未发布] — 2026-12-18 — 稳定性测试改为模板编辑与掩码列表
+
+### 变更 — 稳定性测试生成逻辑与压力测试对齐
+
+- **`frontend/src/types/casegen.ts`** — `StabilityTestOptions` 改为与压力测试一致的模板字段（`description` / `prerequisites` / `steps` / `expected` / `priority` / `duration`（自由文本） / `masks?`），移除 `StabilityCameraCombination` 与 `combinations`；`DEFAULT_STABILITY_TEST_OPTIONS` 提供默认模板（命令 `./nvsipl_camera -c {config} -m "{mask}"`，步骤 `输入gc {sensorid}`、`等待{duration}`），默认每台已启用相机各一个单相机掩码
+- **`frontend/src/utils/casegen/functionalCases.ts`** — `generateStabilityCases()` 改为复用 `templateMasks()` / `rowsForMask()` / `buildCaseTemplateContext()` / `renderCaseTemplate()`，按掩码逐个生成稳定性用例，新增 `STABILITY_TEMPLATE_PLACEHOLDERS`（在功能测试占位符基础上增加 `{duration}`）；新增 `normalizeStabilityOptions()` 兼容旧草稿中的 `combinations` 结构（按平台拓扑换算为掩码列表并迁移起流时长，早期 `duration_hours` 自动换算为分钟）；清理不再使用的 `buildStressPrerequisites()` / `combinationSensorFps()` / `appendCommandNotes()` 等辅助函数
+- **`frontend/src/components/casegen/StabilityGenStep.tsx`** — 重写为与压力测试一致的编辑界面：可编辑用例描述 / 前置条件 / 测试步骤 / 预期结果 / 优先级，测试步骤带占位符标签（含 `{duration}`），「生成用例的掩码」标签列表与快捷键（全删 / 单独相机各一条 / 全体相机），保留持续起流时长自由输入（默认 `1小时30分钟`）、步骤预览与生成按钮；接收 `sensors`
+- **`frontend/src/pages/casegen/CaseGenPage.tsx`** — 稳定性测试草稿恢复改用 `normalizeStabilityOptions()`，生成前校验与重置逻辑同步改为基于掩码列表，`StabilityGenStep` 传入 `sensors`
+- **`docs/user-guide.html`** — 补充稳定性测试模板编辑与掩码列表说明
+
+---
+
+## [未发布] — 2026-12-18 — 生成用例预览表格固定列宽
+
+### 修复 — 预览表格列宽随窗口变化
+
+- **`frontend/src/components/casegen/CasePreviewStep.tsx`** — 提取 `COLUMN_WIDTHS` 统一定义各列固定宽度（# / 用例描述 / 测试类型 / 前置条件 / 测试步骤 / 预期结果 / 优先级），表格启用 `tableLayout="fixed"`，横向滚动宽度由各列宽度自动求和（`TABLE_SCROLL_X`），生成用例在前端展示时每列宽度固定不变
+
+---
+
 ## [未发布] — 2026-12-18 — 掩码列表添加快捷键
 
 ### 新增 — 掩码列表快捷操作

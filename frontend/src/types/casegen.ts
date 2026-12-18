@@ -317,8 +317,8 @@ export const TEST_TYPE_FAULT = '故障上报'
 /** 压力测试默认反复起流次数 */
 export const DEFAULT_STRESS_REPEAT_COUNT = 10
 
-/** 稳定性测试默认持续起流时长（分钟） */
-export const DEFAULT_STABILITY_DURATION_MINUTES = 60
+/** 稳定性测试默认持续起流时长（自由文本，例如 1小时30分钟 / 60分钟） */
+export const DEFAULT_STABILITY_DURATION = '1小时30分钟'
 
 /**
  * 压力测试配置：与功能测试预设使用同一套模板字段（描述 / 前置条件 /
@@ -366,26 +366,47 @@ export const DEFAULT_STRESS_TEST_OPTIONS: StressTestOptions = {
 }
 
 /**
- * 稳定性测试中的一条用例配置。
+ * 稳定性测试配置：与压力测试使用同一套模板字段（描述 / 前置条件 /
+ * 测试步骤 / 预期结果 / 优先级 / 掩码列表），另外增加持续起流时长（自由文本）。
  *
- * 与压力测试相同的相机组合方式，但配置的是持续起流时长（分钟）。
+ * - 所有文本字段支持 {config} / {mask} / {sensorid} / {duration} 等占位符；
+ * - masks 未填写时默认每台已启用相机各一个单相机掩码，每个掩码生成一条用例。
  */
-export interface StabilityCameraCombination {
-  /** 组合唯一标识（用于用例 key 与表格 rowKey） */
-  id: string
-  /** 参与起流的相机（拓扑行 key 列表） */
-  camera_keys: string[]
-  /** 持续起流时长（分钟） */
-  duration_minutes: number
-}
-
-/** 稳定性测试配置：每条用例的相机组合与起流时长均可单独配置 */
 export interface StabilityTestOptions {
-  combinations: StabilityCameraCombination[]
+  /** 用例描述 */
+  description: string
+  /** 前置条件 */
+  prerequisites: string
+  /** 测试步骤（支持占位符） */
+  steps: string
+  /** 预期结果 */
+  expected: string
+  /** 优先级，例如 P1 */
+  priority: string
+  /** 持续起流时长（自由文本，例如 60分钟 / 1小时 / 直到手动停止） */
+  duration: string
+  /**
+   * 参与生成用例的 -m 掩码列表；未填写时默认为每台已启用相机各一个单相机掩码，
+   * 空数组表示不生成用例。
+   */
+  masks?: string[]
 }
 
 export const DEFAULT_STABILITY_TEST_OPTIONS: StabilityTestOptions = {
-  combinations: [],
+  description: '验证 {mask} 持续起流 {duration} 的稳定性',
+  prerequisites: '1、模组已正确连接\n2、板端已上电，驱动已加载',
+  steps: [
+    '1、输入命令：./nvsipl_camera -c {config} -m "{mask}" -R -0 -1 -2 -s',
+    '①、-m 指定模组位置',
+    '②、-c 指定平台配置',
+    '2、正常起流后等待{duration}',
+    '3、输入q退出',
+  ].join('\n'),
+  expected:
+    '1、起流命令执行无报错，可正常起流\n2、持续起流{duration}期间无丢帧、无异常退出',
+  priority: 'P1',
+  duration: DEFAULT_STABILITY_DURATION,
+  masks: undefined,
 }
 
 // ============================================================================
