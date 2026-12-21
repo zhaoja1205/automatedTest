@@ -1280,6 +1280,69 @@ class ExcelHandler:
             return True
         return False
 
+    def update_content_field(
+        self, case_key: str, field: str, value: str, save: bool = True
+    ) -> bool:
+        """更新指定用例的某个定义字段（描述 / 前置条件 / 测试类型等）并写回工作簿。
+
+        ``field`` 必须是 :attr:`CONTENT_FIELDS` 中的字段；``case_key`` 采用
+        ``Sheet:行号:用例ID`` 格式。返回是否找到对应用例。
+        """
+        if not self.workbook:
+            raise ValueError("未加载 Excel 文件")
+        if field not in self.CONTENT_FIELDS:
+            return False
+
+        text = self._sanitize_content(value)
+        for tc in self.test_cases:
+            key = tc.case_key or (
+                f"{tc.source_sheet}:{tc.row_number}:{tc.case_id}"
+            )
+            if key != case_key:
+                continue
+            col_map = self._sheet_col_maps.get(tc.source_sheet, (self.COLUMN_MAP, {}))[0]
+            col = col_map.get(field) or self.COLUMN_MAP.get(field)
+            if not col:
+                return False
+            ws = self._worksheet_for_case(tc)
+            ws.cell(row=tc.row_number, column=col).value = text or None
+            setattr(tc, field, text)
+            if field == 'expected_result':
+                tc.expected_keywords = self._parse_expected_keywords(text)
+            if save:
+                self.save(self.file_path)
+            return True
+        return False
+
+    def update_case_id(self, case_key: str, case_id: str, save: bool = True) -> bool:
+        """更新指定用例的「用例编号」列。
+
+        只改用例编号本身，``case_key`` 保持加载时的值不变，避免日志 /
+        草稿等已有引用失效。返回是否找到对应用例。
+        """
+        if not self.workbook:
+            raise ValueError("未加载 Excel 文件")
+
+        text = self._sanitize_content(case_id, max_len=255).strip()
+        if not text:
+            return False
+
+        for tc in self.test_cases:
+            key = tc.case_key or (
+                f"{tc.source_sheet}:{tc.row_number}:{tc.case_id}"
+            )
+            if key != case_key:
+                continue
+            col_map = self._sheet_col_maps.get(tc.source_sheet, (self.COLUMN_MAP, {}))[0]
+            col = col_map.get('case_id') or self.COLUMN_MAP['case_id']
+            ws = self._worksheet_for_case(tc)
+            ws.cell(row=tc.row_number, column=col).value = text
+            tc.case_id = text
+            if save:
+                self.save(self.file_path)
+            return True
+        return False
+
     # 用例定义字段（不含执行结果）：写回原用例时只处理这些列
     CONTENT_FIELDS = (
         'test_type', 'requirement_id', 'design_method', 'description',

@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import Layout from './components/Layout'
 import Dashboard from './pages/Dashboard'
+import CaseDetailPage from './pages/CaseDetailPage'
 import LogViewer from './pages/LogViewer'
 import BoardLogPage from './pages/BoardLogPage'
 import SSHConfigPage from './pages/SSHConfigPage'
@@ -41,6 +42,7 @@ function App() {
         <Routes>
           {/* 运行测试模块 */}
           <Route path="/" element={<Dashboard />} />
+          <Route path="/cases/:caseKey" element={<CaseDetailPage />} />
           <Route path="/logs" element={<LogViewer />} />
           <Route path="/logs/board" element={<BoardLogPage />} />
           <Route path="/config/ssh" element={<SSHConfigPage />} />

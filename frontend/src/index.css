@@ -311,3 +311,323 @@ body {
     overflow: visible !important;
   }
 }
+
+/* ===== 单条用例详情页：终端日志 ===== */
+.case-terminal {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+  background: #fff;
+  border: 1px solid #dfe1e6;
+  border-radius: 6px;
+  overflow: hidden;
+}
+.case-terminal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #dfe1e6;
+  background: #fafbfc;
+  flex-shrink: 0;
+}
+.case-terminal-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: #172b4d;
+}
+.case-terminal-content {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  padding: 0 12px 12px;
+}
+.case-terminal-center {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 0;
+}
+.case-terminal-grid {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 10px;
+  align-items: stretch;
+  padding-top: 10px;
+}
+.case-terminal-tabs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.case-terminal-tabs > .ant-tabs-nav {
+  margin-bottom: 8px;
+}
+.case-terminal-tabs > .ant-tabs-content-holder {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+.case-terminal-tabs .ant-tabs-content {
+  flex: 1;
+  min-height: 0;
+  height: 100%;
+}
+.case-terminal-tabs .ant-tabs-tabpane-active {
+  display: flex;
+  height: 100%;
+  min-height: 0;
+}
+.case-terminal-pane {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid #1f2b47;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #0b1020;
+}
+.case-terminal-grid .case-terminal-pane {
+  min-height: 280px;
+  max-height: 100%;
+}
+.case-terminal-pane-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 10px;
+  background: #151c2e;
+  color: #c9d1d9;
+  border-bottom: 1px solid #1f2b47;
+  flex-shrink: 0;
+}
+.case-terminal-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.case-terminal-label {
+  font-family: monospace;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.case-terminal-chars {
+  color: #6b7280;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.case-terminal-body {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  padding: 8px 10px;
+  color: #d6deeb;
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+.case-terminal-follow {
+  text-align: right;
+  padding: 2px 8px;
+  background: #151c2e;
+  flex-shrink: 0;
+}
+.case-terminal-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0 0;
+  flex-shrink: 0;
+}
+.case-terminal-legend {
+  padding: 6px 0 0;
+  color: #5e6c84;
+  font-size: 12px;
+  line-height: 1.5;
+  flex-shrink: 0;
+}
+
+/* ===== 单条用例详情页布局 ===== */
+.case-detail-page {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  gap: 12px;
+}
+.case-detail-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #fff;
+  border: 1px solid #dfe1e6;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.case-detail-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /* 第一列宽度由拖动分隔条写入的 --case-detail-split 控制，默认 46% */
+  grid-template-columns: minmax(280px, var(--case-detail-split, 46%)) 10px minmax(320px, 1fr);
+  gap: 0;
+}
+.case-detail-resizing {
+  cursor: col-resize;
+}
+.case-detail-resizing .case-detail-left,
+.case-detail-resizing .case-detail-right {
+  pointer-events: none;
+}
+.case-detail-splitter {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  outline: none;
+}
+.case-detail-splitter::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 2px;
+  transform: translateX(-50%);
+  background: #dfe1e6;
+  border-radius: 1px;
+  transition: background 0.15s;
+}
+.case-detail-splitter:hover::before,
+.case-detail-splitter:focus-visible::before,
+.case-detail-resizing .case-detail-splitter::before {
+  background: #1890ff;
+}
+.case-detail-splitter-grip {
+  position: relative;
+  width: 4px;
+  height: 36px;
+  border-radius: 2px;
+  background: #c1c7d0;
+  transition: background 0.15s;
+}
+.case-detail-splitter:hover .case-detail-splitter-grip,
+.case-detail-splitter:focus-visible .case-detail-splitter-grip,
+.case-detail-resizing .case-detail-splitter-grip {
+  background: #1890ff;
+}
+.case-detail-left {
+  min-height: 0;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+.case-detail-right {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.case-detail-section {
+  background: #fff;
+  border: 1px solid #dfe1e6;
+  border-radius: 6px;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.case-detail-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  background: #fafbfc;
+  border-bottom: 1px solid #ebecf0;
+}
+.case-detail-section-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #172b4d;
+}
+.case-detail-section-body {
+  padding: 10px 12px;
+}
+.case-detail-text {
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.7;
+  color: #172b4d;
+}
+.case-detail-text-empty {
+  color: #9ca3af;
+}
+.case-detail-mono {
+  font-family: Consolas, 'Courier New', monospace;
+  font-size: 12.5px;
+  line-height: 1.65;
+}
+@media (max-width: 1100px) {
+  .case-detail-body {
+    grid-template-columns: 1fr;
+    gap: 12px;
+  }
+  .case-detail-splitter {
+    display: none;
+  }
+  .case-detail-left {
+    overflow: visible;
+  }
+  .case-detail-right {
+    min-height: 420px;
+  }
+}
+
+.case-detail-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.case-detail-meta-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+.case-detail-meta-label {
+  flex: 0 0 72px;
+  color: #5e6c84;
+  font-size: 12px;
+  padding-top: 1px;
+}
+
+/* 用例表格：点击行进入单条用例详情页 */
+.case-table-clickable .ant-table-tbody > tr {
+  cursor: pointer;
+}

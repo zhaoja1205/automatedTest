@@ -135,6 +135,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const selectedKey = (() => {
     const path = location.pathname
     if (path === '/' || path === '') return '/'
+    // 单条用例详情页由用例表格进入，侧边栏保持高亮「测试执行」
+    if (path.startsWith('/cases/')) return '/'
     if (path === '/logs') return '/logs'
     if (path.startsWith('/logs/board')) return '/logs/board'
     if (path.startsWith('/config/ssh')) return '/config/ssh'

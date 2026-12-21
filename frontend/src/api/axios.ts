@@ -198,6 +198,17 @@ export const updateCaseExpected = (caseKey: string, expectedResult: string) =>
     expected_result: expectedResult,
   })
 
+/** 更新单条用例的编号 / 描述（单条用例详情页使用） */
+export const updateCaseInfo = (
+  caseKey: string,
+  patch: { case_id?: string; description?: string },
+) =>
+  api.post<{ message: string; case_key: string; case: TestCase }>('/cases/update', {
+    case_key: caseKey,
+    ...(patch.case_id !== undefined ? { new_case_id: patch.case_id } : {}),
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+  })
+
 export interface TestCaseContent {
   case_key: string
   case_id: string
