@@ -5,6 +5,7 @@ import {
   Space, Typography, message, Alert, Radio, Checkbox, Tooltip, Dropdown, Popover,
   Badge, Drawer, Modal, Select, Input,
 } from 'antd'
+import type { MenuProps } from 'antd'
 import {
   UploadOutlined, PlayCircleOutlined, StopOutlined,
   DownloadOutlined, CheckOutlined, CloseOutlined,
@@ -12,6 +13,7 @@ import {
   ExperimentOutlined, LoadingOutlined, DownOutlined, QuestionCircleOutlined,
   PictureOutlined, BugOutlined, EditOutlined, SaveOutlined, ReloadOutlined,
   DesktopOutlined, FileDoneOutlined, LinkOutlined, DeleteOutlined,
+  ApiOutlined, FolderOpenOutlined, CloudUploadOutlined, MoreOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { useNavigate } from 'react-router-dom'
@@ -31,6 +33,7 @@ import CaseResultLogEditModal from '../components/CaseResultLogEditModal'
 import ExecutionDraftBox from '../components/ExecutionDraftBox'
 import BoardLogPage from './BoardLogPage'
 import CleanupDrawer from '../components/CleanupDrawer'
+import SSHConfigPanel from '../components/SSHConfigPanel'
 import {
   downloadResults,
   getCases,
@@ -61,6 +64,7 @@ import {
   deleteProjectLink,
   listProjectLinks,
   type ProjectLink,
+  type ProjectSummary,
 } from '../api/projectApi'
 import { getTraceModel } from '../api/aspiceApi'
 import type { TraceModel } from '../api/aspiceApi'
@@ -328,7 +332,29 @@ const getCaseResultText = (record: TestCase): string => {
   return parsed.valid ? parsed.aiText : (record.remarks || 'NT')
 }
 
-export default function Dashboard({ skipProjectSync = false }: { skipProjectSync?: boolean } = {}) {
+export interface DashboardProps {
+  skipProjectSync?: boolean
+  projects?: ProjectSummary[]
+  projectId?: string
+  onProjectChange?: (projectId: string) => void
+  versions?: string[]
+  activeVersion?: string
+  version?: string
+  onVersionChange?: (version: string) => void
+  projectsLoading?: boolean
+}
+
+export default function Dashboard({
+  skipProjectSync = false,
+  projects = [],
+  projectId,
+  onProjectChange,
+  versions = [],
+  activeVersion = '',
+  version = '',
+  onVersionChange,
+  projectsLoading = false,
+}: DashboardProps = {}) {
   const navigate = useNavigate()
   const store = useStore()
   const { visibleCaseColumnKeys: visibleColumnKeys, setVisibleCaseColumnKeys: setVisibleColumnKeys } = store
@@ -415,6 +441,7 @@ export default function Dashboard({ skipProjectSync = false }: { skipProjectSync
   // 板端实时日志 / 文件清理抽屉（不离开执行页，保留执行状态）
   const [boardLogOpen, setBoardLogOpen] = useState(false)
   const [cleanupOpen, setCleanupOpen] = useState(false)
+  const [sshConfigOpen, setSshConfigOpen] = useState(false)
   const [draftCount, setDraftCount] = useState(() => getAllExecutionDrafts().length)
   const [pendingRestoreDraft, setPendingRestoreDraft] = useState<ExecutionDraft | null>(null)
   const [restoringLogs, setRestoringLogs] = useState(false)
@@ -2037,37 +2064,163 @@ export default function Dashboard({ skipProjectSync = false }: { skipProjectSync
     },
   ]
 
+  const activeProjectId = projectId !== undefined ? projectId : store.projectId
+  const activeProjectPlatform = projects.find((p) => p.project_id === activeProjectId)?.platform || ''
+  const sshStatus = store.sshStatus
+  const sshConfigured = Boolean(store.sshConfig?.host?.trim() || sshStatus?.connected)
+  const sshTagColor = sshConfigured ? 'success' : 'default'
+  const hasAiFailedCases = store.testCases.some(
+    (c: TestCase) => c.status?.toUpperCase() === 'FAIL' || c.status?.toUpperCase() === 'REVIEW'
+  )
+  const handleCaseMenuClick: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'download-cases') void handleExportTestCases()
+  }
+  const handleResultMenuClick: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'download-report') openDownloadDialog()
+    else if (key === 'summary-report') void handleGenerateSummaryReport()
+  }
+  const handleAiMenuClick: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'batch-analyze') void handleBatchAnalyze()
+    else if (key === 'ai-report') setAIReportOpen(true)
+  }
+  const handleToolMenuClick: MenuProps['onClick'] = ({ key }) => {
+    if (key === 'draft-box') setDraftBoxOpen(true)
+    else if (key === 'cleanup') setCleanupOpen(true)
+    else if (key === 'push') navigate('/tools/push')
+  }
+  const caseMenuItems: MenuProps['items'] = [
+    {
+      key: 'upload',
+      icon: <UploadOutlined />,
+      label: (
+        <Upload beforeUpload={handleUpload} showUploadList={false} accept=".xlsx,.xls">
+          <span>{loading ? '上传用例中…' : '上传用例'}</span>
+        </Upload>
+      ),
+    },
+    {
+      key: 'download-cases',
+      icon: exportingCases ? <LoadingOutlined /> : <DownloadOutlined />,
+      disabled: store.testCases.length === 0,
+      label: (
+        <Tooltip placement="left" title="下载一份测试用例 Excel：只包含测试步骤、预期结果等用例定义信息，不含执行状态、实际结果、BUG 判定、执行日志、测试人员/日期等执行信息；直接下载，不检查是否有修改">
+          <span>下载测试用例</span>
+        </Tooltip>
+      ),
+    },
+  ]
+  const resultMenuItems: MenuProps['items'] = [
+    {
+      key: 'download-report',
+      icon: <DownloadOutlined />,
+      disabled: !hasExecutedResults,
+      label: (
+        <Tooltip placement="left" title="下载结果 Excel，备注列始终附带执行日志（按工作区配置输出为图片或文字）；可选择只覆盖当前勾选的用例，或只更新哪些用例表（其它内容保留原样），以及是否让 AI 重新生成「数据统计」页内容">
+          <span>下载测试报告</span>
+        </Tooltip>
+      ),
+    },
+    {
+      key: 'summary-report',
+      icon: generatingSummaryReport ? <LoadingOutlined /> : <FileDoneOutlined />,
+      disabled: store.isRunning || allSelectedCount === 0,
+      label: (
+        <Tooltip placement="left" title="基于当前选中的测试用例生成摘要报告（无需等待执行完成）">
+          <span>{generatingSummaryReport ? '生成摘要报告中…' : '生成摘要报告'}</span>
+        </Tooltip>
+      ),
+    },
+  ]
+  const aiMenuItems: MenuProps['items'] = [
+    {
+      key: 'batch-analyze',
+      icon: aiBatchAnalyzing ? <LoadingOutlined /> : <ExperimentOutlined />,
+      disabled: store.isRunning || !hasAiFailedCases,
+      label: (
+        <Tooltip placement="left" title="AI 分析所有 Fail/Review 用例">
+          <span>{aiBatchAnalyzing ? 'AI 批量分析中…' : 'AI 批量分析'}</span>
+        </Tooltip>
+      ),
+    },
+    {
+      key: 'ai-report',
+      icon: <FileTextOutlined />,
+      disabled: store.isRunning || store.testCases.length === 0,
+      label: 'AI 报告',
+    },
+  ]
+  const toolMenuItems: MenuProps['items'] = [
+    {
+      key: 'draft-box',
+      icon: <SaveOutlined />,
+      label: (
+        <Tooltip placement="left" title="保存执行日志文本；下载结果时日志会变成图片，可从草稿箱恢复">
+          <Badge count={draftCount} size="small" offset={[6, 0]}>
+            <span>日志草稿箱</span>
+          </Badge>
+        </Tooltip>
+      ),
+    },
+    {
+      key: 'cleanup',
+      icon: <DeleteOutlined />,
+      label: (
+        <Tooltip placement="left" title="查看存储占用并立即清理上传文件">
+          <span>文件清理</span>
+        </Tooltip>
+      ),
+    },
+    {
+      key: 'push',
+      icon: <CloudUploadOutlined />,
+      label: '文件推送',
+    },
+  ]
+
   return (
     <div>
       {/* ===== 工具栏 ===== */}
       <Card className="toolbar-card" style={{ marginBottom: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
-          <Space wrap size={8}>
-            {store.projectId ? (
-              <Tooltip
-                title={
-                  store.caseVersion
-                    ? `当前会话已绑定测试项目，用例来自 ${store.caseVersion} 版`
-                    : '当前会话已绑定测试项目，尚未从项目加载用例版本'
-                }
-              >
-                <Space size={4} style={{ cursor: 'pointer' }} onClick={() => navigate('/projects')}>
-                  <Tag color="blue">项目：{store.projectName || store.projectId}</Tag>
-                  {store.caseVersion ? (
-                    <Tag color="green">用例版本：{store.caseVersion}</Tag>
-                  ) : (
-                    <Tag>未加载版本</Tag>
-                  )}
-                </Space>
-              </Tooltip>
-            ) : (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12 }}>
+          {/* 左：执行上下文 */}
+          <Space wrap size={8} align="center">
+            <Text type="secondary">项目</Text>
+            <Select
+              showSearch
+              allowClear
+              size="small"
+              style={{ width: 220 }}
+              placeholder="选择项目（不选则临时会话）"
+              loading={projectsLoading}
+              value={activeProjectId || undefined}
+              optionFilterProp="label"
+              options={projects.map((p) => ({
+                value: p.project_id,
+                label: p.project_code ? `${p.name} (${p.project_code})` : p.name,
+              }))}
+              onChange={(value) => onProjectChange?.(value || '')}
+            />
+            {!activeProjectId && (
               <Tooltip title="前往测试项目管理，把用例与执行记录归档到项目">
                 <Tag style={{ cursor: 'pointer' }} onClick={() => navigate('/projects')}>
                   未绑定项目
                 </Tag>
               </Tooltip>
             )}
-            {store.projectId && (
+            <Text type="secondary">用例版本</Text>
+            <Select
+              size="small"
+              style={{ width: 140 }}
+              placeholder={versions.length === 0 ? '无用例版本' : '选择版本'}
+              disabled={!activeProjectId || versions.length === 0}
+              value={version || undefined}
+              options={versions.map((v) => ({
+                value: v,
+                label: v === activeVersion ? `${v}（生效）` : v,
+              }))}
+              onChange={(v) => onVersionChange?.(v)}
+            />
+            {activeProjectId && (
               <Tooltip title="已绑定项目时可选。留空自动递增为下一个 vN；同名版本会被覆盖">
                 <Input
                   size="small"
@@ -2078,115 +2231,101 @@ export default function Dashboard({ skipProjectSync = false }: { skipProjectSync
                 />
               </Tooltip>
             )}
-            <Upload beforeUpload={handleUpload} showUploadList={false} accept=".xlsx,.xls">
-              <Button icon={<UploadOutlined />} loading={loading}>上传用例</Button>
-            </Upload>
-            <Badge count={draftCount} size="small" offset={[-2, 2]}>
-              <Tooltip title="保存执行日志文本；下载结果时日志会变成图片，可从草稿箱恢复">
-                <Button icon={<SaveOutlined />} onClick={() => setDraftBoxOpen(true)}>
-                  日志草稿箱
-                </Button>
-              </Tooltip>
-            </Badge>
-            <Badge dot={store.isRunning} status="processing" offset={[-2, 2]}>
-              <Tooltip title="执行期间多终端并列实时显示板端日志，执行完成后可回看">
-                <Button icon={<DesktopOutlined />} onClick={() => setBoardLogOpen(true)}>
-                  板端日志
-                </Button>
-              </Tooltip>
-            </Badge>
-            <Tooltip title="查看存储占用并立即清理上传文件">
-              <Button icon={<DeleteOutlined />} onClick={() => setCleanupOpen(true)}>
-                文件清理
-              </Button>
-            </Tooltip>
-            <Button
-              type="primary"
-              icon={<PlayCircleOutlined />}
-              onClick={handleStart}
-              disabled={store.isRunning || selectedCount === 0}
-            >
-              开始执行
-            </Button>
-            <Button
-              danger
-              icon={<StopOutlined />}
-              onClick={handleStop}
-              disabled={!store.isRunning}
-            >
-              停止
-            </Button>
-            <Tooltip title="不连板，用假 SSH 跑一遍判定链，检查 profile 加载、硬件匹配、判据解析与状态映射">
-              <Button
-                icon={dryRunning ? <LoadingOutlined /> : <ExperimentOutlined />}
-                onClick={handleDryRun}
-                loading={dryRunning}
-                disabled={store.isRunning || selectedCount === 0}
+            {activeProjectPlatform ? <Tag color="geekblue">平台：{activeProjectPlatform}</Tag> : null}
+            <Tooltip title="点击配置 SSH 连接">
+              <Tag
+                icon={<ApiOutlined />}
+                color={sshTagColor}
+                style={{ cursor: 'pointer' }}
+                onClick={() => setSshConfigOpen(true)}
               >
-                dry-run 验证
-              </Button>
-            </Tooltip>
-            <Tooltip title="预览选中用例将要下发到板端的命令">
-              <Button
-                icon={<CodeOutlined />}
-                onClick={() => setPreviewCommandKeys(
-                  store.testCases.filter((c) => c.selected).map((c) => c.case_key || c.case_id)
-                )}
-                disabled={allSelectedCount === 0}
-              >
-                查看执行命令
-              </Button>
-            </Tooltip>
-            <Tooltip title="下载结果 Excel，备注列始终附带执行日志（按工作区配置输出为图片或文字）；可选择只覆盖当前勾选的用例，或只更新哪些用例表（其它内容保留原样），以及是否让 AI 重新生成「数据统计」页内容">
-              <Button
-                icon={<DownloadOutlined />}
-                disabled={!hasExecutedResults}
-                onClick={openDownloadDialog}
-              >
-                下载测试报告
-              </Button>
-            </Tooltip>
-            <Tooltip title="下载一份测试用例 Excel：只包含测试步骤、预期结果等用例定义信息，不含执行状态、实际结果、BUG 判定、执行日志、测试人员/日期等执行信息；直接下载，不检查是否有修改">
-              <Button
-                icon={<DownloadOutlined />}
-                loading={exportingCases}
-                disabled={store.testCases.length === 0}
-                onClick={handleExportTestCases}
-              >
-                下载测试用例
-              </Button>
-            </Tooltip>
-            <Tooltip title="基于当前选中的测试用例生成摘要报告（无需等待执行完成）">
-              <Button
-                icon={<FileDoneOutlined />}
-                loading={generatingSummaryReport}
-                disabled={store.isRunning || allSelectedCount === 0}
-                onClick={() => void handleGenerateSummaryReport()}
-              >
-                生成摘要报告
-              </Button>
+                {sshConfigured ? 'SSH 已配置' : 'SSH 未配置'}
+              </Tag>
             </Tooltip>
           </Space>
-          <Space wrap size={8}>
-            <Tooltip title="AI 分析所有 Fail/Review 用例">
+
+          {/* 中：主操作 + 右：分组操作 */}
+          <Space wrap size={12} align="center">
+            <Space wrap size={8} align="center">
               <Button
-                icon={aiBatchAnalyzing ? <LoadingOutlined /> : <ExperimentOutlined />}
-                onClick={handleBatchAnalyze}
-                loading={aiBatchAnalyzing}
-                disabled={store.isRunning || !store.testCases.some(
-                  (c: TestCase) => c.status?.toUpperCase() === 'FAIL' || c.status?.toUpperCase() === 'REVIEW'
-                )}
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                onClick={handleStart}
+                disabled={store.isRunning || selectedCount === 0}
               >
-                AI 批量分析
+                开始执行
               </Button>
-            </Tooltip>
-            <Button
-              icon={<FileTextOutlined />}
-              onClick={() => setAIReportOpen(true)}
-              disabled={store.isRunning || store.testCases.length === 0}
-            >
-              AI 报告
-            </Button>
+              <Button
+                danger
+                icon={<StopOutlined />}
+                onClick={handleStop}
+                disabled={!store.isRunning}
+              >
+                停止
+              </Button>
+              <Tooltip title="不连板，用假 SSH 跑一遍判定链，检查 profile 加载、硬件匹配、判据解析与状态映射">
+                <Button
+                  icon={dryRunning ? <LoadingOutlined /> : <ExperimentOutlined />}
+                  onClick={handleDryRun}
+                  loading={dryRunning}
+                  disabled={store.isRunning || selectedCount === 0}
+                >
+                  dry-run 验证
+                </Button>
+              </Tooltip>
+              <Tooltip title="查看执行命令：预览选中用例将要下发到板端的命令">
+                <Button
+                  icon={<CodeOutlined />}
+                  aria-label="查看执行命令"
+                  onClick={() => setPreviewCommandKeys(
+                    store.testCases.filter((c) => c.selected).map((c) => c.case_key || c.case_id)
+                  )}
+                  disabled={allSelectedCount === 0}
+                />
+              </Tooltip>
+              <Tooltip title="执行期间多终端并列实时显示板端日志，执行完成后可回看">
+                <Badge dot={store.isRunning} status="processing" offset={[-2, 2]}>
+                  <Button icon={<DesktopOutlined />} onClick={() => setBoardLogOpen(true)}>
+                    板端日志
+                  </Button>
+                </Badge>
+              </Tooltip>
+            </Space>
+
+            <Space wrap size={8} align="center">
+              <Dropdown
+                trigger={['click']}
+                menu={{ items: caseMenuItems, onClick: handleCaseMenuClick }}
+              >
+                <Button icon={<FolderOpenOutlined />}>
+                  用例 <DownOutlined style={{ fontSize: 10 }} />
+                </Button>
+              </Dropdown>
+              <Dropdown
+                trigger={['click']}
+                menu={{ items: resultMenuItems, onClick: handleResultMenuClick }}
+              >
+                <Button icon={<FileDoneOutlined />}>
+                  结果 <DownOutlined style={{ fontSize: 10 }} />
+                </Button>
+              </Dropdown>
+              <Dropdown
+                trigger={['click']}
+                menu={{ items: aiMenuItems, onClick: handleAiMenuClick }}
+              >
+                <Button icon={<RobotOutlined />}>
+                  AI <DownOutlined style={{ fontSize: 10 }} />
+                </Button>
+              </Dropdown>
+              <Dropdown
+                trigger={['click']}
+                menu={{ items: toolMenuItems, onClick: handleToolMenuClick }}
+              >
+                <Button icon={<MoreOutlined />}>
+                  工具 <DownOutlined style={{ fontSize: 10 }} />
+                </Button>
+              </Dropdown>
+            </Space>
           </Space>
         </div>
       </Card>
@@ -2857,6 +2996,17 @@ export default function Dashboard({ skipProjectSync = false }: { skipProjectSync
           navigate('/config/cleanup')
         }}
       />
+
+      {/* ===== SSH 配置抽屉 ===== */}
+      <Drawer
+        title="SSH 连接配置"
+        width={720}
+        open={sshConfigOpen}
+        onClose={() => setSshConfigOpen(false)}
+        destroyOnClose
+      >
+        <SSHConfigPanel onSaved={() => setSshConfigOpen(false)} />
+      </Drawer>
 
       {/* ===== 执行日志草稿箱 ===== */}
       <Drawer

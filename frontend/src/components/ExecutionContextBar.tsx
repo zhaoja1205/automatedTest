@@ -9,14 +9,16 @@
  *  - 快捷按钮：板端日志抽屉、文件清理抽屉、文件推送。
  * 未选择项目时显示「临时会话」提示。
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button, Card, Drawer, Select, Space, Tag, Tooltip, Typography } from 'antd'
 import {
   ApiOutlined, CloudUploadOutlined, CodeOutlined, DeleteOutlined, FolderOpenOutlined,
 } from '@ant-design/icons'
 import BoardLogPage from '../pages/BoardLogPage'
 import CleanupDrawer from './CleanupDrawer'
+import SSHConfigPanel from './SSHConfigPanel'
 import { useStore } from '../stores/useStore'
+import { getSSHConfig } from '../api/axios'
 import type { ProjectSummary } from '../api/projectApi'
 
 const { Text } = Typography
@@ -54,10 +56,20 @@ export default function ExecutionContextBar({
 }: ExecutionContextBarProps) {
   const [boardLogOpen, setBoardLogOpen] = useState(false)
   const [cleanupOpen, setCleanupOpen] = useState(false)
+  const [sshConfigOpen, setSshConfigOpen] = useState(false)
   const sshStatus = useStore((s) => s.sshStatus)
+  const sshConfig = useStore((s) => s.sshConfig)
+
+  useEffect(() => {
+    if (sshConfig) return
+    getSSHConfig()
+      .then((res) => useStore.getState().setSSHConfig(res.data))
+      .catch(() => { /* 配置加载失败时保持未配置提示 */ })
+  }, [sshConfig])
   const selected = projects.find((p) => p.project_id === projectId)
 
-  const sshDot = sshStatus?.connected ? 'success' : sshStatus?.tested ? 'error' : 'default'
+  const sshConfigured = Boolean(sshConfig?.host?.trim() || sshStatus?.connected)
+  const sshDot = sshConfigured ? 'success' : 'default'
   const platform = selected?.platform || ''
 
   const bindStage = mode === 'unit' ? 'swe4' : 'swe5'
@@ -127,9 +139,16 @@ export default function ExecutionContextBar({
           ) : null}
           {platform ? <Tag color="geekblue">平台：{platform}</Tag> : null}
 
-          <Tag icon={<ApiOutlined />} color={sshDot === 'success' ? 'success' : sshDot === 'error' ? 'error' : 'default'}>
-            {sshStatus?.connected ? 'SSH 已连接' : 'SSH 未连接'}
-          </Tag>
+          <Tooltip title="点击配置 SSH 连接">
+            <Tag
+              icon={<ApiOutlined />}
+              color={sshDot === 'success' ? 'success' : 'default'}
+              style={{ cursor: 'pointer' }}
+              onClick={() => setSshConfigOpen(true)}
+            >
+              {sshConfigured ? 'SSH 已配置' : 'SSH 未配置'}
+            </Tag>
+          </Tooltip>
 
           {!projectId && (
             <Tooltip title="执行结果不会归属项目">
@@ -170,6 +189,16 @@ export default function ExecutionContextBar({
           onNavigate('/config/cleanup')
         }}
       />
+
+      <Drawer
+        title="SSH 连接配置"
+        width={720}
+        open={sshConfigOpen}
+        onClose={() => setSshConfigOpen(false)}
+        destroyOnClose
+      >
+        <SSHConfigPanel onSaved={() => setSshConfigOpen(false)} />
+      </Drawer>
     </>
   )
 }
