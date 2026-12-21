@@ -1798,6 +1798,24 @@ def _reset_selected_case_results(cases: List[dict]) -> None:
         c["bug_severity"] = ""
 
 
+def _ensure_session_cases_from_project(session, project_id_hint: str = "") -> None:
+    """后端重启/会话内存丢失后，按项目与版本从磁盘恢复用例，避免“请先上传用例文件”。"""
+    if session.test_cases:
+        return
+    project_id = project_id_hint or getattr(session, "project_id", "") or ""
+    if not project_id:
+        return
+    try:
+        from app.core import creator_store
+        cases = creator_store.load_test_cases(
+            project_id, getattr(session, "case_version", "") or "")
+    except Exception:
+        return
+    if cases:
+        session.test_cases = cases
+        session.project_id = project_id
+
+
 @router.post("/execute/start")
 async def start_execution(request: Request, payload: Optional[ExecuteRequest] = None):
     """启动测试执行（通过 WebSocket 推送结果）"""
@@ -1813,12 +1831,14 @@ async def start_execution(request: Request, payload: Optional[ExecuteRequest] = 
         else:
             raise HTTPException(status_code=400, detail="执行已在进行中")
 
-    if not session.test_cases:
-        raise HTTPException(status_code=400, detail="请先上传用例文件")
-
     # 绑定测试项目：请求显式给出时以请求为准，否则沿用会话已绑定的项目
     if payload and payload.project_id:
         session.project_id = payload.project_id
+
+    _ensure_session_cases_from_project(session, payload.project_id if payload else "")
+
+    if not session.test_cases:
+        raise HTTPException(status_code=400, detail="请先上传用例文件")
 
     cases = session.test_cases
     if payload and payload.case_ids:
@@ -2069,7 +2089,7 @@ async def _run_execution(session):
             ssh, manager, workspace=workspace, log_dir=log_dir,
             ai_service=ai_svc,
             ai_parsed_steps=getattr(session, 'ai_parsed_steps', None),
-            profile=profile_path,
+            profile=profile_ref,
             board=board_path,
         )
         session.executor = executor
@@ -5755,6 +5775,7 @@ async def dry_run_execution(payload: DryRunRequest, request: Request):
     from app.core.expected_parser import ExpectedResultParser
 
     session = request.state.session
+    _ensure_session_cases_from_project(session, payload.project_id or "")
     cases = list(session.test_cases or [])
     if not cases:
         raise HTTPException(status_code=400, detail="请先上传用例文件")
