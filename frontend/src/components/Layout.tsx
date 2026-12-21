@@ -221,7 +221,13 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       return
     }
     if (key === 'config') {
-      navigate(getTabRoute('config') || '/config/ai')
+      const remembered = getTabRoute('config') || ''
+      // 旧版本可能记住已移除的 /config/ssh（现重定向到执行页），
+      // 直接跳转会看起来像配置页打不开，这里回落到 AI 配置方案。
+      const target = remembered.startsWith('/config/') && remembered !== '/config/ssh'
+        ? remembered
+        : '/config/ai'
+      navigate(target)
     }
   }
 
