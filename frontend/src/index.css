@@ -117,10 +117,50 @@ body {
   height: 44px;
   display: flex;
   align-items: center;
-  padding: 0 16px;
+  padding: 0 8px 0 16px;
   border-bottom: 1px solid #f0f0f0;
   overflow: hidden;
   white-space: nowrap;
+  flex-shrink: 0;
+}
+.sider-logo .logo-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* 侧边栏收起 / 展开按钮 */
+.sider-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: #5e6c84;
+  cursor: pointer;
+  font-size: 14px;
+  transition: background 0.15s, color 0.15s;
+}
+.sider-collapse-btn:hover {
+  background: #f0f2f5;
+  color: #1890ff;
+}
+.sider-collapse-btn:focus-visible {
+  outline: 2px solid #1890ff;
+  outline-offset: 1px;
+}
+/* 收起后隐藏 logo，只保留居中的展开按钮 */
+.sider-collapsed .sider-logo {
+  justify-content: center;
+  padding: 0;
+}
+.sider-collapsed .sider-logo .logo-icon,
+.sider-collapsed .sider-logo .logo-text {
+  display: none;
 }
 .sider-logo .logo-icon {
   font-size: 18px;
@@ -354,15 +394,67 @@ body {
   justify-content: center;
   padding: 32px 0;
 }
-.case-terminal-grid {
+.case-terminal-split {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 10px;
+  display: flex;
   align-items: stretch;
   padding-top: 10px;
+}
+.case-terminal-split-pane {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+.case-terminal-split-resizing {
+  cursor: col-resize;
+}
+.case-terminal-split-resizing .case-terminal-split-pane {
+  pointer-events: none;
+}
+/* 并列终端之间的宽度拖动条 */
+.case-terminal-splitter {
+  position: relative;
+  flex: 0 0 10px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+  outline: none;
+}
+.case-terminal-splitter::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 3px;
+  transform: translateX(-50%);
+  background: transparent;
+  border-radius: 2px;
+  transition: background 0.15s;
+}
+.case-terminal-splitter:hover::before,
+.case-terminal-splitter:focus-visible::before,
+.case-terminal-split-resizing .case-terminal-splitter::before {
+  background: rgba(24, 144, 255, 0.55);
+}
+.case-terminal-splitter-grip {
+  position: relative;
+  width: 4px;
+  height: 34px;
+  border-radius: 2px;
+  background: #c1c7d0;
+  transition: background 0.15s;
+}
+.case-terminal-splitter:hover .case-terminal-splitter-grip,
+.case-terminal-splitter:focus-visible .case-terminal-splitter-grip,
+.case-terminal-split-resizing .case-terminal-splitter-grip {
+  background: #1890ff;
 }
 .case-terminal-tabs {
   flex: 1;
@@ -399,7 +491,7 @@ body {
   overflow: hidden;
   background: #0b1020;
 }
-.case-terminal-grid .case-terminal-pane {
+.case-terminal-split .case-terminal-pane {
   min-height: 280px;
   max-height: 100%;
 }

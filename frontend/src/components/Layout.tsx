@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Layout as AntLayout, Menu, Badge } from 'antd'
+import { Layout as AntLayout, Menu, Badge, Tooltip } from 'antd'
 import {
   ExperimentOutlined,
   FileTextOutlined,
@@ -22,6 +22,8 @@ import {
   FileDoneOutlined,
   SettingOutlined,
   BookOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
 } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
@@ -95,7 +97,25 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation()
   const sshStatus = useStore((state) => state.sshStatus)
   const isConnected = useStore((state) => state.isConnected)
-  const [collapsed, setCollapsed] = useState(false)
+  // 侧边栏收起状态持久化，刷新后沿用上次的展开/收起选择
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('automatedTest.siderCollapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleCollapsed = () => {
+    setCollapsed((value) => {
+      const next = !value
+      try {
+        localStorage.setItem('automatedTest.siderCollapsed', next ? '1' : '0')
+      } catch {
+        // 隐私模式 / 存储已满时忽略
+      }
+      return next
+    })
+  }
 
   // 根据路由自动判断当前激活的 Header Tab
   const activeTab = location.pathname.startsWith('/config/ai')
@@ -220,6 +240,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         {/* ===== 左侧 Sider（白底 + 右侧细线） ===== */}
         <Sider
           collapsible
+          trigger={null}
           collapsed={collapsed}
           onCollapse={setCollapsed}
           width={180}
@@ -232,6 +253,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <span className="logo-text">
               {activeTab === 'unit' ? '单元测试' : activeTab === 'aspice' ? 'ASPICE 导航' : activeTab === 'analysis' ? '代码分析' : activeTab === 'ai' ? 'AI 配置' : activeTab === 'swtest' ? '软件测试' : '功能导航'}
             </span>
+            <Tooltip title={collapsed ? '展开菜单' : '收起菜单'} placement="right">
+              <button
+                type="button"
+                className="sider-collapse-btn"
+                aria-label={collapsed ? '展开菜单' : '收起菜单'}
+                onClick={toggleCollapsed}
+              >
+                {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              </button>
+            </Tooltip>
           </div>
           <Menu
             mode="inline"
