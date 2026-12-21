@@ -78,10 +78,10 @@ export default function Swe1Step() {
       setParseStage('整理 OR / ReqID 与 ASPICE 字段...')
       const { source, count, requirements: reqs, ai_error } = res.data
       // AI 产出标记为 ai_suggested + pending（R1 约定）
-      const marked = reqs.map((r: Requirement) => ({
+      const marked: Requirement[] = reqs.map((r: Requirement) => ({
         ...r,
-        source_type: 'ai_suggested',
-        review_status: 'pending',
+        source_type: 'ai_suggested' as const,
+        review_status: 'pending' as const,
       }))
       setRequirements([...requirements, ...marked])
       setParseProgress(100)

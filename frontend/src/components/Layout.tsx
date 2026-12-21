@@ -1,9 +1,8 @@
-import { useState } from 'react'
-import { Layout as AntLayout, Menu, Badge } from 'antd'
+import { useEffect, useMemo, useState } from 'react'
+import { Layout as AntLayout, Menu, Badge, message } from 'antd'
 import {
   ExperimentOutlined,
   FileTextOutlined,
-  FileAddOutlined,
   RobotOutlined,
   CloudUploadOutlined,
   ApiOutlined,
@@ -17,66 +16,43 @@ import {
   InteractionOutlined,
   MergeCellsOutlined,
   CodeOutlined,
-  CodeSandboxOutlined,
-  PlayCircleOutlined,
-  FileDoneOutlined,
   SettingOutlined,
   BookOutlined,
+  PlayCircleOutlined,
+  DesktopOutlined,
 } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
+import { listProjectSummaries } from '../api/projectApi'
+import {
+  LAST_PROJECT_EVENT, clearLastProject, getLastProject, getLastProjectName, getLastStage,
+  getTabRoute, rememberTabRoute,
+} from '../pages/projects/projectHelpers'
 
 const { Sider, Content } = AntLayout
 
 const HEADER_TABS = [
-  { key: 'swtest', label: '软件测试' },
-  { key: 'unit', label: '单元测试' },
-  { key: 'aspice', label: 'ASPICE 文档' },
+  { key: 'projects', label: '项目' },
+  { key: 'workbench', label: '执行工作台' },
   { key: 'analysis', label: '代码分析' },
-  { key: 'ai', label: 'AI 配置' },
+  { key: 'config', label: '配置' },
 ]
 
-/**
- * 「软件测试」模块侧边菜单：
- * 测试执行 / 日志 + 记录报告 + 软件测试用例 + 用例合并 + 环境配置。
- */
-const SWTEST_SIDER_MENUS = [
-  { key: '/', icon: <ExperimentOutlined />, label: '测试执行' },
-  { key: '/projects', icon: <FolderOpenOutlined />, label: '测试项目' },
-  { key: '/platform/profiles', icon: <SettingOutlined />, label: '平台配置' },
+/** 「执行工作台」模块侧边菜单：测试执行 / 日志 / 记录报告 / 单测配置等 */
+const WORKBENCH_SIDER_MENUS = [
+  { key: '/workbench/execute', icon: <ExperimentOutlined />, label: '软件测试执行' },
+  { key: '/workbench/unit', icon: <CodeOutlined />, label: '单元测试执行' },
+  { key: '/workbench/integration', icon: <ApartmentOutlined />, label: '集成测试执行' },
+  { key: 'divider-log', type: 'divider' as const },
+  { key: '/workbench/logs/board', icon: <DesktopOutlined />, label: '板端实时日志' },
   { key: '/logs', icon: <FileTextOutlined />, label: '执行日志' },
-  { key: '/logs/board', icon: <CodeOutlined />, label: '板端实时日志' },
   { key: 'divider-report', type: 'divider' as const },
   { key: '/records/runs', icon: <HistoryOutlined />, label: '执行记录' },
   { key: '/records/reports', icon: <BarChartOutlined />, label: '测试报告' },
   { key: 'divider-casegen', type: 'divider' as const },
-  { key: '/casegen', icon: <FileAddOutlined />, label: '软件测试用例' },
   { key: '/casegen/merge', icon: <MergeCellsOutlined />, label: '合并测试用例' },
-  { key: 'divider-config', type: 'divider' as const },
-  { key: '/config/ssh', icon: <ApiOutlined />, label: 'SSH 连接' },
-  { key: '/config/workspace', icon: <FolderOpenOutlined />, label: '工作区配置' },
-  { key: '/config/cleanup', icon: <DeleteOutlined />, label: '文件清理' },
-  { key: 'divider-tools', type: 'divider' as const },
-  { key: '/tools/push', icon: <CloudUploadOutlined />, label: '文件推送' },
-  { key: '/docs/manual', icon: <BookOutlined />, label: '说明书' },
-]
-
-/** 「单元测试」模块侧边菜单：单元测试 + 集成测试 的用例生成 / 执行 / 报告 */
-const UNIT_SIDER_MENUS = [
-  { key: '/casegen/unit', icon: <CodeSandboxOutlined />, label: '单元测试用例' },
-  { key: '/unittest/run', icon: <PlayCircleOutlined />, label: '单元测试执行' },
-  { key: '/unittest/report', icon: <FileDoneOutlined />, label: '单元测试报告' },
-  { key: 'divider-integration', type: 'divider' as const },
-  { key: '/casegen/integration', icon: <ApartmentOutlined />, label: '集成测试用例' },
-  { key: '/integrationtest/run', icon: <PlayCircleOutlined />, label: '集成测试执行' },
   { key: 'divider-unit-config', type: 'divider' as const },
   { key: '/unittest/config', icon: <SettingOutlined />, label: '单元测试配置' },
-]
-
-/** 「ASPICE 文档」模块侧边菜单 */
-const ASPICE_SIDER_MENUS = [
-  { key: '/aspice/projects', icon: <FolderOpenOutlined />, label: '项目管理' },
-  { key: '/aspice/new', icon: <PlusCircleOutlined />, label: '新建项目' },
 ]
 
 /** 「代码分析」模块侧边菜单（流程图 + 类图 + 时序图） */
@@ -86,10 +62,18 @@ const ANALYSIS_SIDER_MENUS = [
   { key: '/seqdiag/projects', icon: <InteractionOutlined />, label: '函数时序图' },
 ]
 
-/** 「AI 配置」模块侧边菜单 */
-const AI_SIDER_MENUS = [
+/** 「配置」模块侧边菜单 */
+const CONFIG_SIDER_MENUS = [
   { key: '/config/ai', icon: <RobotOutlined />, label: 'AI 配置方案' },
   { key: '/config/ai-prompts', icon: <FileTextOutlined />, label: '提示词配置' },
+  { key: 'divider-env', type: 'divider' as const },
+  { key: '/config/ssh', icon: <ApiOutlined />, label: 'SSH 连接' },
+  { key: '/config/workspace', icon: <FolderOpenOutlined />, label: '工作区配置' },
+  { key: '/config/cleanup', icon: <DeleteOutlined />, label: '文件清理' },
+  { key: 'divider-tools', type: 'divider' as const },
+  { key: '/tools/push', icon: <CloudUploadOutlined />, label: '文件推送' },
+  { key: '/platforms', icon: <SettingOutlined />, label: '平台模板' },
+  { key: '/docs/manual', icon: <BookOutlined />, label: '说明书' },
 ]
 
 export default function Layout({ children }: { children: React.ReactNode }) {
@@ -97,35 +81,75 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const location = useLocation()
   const store = useStore()
   const [collapsed, setCollapsed] = useState(false)
+  const [lastProjectId, setLastProjectId] = useState(() => getLastProject() || '')
+  const [lastProjectName, setLastProjectName] = useState(() => getLastProjectName() || '')
+
+  const path = location.pathname
+
+  // 同步最近项目上下文（ProjectWorkspacePage 挂载/切换项目时写入）
+  useEffect(() => {
+    const sync = () => {
+      setLastProjectId(getLastProject() || '')
+      setLastProjectName(getLastProjectName() || '')
+    }
+    sync()
+    window.addEventListener(LAST_PROJECT_EVENT, sync)
+    window.addEventListener('storage', sync)
+    return () => {
+      window.removeEventListener(LAST_PROJECT_EVENT, sync)
+      window.removeEventListener('storage', sync)
+    }
+  }, [])
 
   // 根据路由自动判断当前激活的 Header Tab
-  const activeTab = location.pathname.startsWith('/config/ai')
-    ? 'ai'
-    : location.pathname.startsWith('/casegen/unit') ||
-        location.pathname.startsWith('/casegen/integration') ||
-        location.pathname.startsWith('/integrationtest') ||
-        location.pathname.startsWith('/unittest')
-      ? 'unit'
-      : location.pathname.startsWith('/casegen')
-        ? 'swtest'
-        : location.pathname.startsWith('/aspice')
-          ? 'aspice'
-          : location.pathname.startsWith('/flowchart') ||
-              location.pathname.startsWith('/classdiag') ||
-              location.pathname.startsWith('/seqdiag')
-            ? 'analysis'
-            : 'swtest'
+  const activeTab = path.startsWith('/config') ||
+    path.startsWith('/platforms') ||
+    path.startsWith('/platform') ||
+    path.startsWith('/tools') ||
+    path.startsWith('/docs')
+    ? 'config'
+    : path.startsWith('/flowchart') ||
+        path.startsWith('/classdiag') ||
+        path.startsWith('/seqdiag')
+      ? 'analysis'
+      : path.startsWith('/projects') || path.startsWith('/aspice')
+        ? 'projects'
+        : 'workbench'
 
-  // 根据 Tab 切换侧边菜单（记录报告页面已并入「软件测试」模块）
-  const currentMenus = activeTab === 'unit'
-    ? UNIT_SIDER_MENUS
-    : activeTab === 'aspice'
-      ? ASPICE_SIDER_MENUS
-      : activeTab === 'analysis'
-        ? ANALYSIS_SIDER_MENUS
-        : activeTab === 'ai'
-          ? AI_SIDER_MENUS
-          : SWTEST_SIDER_MENUS
+  // 记录每个 Tab 最后停留的路由（含 query），供切换 Tab 后恢复
+  useEffect(() => {
+    rememberTabRoute(activeTab, location.pathname + location.search)
+  }, [activeTab, location.pathname, location.search])
+
+  const currentProjectKey = lastProjectId ? `/projects/${lastProjectId}` : ''
+
+  const projectMenus = useMemo(() => {
+    const items: Array<{ key: string; icon?: React.ReactNode; label: React.ReactNode }> = []
+    if (lastProjectId) {
+      items.push({
+        key: currentProjectKey,
+        icon: <FolderOpenOutlined />,
+        label: (
+          <span title={lastProjectName || lastProjectId}>
+            当前项目{lastProjectName ? `：${lastProjectName}` : ''}
+          </span>
+        ),
+      })
+    }
+    items.push(
+      { key: '/projects', icon: <FolderOpenOutlined />, label: '项目列表' },
+      { key: '/projects/new', icon: <PlusCircleOutlined />, label: '新建项目' },
+    )
+    return items
+  }, [lastProjectId, lastProjectName, currentProjectKey])
+
+  const currentMenus = activeTab === 'projects'
+    ? projectMenus
+    : activeTab === 'analysis'
+      ? ANALYSIS_SIDER_MENUS
+      : activeTab === 'config'
+        ? CONFIG_SIDER_MENUS
+        : WORKBENCH_SIDER_MENUS
 
   const sshStatusDot = store.sshStatus?.connected
     ? 'success' as const
@@ -134,12 +158,21 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       : 'default' as const
 
   const selectedKey = (() => {
-    const path = location.pathname
-    if (path === '/' || path === '') return '/'
-    if (path.startsWith('/platform/profiles')) return '/platform/profiles'
+    if (path === '/' || path === '') return '/workbench/execute'
+    if (path.startsWith('/workbench/execute')) return '/workbench/execute'
+    if (path.startsWith('/workbench/unit')) return '/workbench/unit'
+    if (path.startsWith('/workbench/integration')) return '/workbench/integration'
+    if (path.startsWith('/workbench/logs/board') || path.startsWith('/logs/board')) return '/workbench/logs/board'
+    if (path.startsWith('/platforms') || path.startsWith('/platform/profiles')) return '/platforms'
+    if (path.startsWith('/projects/new')) return '/projects/new'
+    if (path.startsWith('/projects/')) {
+      const pid = path.split('/')[2] || ''
+      return currentProjectKey && pid === lastProjectId ? currentProjectKey : '/projects'
+    }
     if (path.startsWith('/projects')) return '/projects'
+    if (path.startsWith('/aspice/new')) return '/projects/new'
+    if (path.startsWith('/aspice')) return '/projects'
     if (path === '/logs') return '/logs'
-    if (path.startsWith('/logs/board')) return '/logs/board'
     if (path.startsWith('/config/ssh')) return '/config/ssh'
     if (path.startsWith('/config/workspace')) return '/config/workspace'
     if (path.startsWith('/config/ai-prompts')) return '/config/ai-prompts'
@@ -147,39 +180,78 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/config/cleanup')) return '/config/cleanup'
     if (path.startsWith('/docs/manual')) return '/docs/manual'
     if (path.startsWith('/tools/push')) return '/tools/push'
-    // 记录报告模块
     if (path.startsWith('/records/reports')) return '/records/reports'
     if (path.startsWith('/records/runs') || path.startsWith('/records/compare')) return '/records/runs'
-    // 单元测试模块
-    if (path.startsWith('/unittest/report')) return '/unittest/report'
     if (path.startsWith('/unittest/config')) return '/unittest/config'
-    if (path.startsWith('/unittest/run')) return '/unittest/run'
-    if (path.startsWith('/casegen/unit')) return '/casegen/unit'
-    // 集成测试模块
-    if (path.startsWith('/integrationtest/run')) return '/integrationtest/run'
-    if (path.startsWith('/casegen/integration')) return '/casegen/integration'
-    // 软件测试模块（用例生成）
+    if (path.startsWith('/unittest') || path.startsWith('/casegen/unit')) return '/workbench/unit'
+    if (path.startsWith('/integrationtest') || path.startsWith('/casegen/integration')) return '/workbench/integration'
     if (path.startsWith('/casegen/merge')) return '/casegen/merge'
-    if (path.startsWith('/casegen')) return '/casegen'
-    // ASPICE 文档模块
-    if (path.startsWith('/aspice/new') || path.startsWith('/aspice/edit')) return '/aspice/new'
-    if (path.startsWith('/aspice/projects')) return '/aspice/projects'
-    // 函数流程图模块
+    if (path.startsWith('/casegen')) return '/workbench/execute'
     if (path.startsWith('/flowchart')) return '/flowchart'
-    // 时序图模块
     if (path.startsWith('/seqdiag')) return '/seqdiag/projects'
-    // 类图分析模块
     if (path.startsWith('/classdiag')) return '/classdiag/projects'
-    return '/'
+    return '/workbench/execute'
   })()
 
   const handleTabClick = (key: string) => {
-    if (key === 'swtest') navigate('/')
-    else if (key === 'unit') navigate('/casegen/unit')
-    else if (key === 'aspice') navigate('/aspice/projects')
-    else if (key === 'analysis') navigate('/classdiag/projects')
-    else if (key === 'ai') navigate('/config/ai')
+    if (key === activeTab) return
+    if (key === 'projects') {
+      const last = getLastProject()
+      if (last) {
+        const remembered = getTabRoute('projects')
+        if (remembered && (remembered === `/projects/${last}` || remembered.startsWith(`/projects/${last}/`))) {
+          navigate(remembered)
+          return
+        }
+        const stage = getLastStage(last)
+        navigate(`/projects/${last}${stage ? `/${stage}` : ''}`)
+        return
+      }
+      navigate('/projects')
+      return
+    }
+    if (key === 'workbench') {
+      navigate(getTabRoute('workbench') || '/workbench/execute')
+      return
+    }
+    if (key === 'analysis') {
+      navigate(getTabRoute('analysis') || '/classdiag/projects')
+      return
+    }
+    if (key === 'config') {
+      navigate(getTabRoute('config') || '/config/ai')
+    }
   }
+
+  const openLastProject = async () => {
+    const id = getLastProject()
+    if (!id) {
+      navigate('/projects')
+      return
+    }
+    try {
+      const res = await listProjectSummaries()
+      const exists = (res.data.projects || []).some((p) => p.project_id === id)
+      if (!exists) {
+        clearLastProject()
+        message.warning('上次打开的项目已不存在，已返回项目列表')
+        navigate('/projects')
+        return
+      }
+    } catch {
+      // 列表接口失败时直接尝试打开，由工作台页面兜底报错
+    }
+    const stage = getLastStage(id)
+    navigate(`/projects/${id}${stage ? `/${stage}` : ''}`)
+  }
+
+  const siderTitle = activeTab === 'projects'
+    ? '项目'
+    : activeTab === 'analysis'
+      ? '代码分析'
+      : activeTab === 'config'
+        ? '配置'
+        : '执行工作台'
 
   return (
     <AntLayout className="app-shell">
@@ -192,7 +264,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <span className="header-brand-text">Camera管理</span>
         </div>
         <div className="header-nav">
-          {HEADER_TABS.map(tab => (
+          {HEADER_TABS.map((tab) => (
             <div
               key={tab.key}
               className={`header-nav-item ${activeTab === tab.key ? 'active' : ''}`}
@@ -204,6 +276,20 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           ))}
         </div>
         <div className="header-right">
+          {store.isRunning && (
+            <Badge
+              status="processing"
+              text={
+                <span
+                  style={{ fontSize: 12, color: '#1677ff', cursor: 'pointer' }}
+                  onClick={() => navigate('/workbench/execute')}
+                >
+                  <PlayCircleOutlined style={{ marginRight: 4 }} />
+                  运行中
+                </span>
+              }
+            />
+          )}
           <Badge status={sshStatusDot} text={
             <span style={{ fontSize: 12, color: '#5e6c84' }}>
               {store.sshStatus?.connected ? 'SSH 已连接' : 'SSH 未连接'}
@@ -230,16 +316,20 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         >
           <div className="sider-logo">
             <ExperimentOutlined className="logo-icon" />
-            <span className="logo-text">
-              {activeTab === 'unit' ? '单元测试' : activeTab === 'aspice' ? 'ASPICE 导航' : activeTab === 'analysis' ? '代码分析' : activeTab === 'ai' ? 'AI 配置' : activeTab === 'swtest' ? '软件测试' : '功能导航'}
-            </span>
+            <span className="logo-text">{siderTitle}</span>
           </div>
           <Menu
             mode="inline"
             selectedKeys={[selectedKey]}
             items={currentMenus}
             onClick={({ key }) => {
-              if (!key.startsWith('divider')) navigate(key)
+              if (!key.startsWith('divider')) {
+                if (currentProjectKey && key === currentProjectKey) {
+                  void openLastProject()
+                } else {
+                  navigate(key)
+                }
+              }
             }}
           />
         </Sider>

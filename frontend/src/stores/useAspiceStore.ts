@@ -36,6 +36,7 @@ import type {
   Swe3ModuleCodeSource,
   Swe3ScanIndex,
   Swe3FocusFunctions,
+  EngineeringState,
 } from '../types/aspice'
 
 const defaultPushD = (): Swe3PushDData => ({
@@ -74,6 +75,8 @@ interface AspiceState {
   projectName: string
   /** ASPICE 数据段 */
   aspice: AspiceData | null
+  /** 共享工程代码状态（磁盘为事实源，独立于整包 aspice 快照） */
+  engineeringState: EngineeringState | null
   /** 是否有未保存的修改 */
   isDirty: boolean
   /** 当前阶段（swe1 / swe2 / swe3） */
@@ -112,6 +115,8 @@ interface AspiceState {
   // SWE.3 推送 D setters（UI 版本）
   setSwe3HasCameraSecurity: (on: boolean) => void
   setSwe3Engineering: (engineering: Swe3EngineeringUpload | undefined) => void
+  setEngineeringUploading: (uploading: boolean) => void
+  applyEngineeringState: (state: EngineeringState) => void
   setSwe3ModuleCodeSource: (componentId: string, src: Swe3ModuleCodeSource) => void
   setSwe3ScanIndex: (componentId: string, idx: Swe3ScanIndex) => void
   setSwe3FocusFunctions: (componentId: string, focus: Swe3FocusFunctions) => void
@@ -121,15 +126,29 @@ interface AspiceState {
   reset: () => void
 }
 
+const computeDownstream = (pushD: Swe3PushDData | undefined) => ({
+  module_code_sources: (pushD?.module_code_sources || [])
+    .filter((m) => (m.path_patterns || []).length > 0).length,
+  scan_indices: (pushD?.scan_indices || []).length,
+  focus_functions: (pushD?.focus_functions || []).reduce(
+    (n, f) => n + new Set([
+      ...(f.focused_keys || []),
+      ...(f.manual_additions || []).map((m) => m.key),
+    ]).size,
+    0,
+  ),
+})
+
 export const useAspiceStore = create<AspiceState>((set) => ({
   projectId: null,
   projectName: '',
   aspice: null,
+  engineeringState: null,
   isDirty: false,
   currentPhase: 'swe1',
 
   setProject: (projectId, projectName, aspice) =>
-    set({ projectId, projectName, aspice, isDirty: false }),
+    set({ projectId, projectName, aspice, engineeringState: null, isDirty: false }),
 
   setAspice: (aspice) => set({ aspice, isDirty: true }),
 
@@ -337,13 +356,72 @@ export const useAspiceStore = create<AspiceState>((set) => ({
 
   setSwe3Engineering: (engineering) =>
     set((s) => {
-      if (!s.aspice) return {}
+      const nextEngineeringState = s.engineeringState
+        ? {
+            ...s.engineeringState,
+            uploaded: !!engineering,
+            meta: engineering ?? null,
+            upload_state: 'idle' as const,
+            scan_ready: false,
+            downstream: { ...s.engineeringState.downstream, scan_indices: 0 },
+          }
+        : s.engineeringState
+      if (!s.aspice) return { engineeringState: nextEngineeringState }
       const swe3 = s.aspice.swe3 || defaultSwe3()
-      const push_d = { ...(swe3.push_d || defaultPushD()), engineering }
+      const base = swe3.push_d || defaultPushD()
+      const push_d: Swe3PushDData = {
+        ...base,
+        engineering,
+        // 源码变化后旧扫描索引失效；模块 glob 规则保留，仅统计清零
+        scan_indices: [],
+        module_code_sources: base.module_code_sources.map((m) => ({
+          ...m,
+          scan_hit_count: 0,
+          last_scanned_at: undefined,
+        })),
+      }
       return {
         aspice: { ...s.aspice, swe3: { ...swe3, push_d } },
+        engineeringState: nextEngineeringState,
         isDirty: true,
       }
+    }),
+
+  setEngineeringUploading: (uploading) =>
+    set((s) => {
+      const current = s.engineeringState
+      if (current) {
+        return { engineeringState: { ...current, upload_state: uploading ? 'uploading' : 'idle' } }
+      }
+      if (!uploading) return {}
+      const pushD = s.aspice?.swe3?.push_d
+      const meta = pushD?.engineering ?? null
+      return {
+        engineeringState: {
+          uploaded: !!meta,
+          meta,
+          downstream: computeDownstream(pushD),
+          scan_ready: (pushD?.scan_indices || []).length > 0,
+          needs_repair: false,
+          upload_state: 'uploading',
+        },
+      }
+    }),
+
+  applyEngineeringState: (state) =>
+    set((s) => {
+      const next: Partial<AspiceState> = { engineeringState: state }
+      if (s.aspice) {
+        const swe3 = s.aspice.swe3 || defaultSwe3()
+        const base = swe3.push_d || defaultPushD()
+        const push_d: Swe3PushDData = {
+          ...base,
+          engineering: state.meta ?? undefined,
+          scan_indices: state.scan_indices ?? base.scan_indices,
+        }
+        next.aspice = { ...s.aspice, swe3: { ...swe3, push_d } }
+      }
+      return next
     }),
 
   setSwe3ModuleCodeSource: (componentId, src) =>
@@ -393,6 +471,7 @@ export const useAspiceStore = create<AspiceState>((set) => ({
       projectId: null,
       projectName: '',
       aspice: null,
+      engineeringState: null,
       isDirty: false,
       currentPhase: 'swe1',
     }),

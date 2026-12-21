@@ -23,6 +23,7 @@ from fastapi.responses import FileResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 from pydantic import BaseModel, Field
 
+from app.core import project_schema
 from app.core.test_case import TestCase, SSHConfig, SSHStatus, WorkspaceConfig, AIConfig, CleanupConfig
 from app.core.execution_state import ExecutionTask
 from app.core.ssh_manager import SSHManager
@@ -442,18 +443,107 @@ async def list_test_projects():
     return creator_store.list_projects(project_type="test")
 
 
+@router.get("/projects/summary")
+async def list_projects_summary():
+    """统一项目汇总列表：每项含六阶段状态、覆盖率与最近执行时间。"""
+    from app.core import creator_store, link_store, stage_status, trace_uml
+
+    items = []
+    for summary in creator_store.list_all_projects():
+        pid = summary["project_id"]
+        project = creator_store.get_project(pid)
+        if not project:
+            continue
+        links = link_store.list_links(pid)
+        try:
+            status = stage_status.compute_stage_status(project, links=links)
+        except Exception:
+            status = {"stages": {}, "overall": {}}
+        try:
+            coverage = trace_uml.build_trace_model(project, links=links).get("coverage", {})
+        except Exception:
+            coverage = {}
+        last_run_at = ""
+        last_run_id = ""
+        try:
+            from app.core.history_store import get_history_store
+            runs, _total = get_history_store().list_runs(limit=1, project_id=pid)
+            if runs:
+                last_run_at = runs[0].get("started_at", "") or ""
+                last_run_id = runs[0].get("run_id", "") or ""
+        except Exception:
+            pass
+        items.append({
+            **summary,
+            "stages": status.get("stages", {}),
+            "overall": status.get("overall", {}),
+            "coverage": coverage,
+            "last_run_at": last_run_at,
+            "last_run_id": last_run_id,
+        })
+    return {"projects": items}
+
+
 class CreateTestProjectRequest(BaseModel):
     name: str
     profile: str = ""
     board: str = ""
+    project_code: str = ""
+    platform: str = ""
+    scope: Optional[dict] = None
+    trace_policy: str = "loose"
+    type: str = ""
 
 
 @router.post("/projects")
 async def create_test_project(req: CreateTestProjectRequest):
-    """创建测试类型项目；可同时指定 profile（如 projects/chery.yaml）。"""
-    from app.core import creator_store
+    """创建项目；扩展支持 project_code / platform / scope / trace_policy。
+
+    带平台或 scope 时创建 unified 项目（统一项目实体）；否则保持旧的 test 类型行为。
+    """
+    from app.core import creator_store, platform_store, project_schema as ps
+
     if not (req.name or "").strip():
         raise HTTPException(status_code=400, detail="项目名称不能为空")
+    platform_payload: dict = {}
+    if req.platform:
+        platform = platform_store.get_platform(req.platform.strip())
+        if not platform:
+            raise HTTPException(status_code=404, detail=f"平台模板不存在: {req.platform}")
+        platform_payload = platform
+    scope = req.scope
+    if scope is not None:
+        errors = ps.validate_scope(scope)
+        if errors:
+            raise HTTPException(status_code=400, detail="；".join(errors))
+    errors = ps.validate_trace_policy(req.trace_policy)
+    if errors:
+        raise HTTPException(status_code=400, detail="；".join(errors))
+
+    unified = bool(req.platform or scope is not None or req.project_code or req.trace_policy != "loose")
+    if unified:
+        test_block: dict = {}
+        if platform_payload:
+            test_block["criteria"] = platform_store.project_criteria_from_platform(platform_payload)
+            test_block["platform"] = req.platform.strip()
+        if req.profile:
+            test_block["profile"] = req.profile.strip()
+        if req.board:
+            test_block["board"] = req.board.strip()
+        project = creator_store.create_project(
+            req.name.strip(),
+            project_type="unified",
+            test=test_block,
+            scope=scope if scope is not None else ps.default_scope(),
+            project_code=req.project_code,
+            platform=req.platform,
+            trace_policy=req.trace_policy,
+        )
+        if req.platform:
+            project.setdefault("test", {})["platform"] = req.platform.strip()
+            creator_store.save_project(project)
+        return project
+
     project = creator_store.create_project(req.name.strip(), project_type="test")
     if req.profile or req.board:
         test_block = project.setdefault("test", {})
@@ -517,7 +607,7 @@ async def update_test_project_profile(request: Request, project_id: str, payload
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    if creator_store._project_type(project) != "test":
+    if "test" not in project_schema.project_capabilities(project):
         raise HTTPException(status_code=400, detail="项目不是测试类型")
 
     test_block = project.setdefault("test", {})
@@ -546,7 +636,7 @@ async def get_project_criteria(project_id: str):
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    if creator_store._project_type(project) != "test":
+    if "test" not in project_schema.project_capabilities(project):
         raise HTTPException(status_code=400, detail="项目不是测试类型")
 
     criteria = (project.get("test") or {}).get("criteria") or {}
@@ -567,7 +657,7 @@ async def update_project_criteria(project_id: str, payload: dict):
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    if creator_store._project_type(project) != "test":
+    if "test" not in project_schema.project_capabilities(project):
         raise HTTPException(status_code=400, detail="项目不是测试类型")
 
     criteria = payload.get("criteria", payload)
@@ -663,7 +753,7 @@ async def load_cases_from_project(
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    if creator_store._project_type(project) != "test":
+    if "test" not in project_schema.project_capabilities(project):
         raise HTTPException(status_code=400, detail="项目不是测试类型")
 
     cases = creator_store.load_test_cases(project_id, version)
@@ -4982,13 +5072,16 @@ async def generate_selected_cases_report(request: Request):
 async def list_reports(
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
+    project_id: str = Query(""),
 ):
-    """获取报告列表。"""
+    """获取报告列表（可按 project_id 过滤）。"""
     from app.core.history_store import get_history_store
 
     loop = asyncio.get_event_loop()
     store = get_history_store()
-    reports, total = await loop.run_in_executor(None, store.list_reports, limit, offset)
+    reports, total = await loop.run_in_executor(
+        None, store.list_reports, limit, offset, project_id
+    )
     return {"reports": reports, "total": total}
 
 

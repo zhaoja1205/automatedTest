@@ -28,12 +28,13 @@ import ModuleCompositionEditor from './swe3/ModuleCompositionEditor'
 import ModuleDesignEditor from './swe3/ModuleDesignEditor'
 import CommonDefsEditor from './swe3/CommonDefsEditor'
 import CommonDefsScanner from './swe3/CommonDefsScanner'
-import EngineeringUploadPanel from './swe3/EngineeringUploadPanel'
-import EngineeringScanner from './swe3/EngineeringScanner'
+import EngineeringSourcePanel from './EngineeringSourcePanel'
 import ModulePathConfigEditor from './swe3/ModulePathConfigEditor'
 import FocusFunctionsPicker from './swe3/FocusFunctionsPicker'
 import FunctionStatusTable from './swe3/FunctionStatusTable'
 import DocMetaEditor from './swe3/DocMetaEditor'
+import { useEngineeringSync } from '../../utils/useEngineeringSync'
+import { toKeyArray, useCollapseKeys } from '../../utils/aspiceUiState'
 
 export default function Swe3Step() {
   const store = useAspiceStore()
@@ -42,6 +43,9 @@ export default function Swe3Step() {
     setSwe3Integration, setSwe3HasCameraSecurity, setSwe3DocMeta } = store
   const swe3 = aspice?.swe3
   const push_d = swe3?.push_d
+  const engineeringState = store.engineeringState
+  useEngineeringSync(projectId)
+  const [activeKeys, setActiveKeys] = useCollapseKeys(`swe3:${projectId ?? ''}:sections`)
   const [generating, setGenerating] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportFiles, setExportFiles] = useState<{ docx: string; xlsx: string } | null>(null)
@@ -52,6 +56,10 @@ export default function Swe3Step() {
   }
 
   const hasCameraSec = push_d?.has_camera_security ?? true
+  const engineering = engineeringState
+    ? (engineeringState.meta ?? undefined)
+    : push_d?.engineering
+  const uploadingEngineering = engineeringState?.upload_state === 'uploading'
 
   const docMeta = swe3.doc_meta || {}
   const docMetaCovered =
@@ -230,7 +238,8 @@ export default function Swe3Step() {
 
       <Collapse
         size="small"
-        defaultActiveKey={[]}
+        activeKey={activeKeys}
+        onChange={(keys) => setActiveKeys(toKeyArray(keys))}
         items={[
           {
             key: 'doc-meta',
@@ -260,23 +269,21 @@ export default function Swe3Step() {
             label: (
               <Space>
                 <CloudUploadOutlined />
-                <span>🗂 工程代码上传（推送 D）</span>
-                {push_d?.engineering ? (
+                <span>🗂 工程代码（与 SWE.2 共享）</span>
+                {uploadingEngineering ? (
+                  <Tag color="orange">上传中…</Tag>
+                ) : engineering ? (
                   <Tag color="green">
-                    已上传 {push_d.engineering.total_files} 文件
+                    已上传 {engineering.total_files} 文件
                   </Tag>
                 ) : <Tag>未上传</Tag>}
               </Space>
             ),
             children: projectId ? (
-              <Space direction="vertical" size={16} style={{ width: '100%' }}>
-                <EngineeringScanner projectId={projectId} onDone={() => { /* 由 store 自动刷新 */ }} />
-                <Collapse size="small" items={[{
-                  key: 'zip-fallback',
-                  label: '🗜 退路方式：直接上传 .zip（旧浏览器 / 无 .git 时）',
-                  children: <EngineeringUploadPanel />,
-                }]} />
-              </Space>
+              <EngineeringSourcePanel
+                projectId={projectId}
+                onJump={(key) => setActiveKeys((prev) => Array.from(new Set([...prev, key])))}
+              />
             ) : (
               <Alert type="info" message="项目加载中…" />
             ),
@@ -292,12 +299,13 @@ export default function Swe3Step() {
                 </Tag>
               </Space>
             ),
-            children: push_d?.engineering ? (
+            children: engineering ? (
               <ModulePathConfigEditor modules={visibleModules.map((m) => ({
                 component_id: m.component_id, slug: m.slug, name: m.name,
               }))} />
             ) : (
-              <Alert type="warning" showIcon message="请先在上方上传工程代码 zip" />
+              <Alert type="warning" showIcon
+                message="请先在上方「工程代码」面板上传工程代码（目录直传或 zip）" />
             ),
           },
           {
@@ -315,7 +323,9 @@ export default function Swe3Step() {
               }))} />
             ) : (
               <Alert type="warning" showIcon
-                message='请先在上方"路径配置"中为至少一个模块扫描源码' />
+                message={engineering
+                  ? '请先在上方「模块代码路径配置」中为至少一个模块扫描源码'
+                  : '请先在上方「工程代码」面板上传工程代码，再配置模块路径并扫描源码'} />
             ),
           },
           {
@@ -335,7 +345,9 @@ export default function Swe3Step() {
                 modules={visibleModules} />
             ) : (
               <Alert type="info" showIcon
-                message='请先在"路径配置"中扫描源码后，此处才能展示函数清单' />
+                message={engineering
+                  ? '请先在「模块代码路径配置」中扫描源码后，此处才能展示函数清单'
+                  : '请先上传工程代码并扫描至少一个模块后，此处才能展示函数清单'} />
             ),
           },
           /* ---------- 推送 C 已有五段 ---------- */
@@ -420,7 +432,7 @@ export default function Swe3Step() {
               <>
                 <CommonDefsScanner
                   projectId={projectId}
-                  engineeringFiles={push_d?.engineering?.total_files || 0}
+                  engineeringFiles={engineering?.total_files || 0}
                   onScanned={setSwe3CommonDefs} />
                 <CommonDefsEditor
                   commonDefs={swe3.common_defs}

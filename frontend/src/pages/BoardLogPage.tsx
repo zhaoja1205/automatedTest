@@ -248,7 +248,7 @@ function TerminalGrid({
   )
 }
 
-export default function BoardLogPage() {
+export default function BoardLogPage({ embedded = false }: { embedded?: boolean }) {
   const navigate = useNavigate()
   const boardTerminal = useStore((s) => s.boardTerminal)
   const currentCaseInfo = useStore((s) => s.currentCaseInfo)
@@ -472,9 +472,11 @@ export default function BoardLogPage() {
                 重新读取
               </Button>
             )}
-            <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/')}>
-              返回执行页
-            </Button>
+            {!embedded && (
+              <Button icon={<ArrowLeftOutlined />} onClick={() => navigate('/workbench/execute')}>
+                返回执行页
+              </Button>
+            )}
           </Space>
         </div>
       </Card>

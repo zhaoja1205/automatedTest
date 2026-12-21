@@ -12,6 +12,8 @@ from datetime import datetime
 from typing import Optional
 from uuid import uuid4
 
+from app.core import json_store, project_schema
+
 
 BASE_DIR = os.path.join("runtime", "creator_projects")
 
@@ -75,6 +77,43 @@ def list_projects(project_type: Optional[str] = None) -> list[dict]:
     return result
 
 
+def list_all_projects() -> list[dict]:
+    """列出全部项目（不过滤 project_type），带统一字段摘要。
+
+    `scope` 对已有 scope 的项目原样归一化；旧项目按数据块推断建议 scope
+    （与 scripts/migrate_unify_projects.py 的 plan_project 规则一致），
+    读时不会落盘。
+    """
+    os.makedirs(BASE_DIR, exist_ok=True)
+    result = []
+    for name in sorted(os.listdir(BASE_DIR)):
+        pf = _project_file(name)
+        if not os.path.isfile(pf):
+            continue
+        try:
+            with open(pf, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            inferred_type = _project_type(data)
+            scope = _scope_for(data)
+            result.append({
+                "project_id": data.get("project_id", name),
+                "name": data.get("name", ""),
+                "created_at": data.get("created_at", ""),
+                "updated_at": data.get("updated_at", ""),
+                "project_type": data.get("project_type") or inferred_type,
+                "inferred_type": inferred_type,
+                "project_code": data.get("project_code")
+                or (data.get("aspice") or {}).get("project_code", ""),
+                "platform": data.get("platform", ""),
+                "trace_policy": project_schema.normalize_trace_policy(data.get("trace_policy")),
+                "scope": scope,
+                "capabilities": sorted(project_schema.project_capabilities(data)),
+            })
+        except Exception:
+            continue
+    return result
+
+
 def get_project(project_id: str) -> Optional[dict]:
     """读取完整项目数据（含读时迁移：补齐 SWE.2 新增字段）。"""
     pf = _project_file(project_id)
@@ -86,12 +125,18 @@ def get_project(project_id: str) -> Optional[dict]:
 
 
 def create_project(name: str, project_type: str = "aspice",
-                   test: dict | None = None) -> dict:
+                   test: dict | None = None, *, scope: dict | None = None,
+                   project_code: str = "", platform: str = "",
+                   trace_policy: str = "loose") -> dict:
     """创建空白项目，返回完整项目数据。
 
     ``test`` 可选：创建时就带上 test 配置（如 ``{"profile": "...", "board": "..."}``）。
     以前调用方传进来的 test 块会被静默丢弃，导致 test.profile 看起来设置成功、
     实际没生效；现在显式合并进默认 test 配置。
+
+    ``project_type="unified"``：统一项目（P1）——一份 project.json 同时带
+    aspice 默认结构与 test 外壳，并写入 scope / trace_policy / unit /
+    integration / id_aliases 统一字段；``project_code`` 同步写入 aspice.project_code。
     """
     project_id = uuid4().hex[:12]
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -103,22 +148,32 @@ def create_project(name: str, project_type: str = "aspice",
         "updated_at": now,
         "aspice": _default_aspice(),
     }
-    if project_type == "test":
+    if project_type in ("test", "unified"):
         project["test"] = _default_test()
         if isinstance(test, dict):
             project["test"].update({k: v for k, v in test.items() if v is not None})
+    if project_type == "unified":
+        unified = project_schema.default_unified_fields()
+        unified["scope"] = project_schema.normalize_scope(scope, legacy_infer=False)
+        unified["trace_policy"] = project_schema.normalize_trace_policy(trace_policy)
+        project.update(unified)
+        project["project_code"] = (project_code or "").strip()
+        project["platform"] = (platform or "").strip()
+        if project["project_code"]:
+            project["aspice"]["project_code"] = project["project_code"]
     os.makedirs(_project_dir(project_id), exist_ok=True)
-    if project_type == "test":
+    if project_type in ("test", "unified"):
         _ensure_test_dirs(project_id)
     _save(project)
     return project
 
 
 def save_project(project: dict) -> None:
-    """保存项目（覆盖写入）。"""
+    """保存项目（原子写 + 项目级文件锁）。"""
     project["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     os.makedirs(_project_dir(project["project_id"]), exist_ok=True)
-    _save(project)
+    with json_store.file_lock(_project_file(project["project_id"])):
+        _save(project)
 
 
 def delete_project(project_id: str) -> bool:
@@ -161,7 +216,7 @@ def save_test_cases(project_id: str, cases: list[dict], version: str = "v1") -> 
     project = get_project(project_id)
     if not project:
         raise ValueError(f"项目不存在: {project_id}")
-    if _project_type(project) != "test":
+    if "test" not in project_schema.project_capabilities(project):
         raise ValueError(f"项目不是测试类型: {project_id}")
 
     version = (version or "v1").strip() or "v1"
@@ -217,7 +272,7 @@ def delete_case_version(project_id: str, version: str) -> dict:
     project = get_project(project_id)
     if not project:
         raise ValueError(f"项目不存在: {project_id}")
-    if _project_type(project) != "test":
+    if "test" not in project_schema.project_capabilities(project):
         raise ValueError(f"项目不是测试类型: {project_id}")
 
     version = (version or "").strip()
@@ -253,7 +308,7 @@ def set_active_case_version(project_id: str, version: str) -> dict:
     project = get_project(project_id)
     if not project:
         raise ValueError(f"项目不存在: {project_id}")
-    if _project_type(project) != "test":
+    if "test" not in project_schema.project_capabilities(project):
         raise ValueError(f"项目不是测试类型: {project_id}")
 
     version = (version or "").strip()
@@ -280,7 +335,7 @@ def set_project_profile(project_id: str, profile: str = "", board: str = "") -> 
     project = get_project(project_id)
     if not project:
         raise ValueError(f"项目不存在: {project_id}")
-    if _project_type(project) != "test":
+    if "test" not in project_schema.project_capabilities(project):
         raise ValueError(f"项目不是测试类型: {project_id}")
     test_block = project.setdefault("test", _default_test())
     test_block["profile"] = (profile or "").strip()
@@ -318,8 +373,7 @@ def save_case_excel(project_id: str, version: str, filename: str, content: bytes
 
 def _save(project: dict) -> None:
     pf = _project_file(project["project_id"])
-    with open(pf, "w", encoding="utf-8") as f:
-        json.dump(project, f, ensure_ascii=False, indent=2)
+    json_store.atomic_write_json(pf, project)
 
 
 def _default_test() -> dict:
@@ -503,11 +557,12 @@ def _migrate_swe3(swe3: dict, swe2: dict) -> dict:
 
 
 def _migrate_project_inplace(project: dict) -> dict:
-    """对完整项目字典做读时迁移：ASPICE 字段补齐 + 测试外壳补齐。"""
+    """对完整项目字典做读时迁移：ASPICE 字段补齐 + 测试外壳补齐 + 统一字段补齐。"""
     if not isinstance(project, dict):
         return project
     if project.get("project_type") == "test" or isinstance(project.get("test"), dict):
         _migrate_test_inplace(project)
+    _migrate_unified_inplace(project)
     aspice = project.get("aspice")
     if isinstance(aspice, dict):
         swe2 = aspice.get("swe2")
@@ -561,6 +616,65 @@ def _default_requirement() -> dict:
         "operation": "",                 # SRS .2 操作描述（双语）
         "analysis": "",                  # SRS .4 分析（双语）
     }
+
+
+def _has_aspice_data(project: dict) -> bool:
+    """旧项目是否已有 ASPICE 内容（与迁移脚本 plan_project 规则一致）。"""
+    aspice = project.get("aspice")
+    if not isinstance(aspice, dict):
+        return False
+    if project.get("project_type") in ("aspice", "unified"):
+        return True
+    if aspice.get("project_code"):
+        return True
+    swe1 = aspice.get("swe1") or {}
+    swe2 = aspice.get("swe2") or {}
+    return bool(swe1.get("requirements") or swe1.get("topology")
+                or swe1.get("kpi") or swe1.get("risks")
+                or swe2.get("mappings"))
+
+
+def _infer_scope(project: dict) -> dict:
+    """旧项目按已有数据块推断 scope（缺失阶段默认 disabled）。"""
+    flags = {s: False for s in project_schema.STAGES}
+    if _has_aspice_data(project):
+        flags["swe1"] = flags["swe2"] = flags["swe3"] = True
+    unit = project.get("unit") if isinstance(project.get("unit"), dict) else {}
+    integ = project.get("integration") if isinstance(project.get("integration"), dict) else {}
+    if unit.get("enabled") or unit.get("test_root"):
+        flags["swe4"] = True
+    if integ.get("enabled") or integ.get("test_root"):
+        flags["swe5"] = True
+    if project.get("project_type") == "test" or isinstance(project.get("test"), dict):
+        flags["swe6"] = True
+    return project_schema.normalize_scope(
+        {s: {"enabled": v} for s, v in flags.items()}, legacy_infer=True)
+
+
+def _scope_for(project: dict) -> dict:
+    """已有 scope → 归一化（缺失按 disabled）；没有 scope → 按数据推断。"""
+    raw = project.get("scope")
+    if isinstance(raw, dict) and raw:
+        return project_schema.normalize_scope(raw, legacy_infer=True)
+    return _infer_scope(project)
+
+
+def _migrate_unified_inplace(project: dict) -> dict:
+    """读时补齐统一项目字段（scope / trace_policy / unit / integration / id_aliases）。
+
+    不落盘；下次显式 save_project 才写入文件。
+    """
+    if not isinstance(project, dict):
+        return project
+    project["trace_policy"] = project_schema.normalize_trace_policy(project.get("trace_policy"))
+    if "project_code" not in project:
+        project["project_code"] = ((project.get("aspice") or {}).get("project_code") or "")
+    project.setdefault("platform", "")
+    project["scope"] = _scope_for(project)
+    project["unit"] = project_schema.normalize_binding(project.get("unit"))
+    project["integration"] = project_schema.normalize_binding(project.get("integration"))
+    project["id_aliases"] = project_schema.normalize_id_aliases(project.get("id_aliases"))
+    return project
 
 
 def _migrate_test_inplace(project: dict) -> dict:

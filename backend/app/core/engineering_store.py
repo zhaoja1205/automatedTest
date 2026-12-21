@@ -53,6 +53,19 @@ def engineering_root(project_id: str) -> str:
     return os.path.join(swe3_dir(project_id), "engineering_src")
 
 
+def engineering_staging_dir(project_id: str) -> str:
+    """浏览器直传的暂存目录。
+
+    直传过程只写这里，finish 成功后再整体替换 engineering_src/，
+    中途 abort/断网不会破坏上一次成功的工程。
+    """
+    return os.path.join(swe3_dir(project_id), "engineering_staging")
+
+
+def is_tree_uploading(project_id: str) -> bool:
+    return os.path.isdir(engineering_staging_dir(project_id))
+
+
 def engineering_meta_path(project_id: str) -> str:
     return os.path.join(swe3_dir(project_id), "engineering_meta.json")
 
@@ -185,6 +198,10 @@ async def receive_upload(project_id: str, upload_file, *, append: bool = False) 
         if zip_name not in names:
             names.append(zip_name)
         meta["zip_name"] = " + ".join(names)
+    # 源码内容已变化，旧扫描缓存不再可信
+    sdir = scan_cache_dir(project_id)
+    if os.path.isdir(sdir):
+        shutil.rmtree(sdir, ignore_errors=True)
     with open(engineering_meta_path(project_id), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     return meta
@@ -216,6 +233,9 @@ def clear_engineering(project_id: str) -> None:
     sdir = scan_cache_dir(project_id)
     if os.path.isdir(sdir):
         shutil.rmtree(sdir, ignore_errors=True)
+    staging = engineering_staging_dir(project_id)
+    if os.path.isdir(staging):
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def match_files(project_id: str, patterns: list[dict]) -> list[str]:
@@ -308,20 +328,83 @@ def match_files(project_id: str, patterns: list[dict]) -> list[str]:
 
 
 def read_scan_cache(project_id: str, component_id: str) -> Optional[dict]:
+    """读取单模块扫描结果。
+
+    兼容旧项目：早期版本把完整扫描结果（含 files）直接存在 project.json 的
+    push_d.scan_indices 里，没有独立的 scan_cache/<cid>.json。若 cache 文件缺失但
+    project.json 里仍有完整 files，则回写 cache 并返回（自愈），避免 AI 批量补齐等
+    依赖 scan_cache 的接口 404 / 跳过全部任务。
+    """
     sp = scan_cache_path(project_id, component_id)
-    if not os.path.isfile(sp):
-        return None
+    if os.path.isfile(sp):
+        try:
+            with open(sp, "r", encoding="utf-8") as f:
+                return json.load(f)
+        except (OSError, json.JSONDecodeError):
+            pass
     try:
-        with open(sp, "r", encoding="utf-8") as f:
-            return json.load(f)
-    except (OSError, json.JSONDecodeError):
-        return None
+        from app.core import creator_store
+        project = creator_store.get_project(project_id) or {}
+        push_d = ((project.get("aspice") or {}).get("swe3") or {}).get("push_d") or {}
+        for item in push_d.get("scan_indices") or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("component_id") != component_id or not item.get("files"):
+                continue
+            data = {
+                k: item[k]
+                for k in ("component_id", "scanned_at", "scanner_version", "files", "stats")
+                if k in item
+            }
+            write_scan_cache(project_id, component_id, data)
+            return data
+    except Exception:
+        pass
+    return None
 
 
 def write_scan_cache(project_id: str, component_id: str, data: dict) -> None:
     os.makedirs(scan_cache_dir(project_id), exist_ok=True)
     with open(scan_cache_path(project_id, component_id), "w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
+
+
+def list_scan_caches(project_id: str) -> dict[str, dict]:
+    """读取磁盘上所有 scan_cache/<cid>.json，返回 {component_id: data}。"""
+    sdir = scan_cache_dir(project_id)
+    out: dict[str, dict] = {}
+    if not os.path.isdir(sdir):
+        return out
+    try:
+        names = sorted(os.listdir(sdir))
+    except OSError:
+        return out
+    for name in names:
+        if not name.endswith(".json"):
+            continue
+        path = os.path.join(sdir, name)
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        cid = str(data.get("component_id") or name[:-5])
+        out[cid] = data
+    return out
+
+
+def scan_index_from_cache(component_id: str, scan: dict) -> dict:
+    """从完整扫描缓存提取 push_d.scan_indices 轻量索引。"""
+    return {
+        "component_id": component_id,
+        "scanned_at": scan.get("scanned_at", ""),
+        "scanner_version": scan.get("scanner_version", ""),
+        "stats": scan.get("stats") or {},
+    }
 
 
 def file_is_sdk(rel_path: str) -> bool:
@@ -426,18 +509,19 @@ def _validate_rel_path(rel_path: str) -> str:
 
 
 def tree_start(project_id: str) -> None:
-    """清空旧工程目录（含 scan_cache），准备接收新一轮直传。"""
-    clear_engineering(project_id)
-    sdir = swe3_dir(project_id)
-    os.makedirs(sdir, exist_ok=True)
-    os.makedirs(engineering_root(project_id), exist_ok=True)
+    """开始一次浏览器直传：只准备暂存目录，不动现有工程。"""
+    staging = engineering_staging_dir(project_id)
+    if os.path.isdir(staging):
+        shutil.rmtree(staging, ignore_errors=True)
+    os.makedirs(staging, exist_ok=True)
 
 
-def _tree_current_stats(project_id: str) -> tuple[int, int]:
+def _tree_current_stats(target: str) -> tuple[int, int]:
     """(current_files, current_bytes) — 用于跨 chunk 累计限额。"""
-    target = engineering_root(project_id)
     total_files = 0
     total_bytes = 0
+    if not os.path.isdir(target):
+        return 0, 0
     for root, _, names in os.walk(target):
         for n in names:
             total_files += 1
@@ -449,15 +533,16 @@ def _tree_current_stats(project_id: str) -> tuple[int, int]:
 
 
 def tree_write_files(project_id: str, files: list[tuple[str, bytes]]) -> dict:
-    """落盘一批文件到 engineering_src/<rel_path>。
+    """落盘一批文件到暂存目录 engineering_staging/<rel_path>。
 
     files: [(rel_path, data_bytes), ...]
     返回 {"written": N, "total_files": ..., "total_bytes": ...} — 便于前端显示进度
     超限时抛 TreeUploadError（HTTP 413）。
     """
-    target = engineering_root(project_id)
+    target = engineering_staging_dir(project_id)
+    os.makedirs(target, exist_ok=True)
     target_real = os.path.realpath(target)
-    cur_files, cur_bytes = _tree_current_stats(project_id)
+    cur_files, cur_bytes = _tree_current_stats(target)
 
     written = 0
     for rel, data in files:
@@ -490,14 +575,48 @@ def tree_write_files(project_id: str, files: list[tuple[str, bytes]]) -> dict:
     return {"written": written, "total_files": cur_files, "total_bytes": cur_bytes}
 
 
+def tree_abort(project_id: str) -> None:
+    """取消直传：只删暂存目录，现有工程与 meta 保持不变。"""
+    staging = engineering_staging_dir(project_id)
+    if os.path.isdir(staging):
+        shutil.rmtree(staging, ignore_errors=True)
+
+
 def tree_finish(project_id: str, workspace_name: str) -> dict:
-    """直传结束，扫目录产 meta。workspace_name 替代 zip_name 字段。"""
-    target = engineering_root(project_id)
-    if not os.path.isdir(target) or not os.listdir(target):
+    """直传结束：校验暂存目录非空 → 原子替换 engineering_src/ → 写 meta。"""
+    staging = engineering_staging_dir(project_id)
+    if not os.path.isdir(staging):
+        raise TreeUploadError("尚未开始直传或暂存目录不存在")
+    total_files, _ = _tree_current_stats(staging)
+    if total_files <= 0:
         raise TreeUploadError("工程目录为空，未落盘任何文件")
     display_name = (workspace_name or "unnamed").strip() or "unnamed"
     # meta 结构和 zip 上传完全一致，前端 EngineeringUploadPanel 能直接复用
-    meta = build_meta(f"[dir] {display_name}", target)
+    meta = build_meta(f"[dir] {display_name}", staging)
+
+    target = engineering_root(project_id)
+    backup = target + ".old"
+    os.makedirs(swe3_dir(project_id), exist_ok=True)
+    if os.path.isdir(backup):
+        shutil.rmtree(backup, ignore_errors=True)
+    had_old = os.path.isdir(target)
+    if had_old:
+        os.rename(target, backup)
+    try:
+        os.rename(staging, target)
+    except Exception:
+        # 替换失败：恢复旧工程，暂存目录保留供排查/重试
+        if had_old and os.path.isdir(backup) and not os.path.isdir(target):
+            os.rename(backup, target)
+        raise
+    if os.path.isdir(backup):
+        shutil.rmtree(backup, ignore_errors=True)
+
+    # 源码已替换，旧扫描缓存失效
+    sdir = scan_cache_dir(project_id)
+    if os.path.isdir(sdir):
+        shutil.rmtree(sdir, ignore_errors=True)
+
     with open(engineering_meta_path(project_id), "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
     return meta

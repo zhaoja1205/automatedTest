@@ -339,24 +339,35 @@ class HistoryStore:
             )
 
     def list_reports(
-        self, limit: int = 50, offset: int = 0
+        self, limit: int = 50, offset: int = 0, project_id: str = ""
     ) -> tuple[list[dict], int]:
-        """Return a paginated list of reports without content field."""
+        """Return a paginated list of reports without content field.
+
+        project_id 非空时只返回归属于该项目的执行记录生成的报告；为空时不过滤（旧行为）。
+        """
+        where = ""
+        params: list = []
+        if project_id:
+            where = (
+                "WHERE run_id IN (SELECT run_id FROM test_runs WHERE project_id = ?)"
+            )
+            params.append(project_id)
         with self._get_conn() as conn:
             total = conn.execute(
-                "SELECT COUNT(*) FROM test_reports"
+                f"SELECT COUNT(*) FROM test_reports {where}", tuple(params)
             ).fetchone()[0]
             rows = conn.execute(
-                """
+                f"""
                 SELECT
                     report_id, run_id, title, report_type, format,
                     total_count, pass_count, fail_count, pass_rate,
                     tester_name, test_version, created_at
                 FROM test_reports
+                {where}
                 ORDER BY created_at DESC
                 LIMIT ? OFFSET ?
                 """,
-                (limit, offset),
+                (*params, limit, offset),
             ).fetchall()
             reports = [dict(r) for r in rows]
         return reports, total

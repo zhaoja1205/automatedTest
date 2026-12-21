@@ -119,6 +119,15 @@ function AIStatusCell(props: {
       </Space>
     )
   }
+  if (status === 'skipped_complex') {
+    return (
+      <Space size={4}>
+        <Tag icon={<StopOutlined />} color="gold">跳过·需手绘</Tag>
+        <Button size="small" type="link" disabled={aiBusy}
+          icon={<ReloadOutlined />} onClick={() => onRetry(fn)}>重试</Button>
+      </Space>
+    )
+  }
   return (
     <Space size={4}>
       <Tag icon={<ClockCircleOutlined />} color="default">待生成</Tag>
@@ -201,7 +210,7 @@ export default function FunctionStatusTable({ projectId, modules }: Props) {
   const [pathExclude, setPathExclude] = useState('')
   // 3A 批量生成流程图进度
   const [batchBusy, setBatchBusy] = useState(false)
-  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; ok: number; fail: number } | null>(null)
+  const [batchProgress, setBatchProgress] = useState<{ done: number; total: number; ok: number; fail: number; skipped: number } | null>(null)
 
   const moduleList = useMemo(() => modules.filter((m) => m.component_id), [modules])
 
@@ -312,6 +321,11 @@ export default function FunctionStatusTable({ projectId, modules }: Props) {
       })
       if (status === 'ok') {
         message.success({ content: `✓ ${fn.name} 流程图已生成`, key: 'ai' })
+      } else if (status === 'skipped_complex') {
+        message.warning({
+          content: `${fn.name} 已跳过：${r.data.ai_last_error || '函数体过于复杂，需人工绘制'}`,
+          key: 'ai', duration: 6,
+        })
       } else {
         message.warning({
           content: `${fn.name} 生成失败（${r.data.ai_last_error || '未知'}），可继续重试或标异常`,
@@ -454,9 +468,10 @@ export default function FunctionStatusTable({ projectId, modules }: Props) {
       onOk: async () => {
         setBatchBusy(true)
         setAiBusy(true)
-        setBatchProgress({ done: 0, total: targets.length, ok: 0, fail: 0 })
+        setBatchProgress({ done: 0, total: targets.length, ok: 0, fail: 0, skipped: 0 })
         let ok = 0
         let fail = 0
+        let skipped = 0
         for (let i = 0; i < targets.length; i++) {
           const fn = targets[i]
           try {
@@ -486,6 +501,7 @@ export default function FunctionStatusTable({ projectId, modules }: Props) {
               return { ...prev, [fn._componentId]: { ...scan } }
             })
             if (status === 'ok') ok++
+            else if (status === 'skipped_complex') skipped++
             else fail++
           } catch (e: any) {
             // 打到 console 方便诊断 404/500 这种模块没扫等场景
@@ -493,10 +509,10 @@ export default function FunctionStatusTable({ projectId, modules }: Props) {
                          e?.response?.data?.detail || e.message || e)
             fail++
           }
-          setBatchProgress({ done: i + 1, total: targets.length, ok, fail })
+          setBatchProgress({ done: i + 1, total: targets.length, ok, fail, skipped })
         }
         message.success({
-          content: `✓ 批量完成：成功 ${ok} / 失败 ${fail}。失败的可在表格里单条重试或标异常。`,
+          content: `✓ 批量完成：成功 ${ok} / 失败 ${fail}${skipped ? ` / 跳过 ${skipped}` : ''}。失败的可在表格里单条重试或标异常。`,
           key: 'batch-ai', duration: 8,
         })
         setBatchBusy(false)
@@ -508,7 +524,7 @@ export default function FunctionStatusTable({ projectId, modules }: Props) {
   // 统计
   const stats = useMemo(() => {
     const s = { added: 0, modified: 0, unchanged: 0, unchanged_sdk: 0,
-                ai_ok: 0, ai_failed: 0, ai_exception: 0, exempt: 0 }
+                ai_ok: 0, ai_failed: 0, ai_exception: 0, ai_skipped: 0, exempt: 0 }
     for (const fn of flatFns) {
       const ds = fn.diff_status || 'modified'
       // @ts-ignore
@@ -517,6 +533,7 @@ export default function FunctionStatusTable({ projectId, modules }: Props) {
       else if (fn.ai_status === 'ok' || fn.ai_flowchart) s.ai_ok++
       else if (fn.ai_status === 'failed') s.ai_failed++
       else if (fn.ai_status === 'exception') s.ai_exception++
+      else if (fn.ai_status === 'skipped_complex') s.ai_skipped++
     }
     return s
   }, [flatFns])
@@ -717,6 +734,7 @@ export default function FunctionStatusTable({ projectId, modules }: Props) {
             <Text type="secondary">·</Text>
             <Tag color="success">AI ✓ {stats.ai_ok}</Tag>
             <Tag color="warning">AI ✗ {stats.ai_failed}</Tag>
+            <Tag color="gold">跳过 {stats.ai_skipped}</Tag>
             <Tag color="error">异常 {stats.ai_exception}</Tag>
             <Tag color="purple">豁免 {stats.exempt}</Tag>
           </Space>
@@ -752,6 +770,7 @@ export default function FunctionStatusTable({ projectId, modules }: Props) {
             />
             <Tag color="success">OK {batchProgress.ok}</Tag>
             <Tag color="warning">失败 {batchProgress.fail}</Tag>
+            {batchProgress.skipped > 0 && <Tag color="gold">跳过 {batchProgress.skipped}</Tag>}
             <Text type="secondary">
               {batchProgress.done}/{batchProgress.total}
             </Text>

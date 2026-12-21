@@ -12,7 +12,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   Modal, Steps, Table, Tag, Button, Space, Input, Select, Alert, Checkbox,
-  Tooltip, Statistic, Row, Col, Switch, Spin, Empty, Collapse, message,
+  Tooltip, Statistic, Row, Col, Switch, Spin, Empty, message,
 } from 'antd'
 import {
   CheckCircleOutlined, WarningOutlined, InfoCircleOutlined,

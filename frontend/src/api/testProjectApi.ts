@@ -32,6 +32,10 @@ export const createTestProject = (payload: {
   name: string
   profile?: string
   board?: string
+  project_code?: string
+  platform?: string
+  scope?: Record<string, { enabled: boolean; entry: string }>
+  trace_policy?: string
 }) => api.post<TestProject>('/projects', payload)
 
 export const getTestProject = (id: string) => api.get<TestProject>(`/projects/${id}`)

@@ -27,8 +27,9 @@ import ResourcesEditor from './swe2/ResourcesEditor'
 import ModuleEditor from './swe2/ModuleEditor'
 import IntegrationEditor from './swe2/IntegrationEditor'
 import DocMetaEditor from './swe2/DocMetaEditor'
-import EngineeringScanner from './swe3/EngineeringScanner'
-import EngineeringUploadPanel from './swe3/EngineeringUploadPanel'
+import EngineeringSourcePanel from './EngineeringSourcePanel'
+import { useEngineeringSync } from '../../utils/useEngineeringSync'
+import { toKeyArray, useCollapseKeys } from '../../utils/aspiceUiState'
 
 /** §6 备选架构默认文案（和后端 DEFAULT_ALTERNATIVE_ARCH 保持一致）。 */
 const DEFAULT_ALTERNATIVE_ARCH = '暂不涉及，目前仅在 NV 框架上实现。'
@@ -65,6 +66,17 @@ export default function Swe2Step() {
     setIntegration, setSwe2DocMeta,
   } = store
   const aspice = store.aspice || createDefaultAspice()
+  const push_d = aspice.swe3?.push_d
+  const engineeringState = store.engineeringState
+  const engineering = engineeringState
+    ? (engineeringState.meta ?? undefined)
+    : push_d?.engineering
+  useEngineeringSync(projectId)
+  const [engineeringKeys, setEngineeringKeys] = useCollapseKeys(`swe2:${projectId ?? ''}:engineering`)
+  const [docMetaKeys, setDocMetaKeys] = useCollapseKeys(`swe2:${projectId ?? ''}:doc-meta`)
+  const [overviewKeys, setOverviewKeys] = useCollapseKeys(`swe2:${projectId ?? ''}:overview`)
+  const [mainKeys, setMainKeys] = useCollapseKeys(`swe2:${projectId ?? ''}:main`)
+  const [componentKeys, setComponentKeys] = useCollapseKeys(`swe2:${projectId ?? ''}:components`)
   const [generating, setGenerating] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -276,6 +288,8 @@ export default function Swe2Step() {
       <Collapse
         size="small"
         style={{ marginBottom: 16 }}
+        activeKey={engineeringKeys}
+        onChange={(keys) => setEngineeringKeys(toKeyArray(keys))}
         items={[{
           key: 'engineering',
           label: (
@@ -283,20 +297,15 @@ export default function Swe2Step() {
               <CloudUploadOutlined />
               <span>工程代码（与 SWE.3 共享 engineering_src/）</span>
               <Tag color="blue">§3.3.3 / §4 共用</Tag>
+              {engineeringState?.upload_state === 'uploading'
+                ? <Tag color="orange">上传中…</Tag>
+                : engineering
+                  ? <Tag color="green">已上传 {engineering.total_files} 文件</Tag>
+                  : <Tag>未上传</Tag>}
             </Space>
           ),
           children: projectId ? (
-            <Space direction="vertical" size={16} style={{ width: '100%' }}>
-              <Alert type="info" showIcon
-                message="与 SWE.3 共享同一棵工程树"
-                description="优先使用浏览器直接选目录（含 .git 用来做基线 diff）；无 .git 或旧浏览器时走退路 zip 上传。此目录同时供 §3.3.3 config database 扫描 和 §4 组件接口/场景生成。" />
-              <EngineeringScanner projectId={projectId} onDone={() => { /* 由 store 自动刷新 */ }} />
-              <Collapse size="small" items={[{
-                key: 'zip-fallback',
-                label: '🗜 退路方式：直接上传 .zip（旧浏览器 / 无 .git 时）',
-                children: <EngineeringUploadPanel />,
-              }]} />
-            </Space>
+            <EngineeringSourcePanel projectId={projectId} />
           ) : (
             <Alert type="info" message="项目加载中…" />
           ),
@@ -307,6 +316,8 @@ export default function Swe2Step() {
       <Collapse
         size="small"
         style={{ marginBottom: 16 }}
+        activeKey={docMetaKeys}
+        onChange={(keys) => setDocMetaKeys(toKeyArray(keys))}
         items={[{
           key: 'doc-meta',
           label: (
@@ -328,6 +339,8 @@ export default function Swe2Step() {
       <Collapse
         size="small"
         style={{ marginBottom: 16 }}
+        activeKey={overviewKeys}
+        onChange={(keys) => setOverviewKeys(toKeyArray(keys))}
         items={[{
           key: 'overview',
           label: (
@@ -393,6 +406,8 @@ export default function Swe2Step() {
       <Collapse
         size="small"
         style={{ marginBottom: 16 }}
+        activeKey={mainKeys}
+        onChange={(keys) => setMainKeys(toKeyArray(keys))}
         items={[
           {
             key: 'software_design',
@@ -428,6 +443,8 @@ export default function Swe2Step() {
                   description="A001 Serializer / A002 Deserializer / A003 EEPROM / A004 Camera Module / A005 nvsipl_camera / A006 nvsipl_multicast / A007 PMIC / A008 Camera Security（manual_only）。工程代码请在顶部『工程代码（与 SWE.3 共享）』面板上传。"
                 />
                 <Collapse size="small" accordion
+                  activeKey={componentKeys[0] ? [componentKeys[0]] : []}
+                  onChange={(keys) => setComponentKeys(toKeyArray(keys as string | string[]))}
                   items={components.map((comp, idx) => {
                     const contentCount =
                       (comp.external_interfaces?.length || 0) +
