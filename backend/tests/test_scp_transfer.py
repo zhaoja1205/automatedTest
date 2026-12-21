@@ -1,5 +1,7 @@
 """SCP/SFTP 传输命令构建与下载路径单测（含跳板机模式）。"""
+import errno
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -226,6 +228,108 @@ def test_upload_file_falls_back_when_sftp_fails(monkeypatch):
 
     assert captured["cmd"][0] == "sshpass"
     assert broken.closed
+
+
+def test_upload_sftp_write_failure_does_not_fallback_to_scp(monkeypatch):
+    """SFTP 已建立但板端拒绝写入时，直接上报真实原因，不再回退 scp。
+
+    跳板机模式下 scp 回退依赖 sshpass；以前会抛「请安装 sshpass」，
+    把真正的写入失败（目标目录无写权限，SFTP 返回 Failure）掩盖掉。
+    """
+    monkeypatch.setattr(SSHManager, "_has_sshpass", staticmethod(lambda: False))
+    manager = SSHManager(_jump_config())
+
+    class _DeniedSFTP(_FakeSFTP):
+        def put(self, local, remote):
+            raise IOError(errno.EACCES, "Failure")
+
+    denied = _DeniedSFTP()
+    manager.client = type("_DeniedClient", (), {"open_sftp": lambda self: denied})()
+
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+
+    local = _make_local_file()
+    try:
+        manager.upload_file(local, "/usr/lib/nvsipl_drv/libnvsipl.so")
+    except RuntimeError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("SFTP 写入失败时应抛 RuntimeError")
+    finally:
+        os.remove(local)
+
+    assert "sshpass" not in message
+    assert "sudo 中转" in message
+    assert "/usr/lib/nvsipl_drv/libnvsipl.so" in message
+    assert "Failure" in message
+    assert calls == [], "SFTP 权限失败不应回退 scp"
+    assert denied.closed
+
+
+def test_upload_sftp_mkdir_failure_reports_remote_dir(monkeypatch):
+    """递归上传时板端创建目录被拒：上报失败的远端目录，不回退 scp。"""
+    monkeypatch.setattr(SSHManager, "_has_sshpass", staticmethod(lambda: True))
+    manager = SSHManager(_jump_config())
+
+    class _DeniedMkdir(_FakeSFTP):
+        def stat(self, path):
+            raise IOError(errno.ENOENT, "No such file")
+
+        def mkdir(self, path):
+            raise IOError(errno.EACCES, "Permission denied")
+
+    denied = _DeniedMkdir()
+    manager.client = type("_DeniedClient", (), {"open_sftp": lambda self: denied})()
+
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+
+    local_dir = tempfile.mkdtemp(prefix="upload_denied_")
+    try:
+        with open(os.path.join(local_dir, "a.txt"), "w") as f:
+            f.write("a")
+        manager.upload_file(local_dir, "/opt/app", recursive=True)
+    except RuntimeError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("板端创建目录被拒时应抛 RuntimeError")
+    finally:
+        shutil.rmtree(local_dir, ignore_errors=True)
+
+    assert "sshpass" not in message
+    assert "sudo 中转" in message
+    assert "Permission denied" in message
+    assert calls == []
+
+
+def test_download_sftp_remote_error_does_not_fallback_to_scp(monkeypatch):
+    """下载时 SFTP 远端文件操作失败（如无读权限），直接上报原因。"""
+    monkeypatch.setattr(SSHManager, "_has_sshpass", staticmethod(lambda: False))
+    manager = SSHManager(_jump_config())
+
+    class _DeniedGet(_FakeSFTP):
+        def get(self, remote, local):
+            raise IOError(errno.EACCES, "Permission denied")
+
+    denied = _DeniedGet()
+    manager.client = type("_DeniedClient", (), {"open_sftp": lambda self: denied})()
+
+    calls = []
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: calls.append(a))
+
+    try:
+        manager.download_file("/root/secret.log", "/tmp/secret.log")
+    except RuntimeError as exc:
+        message = str(exc)
+    else:
+        raise AssertionError("SFTP 下载失败时应抛 RuntimeError")
+
+    assert "sshpass" not in message
+    assert "/root/secret.log" in message
+    assert "Permission denied" in message
+    assert calls == []
+    assert denied.closed
 
 
 def test_download_file_falls_back_to_scp(monkeypatch):

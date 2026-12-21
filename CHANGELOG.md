@@ -7,6 +7,16 @@
 
 ---
 
+## [未发布] — 2026-12-21 — 跳板机模式推送失败不再误报缺少 sshpass
+
+### 修复 — SFTP 写入失败被 scp 回退掩盖成「请安装 sshpass」
+
+- **`backend/app/core/ssh_manager.py`** — `upload_file()` / `download_file()` 区分 SFTP 失败类型：只有 `open_sftp()` 失败（板端未启用 sftp-server、通道异常等）才回退 scp；SFTP 已建立但 `put` / `mkdir` / `get` 返回远端错误时直接抛出真实原因（含失败的板端路径与 SFTP 详情），不再走 scp 回退。此前跳板机模式下任何 SFTP 异常都会回退 scp，而 scp 回退依赖 sshpass，最终报错变成「跳板机模式的文件传输需要 sshpass」，把「目标路径无写权限，SFTP 返回 Failure」这一真实原因掩盖掉；勾选「sudo 中转」后可成功也印证了这一点（先写 /tmp 再 sudo cp）。新增 `_SftpOpError` 保存远端路径与原始异常，`_sftp_failure_message()` 按权限 / 不存在 / 其他分类给出可操作提示（如「可勾选『sudo 中转』后重试」）
+- **`backend/app/api/routes.py`** — `_push_failure_hint()` 在消息已含「sudo 中转」提示时不再重复追加
+- **`backend/tests/test_scp_transfer.py`** — 新增 SFTP 写失败不回退 scp、递归上传 mkdir 被拒上报远端目录、下载远端错误不回退 scp 三个用例
+
+---
+
 ## [未发布] — 2026-12-18 — 单元测试提示词不再提供源码目录
 
 ### 变更 — 单元测试 AI 提示词（总览 + 单文件）只基于测试目录内的被测代码

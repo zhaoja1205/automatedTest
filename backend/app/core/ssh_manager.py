@@ -8,6 +8,7 @@ v3.1.1: 新增 SystemSSHChannel，让 system SSH 回退模式也支持 PTY
 交互通道（open_interactive_channel / open_shell_channel），覆盖
 Linux 板端 cipher 不兼容场景。
 """
+import errno
 import os
 import posixpath
 import select
@@ -23,6 +24,30 @@ from app.core.test_case import SSHConfig
 
 def _noop():
     """空清理函数（跳板机模式无临时 askpass 文件）。"""
+
+
+class _SftpOpError(Exception):
+    """SFTP 文件操作失败，保留远端路径与原始异常，便于分类判断与报错。"""
+
+    def __init__(self, remote_path: str, cause: Exception):
+        text = str(cause) or cause.__class__.__name__
+        super().__init__(text)
+        self.remote_path = remote_path
+        self.cause = cause
+
+
+# 属于传输通道故障（而非远端文件操作失败）的 errno：出现时仍应回退 scp。
+_SFTP_TRANSPORT_ERRNOS = {
+    errno.EPIPE, errno.ECONNRESET, errno.ECONNABORTED, errno.ESHUTDOWN,
+    errno.ENOTCONN, errno.ETIMEDOUT, errno.EBADF,
+}
+
+# 板端 SFTP 子系统未启用/不支持的常见错误文本：出现时回退 scp。
+_SFTP_SUBSYSTEM_HINTS = (
+    "subsystem", "sftp-server", "not enabled", "not supported",
+    "unsupported", "not implemented", "eof during negotiation",
+    "channel closed",
+)
 
 
 class SystemSSHChannel:
@@ -250,7 +275,10 @@ class SSHManager:
 
     @staticmethod
     def _sftp_mkdirs(sftp, remote_dir: str) -> None:
-        """在板端递归创建目录（已存在则忽略）。"""
+        """在板端递归创建目录（已存在则忽略）。
+
+        创建失败时抛出 ``_SftpOpError``，附带失败的远端路径。
+        """
         if not remote_dir or remote_dir == "/":
             return
         parts = [p for p in remote_dir.split("/") if p]
@@ -260,13 +288,23 @@ class SSHManager:
             try:
                 sftp.stat(cur)
             except IOError:
-                sftp.mkdir(cur)
+                try:
+                    sftp.mkdir(cur)
+                except IOError as e:
+                    raise _SftpOpError(cur, e) from e
 
     def _sftp_upload(self, sftp, local_path: str, remote_path: str,
                      recursive: bool) -> None:
-        """通过已建立的 SFTP 通道上传文件或目录。"""
+        """通过已建立的 SFTP 通道上传文件或目录。
+
+        远端写入失败抛 ``_SftpOpError``（带远端路径与原始异常），
+        使调用方能够区分"板端未启用 SFTP 子系统"与"目标路径不可写"。
+        """
         if not os.path.isdir(local_path):
-            sftp.put(local_path, remote_path)
+            try:
+                sftp.put(local_path, remote_path)
+            except IOError as e:
+                raise _SftpOpError(remote_path, e) from e
             return
 
         if not recursive:
@@ -282,16 +320,67 @@ class SSHManager:
             if rel != ".":
                 self._sftp_mkdirs(sftp, remote_dir)
             for name in filenames:
-                sftp.put(os.path.join(dirpath, name),
-                         posixpath.join(remote_dir, name))
+                target = posixpath.join(remote_dir, name)
+                try:
+                    sftp.put(os.path.join(dirpath, name), target)
+                except IOError as e:
+                    raise _SftpOpError(target, e) from e
+
+    @staticmethod
+    def _sftp_should_fallback(error: Exception) -> bool:
+        """SFTP 失败后是否属于通道/子系统故障而应回退 scp。
+
+        - 传输层 errno / SSHException / EOFError / 子系统未启用 → 回退
+        - 远端文件操作失败（_SftpOpError，put/mkdir 返回 SFTP 错误码）→ 不回退，
+          否则会被 scp 回退（跳板机模式依赖 sshpass）掩盖成安装提示
+        """
+        cause = getattr(error, "cause", None) or error
+        text = str(cause).lower()
+        if isinstance(error, _SftpOpError):
+            # 错误文本明确指向 SFTP 子系统不可用时仍按可回退处理
+            return any(hint in text for hint in _SFTP_SUBSYSTEM_HINTS)
+        if getattr(cause, "errno", None) in _SFTP_TRANSPORT_ERRNOS:
+            return True
+        if isinstance(cause, (paramiko.SSHException, EOFError, OSError)):
+            return True
+        return any(hint in text for hint in _SFTP_SUBSYSTEM_HINTS)
+
+    @staticmethod
+    def _is_sftp_permission_error(error: Exception) -> bool:
+        """判断 SFTP 远端操作失败是否由写权限不足引起。"""
+        cause = getattr(error, "cause", None) or error
+        if getattr(cause, "errno", None) in (errno.EACCES, errno.EPERM):
+            return True
+        text = str(cause).lower()
+        return "permission denied" in text or "access denied" in text
+
+    def _sftp_failure_message(self, error: Exception, action: str) -> str:
+        """把 SFTP 异常整理成可读的失败原因。"""
+        remote_path = getattr(error, "remote_path", "") or ""
+        cause = getattr(error, "cause", None) or error
+        detail = str(cause).strip() or cause.__class__.__name__
+        where = f"板端路径 {remote_path} " if remote_path else "板端"
+        verb = "读取" if action == "文件下载" else "写入"
+        if getattr(cause, "errno", None) == errno.ENOENT:
+            return f"{action}失败: {where}不存在（SFTP: {detail}）"
+        if self._is_sftp_permission_error(error):
+            return (
+                f"{action}失败: {where}无法{verb}（SFTP: {detail}）；"
+                "当前 SSH 用户对该路径无权限，可勾选「sudo 中转」或更换目标路径"
+            )
+        return (
+            f"{action}失败: {where}{verb}失败（SFTP: {detail}）；"
+            "目标路径可能无写权限、磁盘已满或只读，可勾选「sudo 中转」后重试"
+        )
 
     def upload_file(self, local_path: str, remote_path: str,
                     recursive: bool = False, timeout: int = 60) -> None:
         """上传本地文件/目录到板端。
 
         优先复用当前已建立的 SSH 连接走 SFTP——直连与跳板机模式都适用，
-        且不依赖 sshpass；连接不可用（如已回退 OpenSSH）或板端未启用
-        SFTP 子系统时，回退到 scp（跳板机模式该回退路径需要 sshpass）。
+        且不依赖 sshpass。只有"SFTP 子系统不可用 / 连接不可用"时才回退
+        scp；若 SFTP 已建立但目标路径无写权限，直接报权限失败，不再回退
+        （跳板机模式下 scp 回退依赖 sshpass，会把真实原因掩盖成安装提示）。
 
         失败时抛出 RuntimeError，消息中带板端返回的错误信息。
         """
@@ -302,20 +391,31 @@ class SSHManager:
         if self.client is not None and not self.use_system_ssh:
             try:
                 sftp = self.client.open_sftp()
+            except Exception as e:
+                # 板端未启用 sftp-server 等：打开 SFTP 失败，继续尝试 scp
+                sftp_error = str(e)
+            else:
                 try:
                     channel = sftp.get_channel()
                     if channel is not None:
                         channel.settimeout(timeout)
                     self._sftp_upload(sftp, local_path, remote_path, recursive)
+                except RuntimeError:
+                    # 本地参数问题（如目录未启用递归）：原样抛出
+                    raise
+                except Exception as e:
+                    if self._sftp_should_fallback(e):
+                        sftp_error = str(getattr(e, "cause", None) or e)
+                    else:
+                        raise RuntimeError(
+                            self._sftp_failure_message(e, "文件上传")) from e
+                else:
+                    return
                 finally:
                     try:
                         sftp.close()
                     except Exception:
                         pass
-                return
-            except Exception as e:
-                # 板端可能未启用 sftp-server，继续尝试 scp
-                sftp_error = str(e)
 
         try:
             cmd, env, cleanup = self.build_scp_command(
@@ -326,7 +426,7 @@ class SSHManager:
         except Exception as e:
             msg = str(e)
             if sftp_error:
-                msg = f"SFTP 上传失败: {sftp_error}；{msg}"
+                msg = f"SFTP 上传失败: {sftp_error}；回退 scp 失败: {msg}"
             raise RuntimeError(msg)
 
         try:
@@ -352,8 +452,8 @@ class SSHManager:
         """下载板端文件到本地。
 
         优先复用当前已建立的 SSH 连接走 SFTP——直连与跳板机模式都适用，
-        且不依赖 sshpass；连接不可用（如已回退 OpenSSH）或板端未启用
-        SFTP 子系统时，回退到 scp（跳板机模式该回退路径需要 sshpass）。
+        且不依赖 sshpass；只有 SFTP 子系统不可用 / 连接不可用时才回退
+        scp；SFTP 已建立但远端文件操作失败时直接上报真实原因，不再回退。
 
         失败时抛出 RuntimeError，消息中带板端返回的错误信息。
         """
@@ -361,20 +461,31 @@ class SSHManager:
         if self.client is not None and not self.use_system_ssh:
             try:
                 sftp = self.client.open_sftp()
+            except Exception as e:
+                # 板端未启用 sftp-server 等：打开 SFTP 失败，继续尝试 scp
+                sftp_error = str(e)
+            else:
                 try:
                     channel = sftp.get_channel()
                     if channel is not None:
                         channel.settimeout(timeout)
-                    sftp.get(remote_path, local_path)
+                    try:
+                        sftp.get(remote_path, local_path)
+                    except IOError as e:
+                        raise _SftpOpError(remote_path, e) from e
+                except Exception as e:
+                    if self._sftp_should_fallback(e):
+                        sftp_error = str(getattr(e, "cause", None) or e)
+                    else:
+                        raise RuntimeError(
+                            self._sftp_failure_message(e, "文件下载")) from e
+                else:
+                    return
                 finally:
                     try:
                         sftp.close()
                     except Exception:
                         pass
-                return
-            except Exception as e:
-                # 板端可能未启用 sftp-server，继续尝试 scp
-                sftp_error = str(e)
 
         try:
             cmd, env, cleanup = self.build_scp_command(
@@ -384,7 +495,7 @@ class SSHManager:
         except Exception as e:
             msg = str(e)
             if sftp_error:
-                msg = f"SFTP 下载失败: {sftp_error}；{msg}"
+                msg = f"SFTP 下载失败: {sftp_error}；回退 scp 失败: {msg}"
             raise RuntimeError(msg)
 
         try:

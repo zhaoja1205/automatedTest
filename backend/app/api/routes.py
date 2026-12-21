@@ -3194,7 +3194,12 @@ def _push_failure_hint(message: str, use_sudo: bool, board_type: str) -> str:
     """为常见推送失败补充操作提示。"""
     text = (message or "").strip()
     lowered = text.lower()
-    if "permission denied" in lowered and not use_sudo and board_type == "linux":
+    if (
+        "permission denied" in lowered
+        and not use_sudo
+        and board_type == "linux"
+        and "sudo 中转" not in text
+    ):
         text += "；目标目录无写权限，可勾选「sudo 中转」后重试"
     if use_sudo and ("password is required" in lowered or "no password was provided" in lowered):
         text += "；请在 SSH 配置中填写板端 sudo 密码"
