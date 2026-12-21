@@ -75,8 +75,15 @@ export const getAspiceProjectInfo = (id: string) =>
 export const deleteAspiceProject = (id: string) =>
   api.delete<{ message: string }>(`/aspice/projects/${id}`)
 
-export const saveAspiceProject = (id: string, data: AspiceData) =>
-  api.put<{ message: string }>(`/aspice/projects/${id}`, data)
+export const saveAspiceProject = (id: string, data: AspiceData) => {
+  // push_d 由工程/扫描专用接口维护；整包保存剔除它，避免旧快照覆盖服务端状态
+  const payload: AspiceData = { ...data }
+  if (payload.swe3) {
+    const { push_d: _push_d, ...swe3Rest } = payload.swe3
+    payload.swe3 = swe3Rest as AspiceData['swe3']
+  }
+  return api.put<{ message: string }>(`/aspice/projects/${id}`, payload)
+}
 
 export const saveSwe1 = (id: string, data: {
   project_code?: string
@@ -268,6 +275,21 @@ export const uploadEngineering = (id: string, file: File, append = false) => {
 
 export const clearEngineering = (id: string) =>
   api.delete<{ message: string }>(`/aspice/projects/${id}/swe3/engineering`)
+
+/** 共享工程代码状态（磁盘 meta + 下游计数 + 上传中/需修复标记） */
+export const getEngineeringState = (id: string) =>
+  api.get<import('../types/aspice').EngineeringState>(
+    `/aspice/projects/${id}/engineering/state`,
+    { timeout: 30000 },
+  )
+
+/** 强制对齐 project.json 与磁盘 meta / scan_cache */
+export const repairEngineering = (id: string) =>
+  api.post<import('../types/aspice').EngineeringState & { repaired: boolean }>(
+    `/aspice/projects/${id}/engineering/repair`,
+    {},
+    { timeout: 60000 },
+  )
 
 // 推送 G R2：浏览器直传工程树（showDirectoryPicker → 分片 POST）
 // 用户本机零安装：浏览器 Web 标准

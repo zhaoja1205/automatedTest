@@ -13,6 +13,7 @@ import {
   Select,
   Spin,
   Radio,
+  Checkbox,
 } from 'antd'
 import {
   FileTextOutlined,
@@ -31,6 +32,7 @@ import {
   generateRunReport,
 } from '../api/historyApi'
 import { TestReport, TestRun } from '../types/history'
+import { getLastProject } from './projects/projectHelpers'
 
 const { Title } = Typography
 
@@ -41,6 +43,15 @@ export default function ReportsPage() {
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
   const [page, setPage] = useState(1)
+  // 默认过滤当前项目（?projectId= 或最近项目），可切换为「全部项目」
+  const [projectId] = useState(
+    () =>
+      new URLSearchParams(window.location.search).get('projectId') ||
+      getLastProject() ||
+      ''
+  )
+  const [allProjects, setAllProjects] = useState(false)
+  const effectiveProjectId = allProjects ? '' : projectId
 
   // Generate modal state
   const [modalOpen, setModalOpen] = useState(false)
@@ -50,10 +61,10 @@ export default function ReportsPage() {
   const [selectedRunId, setSelectedRunId] = useState<string>('')
   const [reportType, setReportType] = useState<'summary' | 'ai'>('summary')
 
-  const loadReports = useCallback(async (p: number) => {
+  const loadReports = useCallback(async (p: number, pid: string) => {
     setLoading(true)
     try {
-      const res = await listReports(20, (p - 1) * 20)
+      const res = await listReports(20, (p - 1) * 20, pid)
       setReports(res.data.reports)
       setTotal(res.data.total)
     } catch {
@@ -63,10 +74,10 @@ export default function ReportsPage() {
     }
   }, [])
 
-  const loadRuns = useCallback(async () => {
+  const loadRuns = useCallback(async (pid: string) => {
     setRunsLoading(true)
     try {
-      const res = await listRuns(100, 0)
+      const res = await listRuns(100, 0, pid)
       setRuns(res.data.runs)
     } catch {
       message.error('加载执行记录失败')
@@ -76,22 +87,22 @@ export default function ReportsPage() {
   }, [])
 
   useEffect(() => {
-    loadReports(page)
-  }, [page, loadReports])
+    loadReports(page, effectiveProjectId)
+  }, [page, effectiveProjectId, loadReports])
 
   useEffect(() => {
     if (modalOpen) {
-      loadRuns()
+      loadRuns(effectiveProjectId)
       setSelectedRunId('')
       setReportType('summary')
     }
-  }, [modalOpen, loadRuns])
+  }, [modalOpen, effectiveProjectId, loadRuns])
 
   const handleDelete = async (reportId: string) => {
     try {
       await deleteReport(reportId)
       message.success('已删除')
-      loadReports(page)
+      loadReports(page, effectiveProjectId)
     } catch {
       message.error('删除失败')
     }
@@ -122,7 +133,7 @@ export default function ReportsPage() {
       await generateRunReport(selectedRunId, reportType)
       message.success('报告生成成功')
       setModalOpen(false)
-      loadReports(1)
+      loadReports(1, effectiveProjectId)
       setPage(1)
     } catch {
       message.error('生成报告失败')
@@ -246,9 +257,21 @@ export default function ReportsPage() {
           </Title>
         </Space>
         <Space>
+          {projectId && !allProjects && <Tag color="blue">当前项目</Tag>}
+          {projectId && (
+            <Checkbox
+              checked={allProjects}
+              onChange={(e) => {
+                setAllProjects(e.target.checked)
+                setPage(1)
+              }}
+            >
+              全部项目
+            </Checkbox>
+          )}
           <Button
             icon={<ReloadOutlined />}
-            onClick={() => loadReports(page)}
+            onClick={() => loadReports(page, effectiveProjectId)}
           >
             刷新
           </Button>

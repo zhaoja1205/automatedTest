@@ -45,6 +45,10 @@ import {
   engineeringTreeStart, engineeringTreeChunk, engineeringTreeFinish, engineeringTreeAbort,
 } from '../../../api/aspiceApi'
 import { useAspiceStore } from '../../../stores/useAspiceStore'
+import {
+  notifyEngineeringChanged, refreshEngineeringState,
+} from '../../../utils/useEngineeringSync'
+import { useCachedState } from '../../../utils/useCachedState'
 
 const { Text, Paragraph } = Typography
 
@@ -88,42 +92,46 @@ function fmtBytes(n: number): string {
 export default function EngineeringScanner({ projectId, onDone }: Props) {
   // 更新 store 的 push_d.engineering，让上方 Collapse 面板立刻从"请先上传"切到正常内容
   const setSwe3Engineering = useAspiceStore((s) => s.setSwe3Engineering)
+  const setEngineeringUploading = useAspiceStore((s) => s.setEngineeringUploading)
+  // 切换页面 / 切换 SWE.2↔SWE.3 时组件会卸载：把目录 handle、文件列表、
+  // 上传 / git 进度按项目缓存在内存里，回来时恢复，避免「自动化工程接入」内容消失
+  const cacheKey = `eng-scanner:${projectId || '__none__'}`
   // 共用的 workspace handle 和名字
   // rootHandle: 用户点"选目录"拿到的最顶层 handle（可能是单工程根，也可能是 git-repo 工作区根）
   // effectiveHandle: 实际做遍历/git 的 handle；非 repo 布局下 = rootHandle；repo 布局下 = resolveSubHandle(root, subPath)
-  const [rootHandle, setRootHandle] = useState<any>(null)
-  const [effectiveHandle, setEffectiveHandle] = useState<any>(null)
-  const [workspaceName, setWorkspaceName] = useState<string>('')
+  const [rootHandle, setRootHandle] = useCachedState<any>(cacheKey, 'rootHandle', null)
+  const [effectiveHandle, setEffectiveHandle] = useCachedState<any>(cacheKey, 'effectiveHandle', null)
+  const [workspaceName, setWorkspaceName] = useCachedState<string>(cacheKey, 'workspaceName', '')
 
   // git-repo 布局状态
-  const [isRepoWorkspace, setIsRepoWorkspace] = useState<boolean>(false)
-  const [subProjectPath, setSubProjectPath] = useState<string>('')
-  const [subProjectConfirmed, setSubProjectConfirmed] = useState<boolean>(false)
+  const [isRepoWorkspace, setIsRepoWorkspace] = useCachedState<boolean>(cacheKey, 'isRepoWorkspace', false)
+  const [subProjectPath, setSubProjectPath] = useCachedState<string>(cacheKey, 'subProjectPath', '')
+  const [subProjectConfirmed, setSubProjectConfirmed] = useCachedState<boolean>(cacheKey, 'subProjectConfirmed', false)
 
   // 【独立的 git 根】用户如果第 1 步选错了层级（没包含 .repo/），
   // 可以在"分析 git"面板里单独再选一次目录；源码上传不受影响。
-  const [gitRootHandle, setGitRootHandle] = useState<any>(null)
-  const [gitRootName, setGitRootName] = useState<string>('')
-  const [gitRootIsRepo, setGitRootIsRepo] = useState<boolean>(false)
-  const [gitSubPath, setGitSubPath] = useState<string>('')  // repo 布局下的子工程路径，可与上面 subProjectPath 相同
+  const [gitRootHandle, setGitRootHandle] = useCachedState<any>(cacheKey, 'gitRootHandle', null)
+  const [gitRootName, setGitRootName] = useCachedState<string>(cacheKey, 'gitRootName', '')
+  const [gitRootIsRepo, setGitRootIsRepo] = useCachedState<boolean>(cacheKey, 'gitRootIsRepo', false)
+  const [gitSubPath, setGitSubPath] = useCachedState<string>(cacheKey, 'gitSubPath', '')  // repo 布局下的子工程路径，可与上面 subProjectPath 相同
 
   // === A. 源码直传状态 ===
   const [traversing, setTraversing] = useState(false)
-  const [traverseStats, setTraverseStats] = useState<{ scanned: number; found: number; skipped: number; dir?: string } | null>(null)
-  const [fileList, setFileList] = useState<FileEntry[]>([])
+  const [traverseStats, setTraverseStats] = useCachedState<{ scanned: number; found: number; skipped: number; dir?: string } | null>(cacheKey, 'traverseStats', null)
+  const [fileList, setFileList] = useCachedState<FileEntry[]>(cacheKey, 'fileList', [])
   const [uploading, setUploading] = useState(false)
-  const [uploadProgress, setUploadProgress] = useState<{ sent: number; total: number; bytes: number; totalBytes: number; path?: string } | null>(null)
-  const [uploadDone, setUploadDone] = useState(false)
+  const [uploadProgress, setUploadProgress] = useCachedState<{ sent: number; total: number; bytes: number; totalBytes: number; path?: string } | null>(cacheKey, 'uploadProgress', null)
+  const [uploadDone, setUploadDone] = useCachedState<boolean>(cacheKey, 'uploadDone', false)
 
   // === B. git diff 状态 ===
-  const [mirrorProgress, setMirrorProgress] = useState<{ cur: number; total: number; path: string } | null>(null)
+  const [mirrorProgress, setMirrorProgress] = useCachedState<{ cur: number; total: number; path: string } | null>(cacheKey, 'mirrorProgress', null)
   const [mirroring, setMirroring] = useState(false)
-  const [mirrored, setMirrored] = useState(false)
-  const [branches, setBranches] = useState<GitBranch[]>([])
-  const [baselineRef, setBaselineRef] = useState<string>('')
+  const [mirrored, setMirrored] = useCachedState<boolean>(cacheKey, 'mirrored', false)
+  const [branches, setBranches] = useCachedState<GitBranch[]>(cacheKey, 'branches', [])
+  const [baselineRef, setBaselineRef] = useCachedState<string>(cacheKey, 'baselineRef', '')
   const [loadingBranches, setLoadingBranches] = useState(false)
   const [diffing, setDiffing] = useState(false)
-  const [diffResult, setDiffResult] = useState<GitDiffResult | null>(null)
+  const [diffResult, setDiffResult] = useCachedState<GitDiffResult | null>(cacheKey, 'diffResult', null)
   const [publishing, setPublishing] = useState(false)
 
   const resetAll = () => {
@@ -215,6 +223,8 @@ export default function EngineeringScanner({ projectId, onDone }: Props) {
     setUploadProgress({ sent: 0, total: fileList.length, bytes: 0, totalBytes })
     try {
       await engineeringTreeStart(projectId)
+      setEngineeringUploading(true)
+      notifyEngineeringChanged(projectId)
       const batches = planBatches(fileList)
       let sentFiles = 0
       let sentBytes = 0
@@ -236,13 +246,18 @@ export default function EngineeringScanner({ projectId, onDone }: Props) {
       const finishRes = await engineeringTreeFinish(projectId, workspaceName)
       // 关键：把 engineering meta 同步到 store，否则下方 Collapse 还认为"没传过"
       setSwe3Engineering(finishRes.data)
+      notifyEngineeringChanged(projectId)
+      await refreshEngineeringState(projectId).catch(() => {})
       setUploadDone(true)
       message.success(`源码直传完成：${fileList.length} 文件 ${fmtBytes(totalBytes)}`)
       onDone()
     } catch (e: any) {
       message.error('上传失败：' + (e?.response?.data?.detail || e?.message || e))
       try { await engineeringTreeAbort(projectId) } catch { /* ignore */ }
+      notifyEngineeringChanged(projectId)
+      await refreshEngineeringState(projectId).catch(() => {})
     } finally {
+      setEngineeringUploading(false)
       setUploading(false)
     }
   }

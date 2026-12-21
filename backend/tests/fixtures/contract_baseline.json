@@ -1,0 +1,1681 @@
+{
+  "aspice.projects": {
+    "status": 200,
+    "shape": [
+      {
+        "created_at": "str",
+        "name": "str",
+        "project_id": "str",
+        "project_type": "str",
+        "updated_at": "str"
+      }
+    ]
+  },
+  "test.projects": {
+    "status": 200,
+    "shape": [
+      {
+        "created_at": "str",
+        "name": "str",
+        "project_id": "str",
+        "project_type": "str",
+        "updated_at": "str"
+      }
+    ]
+  },
+  "_project_ids": [
+    "0b3532f59bb2",
+    "1216c37baa79",
+    "129dd90e7865",
+    "14d475f962bc",
+    "1eb4adaf6b72",
+    "2438b9afdc9d",
+    "361f429ed149",
+    "3696f3446ebe",
+    "5b73f67f4643",
+    "7455ee8f3bef",
+    "85adab348e3d",
+    "920f8a808f97",
+    "bd28b43e12b5",
+    "c3d9a909c8d9",
+    "d1563e8bd60c",
+    "d79344060452",
+    "e1bd6e7fd7ea",
+    "f97b116fd9a3",
+    "fa04ca9fa2e3"
+  ],
+  "aspice.project.0b3532f59bb2.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.0b3532f59bb2.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.0b3532f59bb2.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.0b3532f59bb2.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.1216c37baa79.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.1216c37baa79.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.1216c37baa79.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.1216c37baa79.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.129dd90e7865.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.129dd90e7865.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.129dd90e7865.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.129dd90e7865.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.14d475f962bc.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.14d475f962bc.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.14d475f962bc.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.14d475f962bc.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.1eb4adaf6b72.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.1eb4adaf6b72.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.1eb4adaf6b72.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.1eb4adaf6b72.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.2438b9afdc9d.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.2438b9afdc9d.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.2438b9afdc9d.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.2438b9afdc9d.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.361f429ed149.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.361f429ed149.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.361f429ed149.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.361f429ed149.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.3696f3446ebe.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.3696f3446ebe.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.3696f3446ebe.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.3696f3446ebe.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.5b73f67f4643.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.5b73f67f4643.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.5b73f67f4643.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.5b73f67f4643.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.7455ee8f3bef.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.7455ee8f3bef.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.7455ee8f3bef.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.7455ee8f3bef.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.85adab348e3d.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.85adab348e3d.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.85adab348e3d.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.85adab348e3d.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.920f8a808f97.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.920f8a808f97.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.920f8a808f97.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.920f8a808f97.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.bd28b43e12b5.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.bd28b43e12b5.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.bd28b43e12b5.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.bd28b43e12b5.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.c3d9a909c8d9.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.c3d9a909c8d9.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.c3d9a909c8d9.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.c3d9a909c8d9.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.d1563e8bd60c.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.d1563e8bd60c.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.d1563e8bd60c.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.d1563e8bd60c.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.d79344060452.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.d79344060452.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.d79344060452.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.d79344060452.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.e1bd6e7fd7ea.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.e1bd6e7fd7ea.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.e1bd6e7fd7ea.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.e1bd6e7fd7ea.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.f97b116fd9a3.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.f97b116fd9a3.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.f97b116fd9a3.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.f97b116fd9a3.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  },
+  "aspice.project.fa04ca9fa2e3.info": {
+    "status": 200,
+    "shape": {
+      "created_at": "str",
+      "name": "str",
+      "project_id": "str",
+      "project_type": "str",
+      "updated_at": "str"
+    }
+  },
+  "aspice.project.fa04ca9fa2e3.trace.ready": {
+    "status": 200,
+    "shape": {
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool",
+      "stats": {
+        "swe1_total": "int",
+        "swe1_traceable": "int",
+        "swe2_mappings": "int",
+        "swe3_details": "int"
+      }
+    }
+  },
+  "aspice.project.fa04ca9fa2e3.trace.model": {
+    "status": 200,
+    "shape": {
+      "arch": [],
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "details": [],
+      "excluded_components": [],
+      "excluded_requirements": [],
+      "mapping_to_cancelled_ids": [],
+      "mapping_to_disabled_ids": [],
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "or_nodes": [],
+      "ready": "bool",
+      "requirements": []
+    }
+  },
+  "aspice.project.fa04ca9fa2e3.trace.matrix": {
+    "status": 200,
+    "shape": {
+      "coverage": {
+        "arch_total": "int",
+        "detail_total": "int",
+        "excluded_components": "int",
+        "excluded_requirements": "int",
+        "mappings_to_cancelled": "int",
+        "mappings_to_disabled": "int",
+        "requirements_total": "int",
+        "requirements_with_arch": "int",
+        "requirements_with_detail": "int"
+      },
+      "matrix": {
+        "columns": [],
+        "rows": []
+      },
+      "messages": [
+        "str"
+      ],
+      "missing": [
+        "str"
+      ],
+      "ready": "bool"
+    }
+  }
+}

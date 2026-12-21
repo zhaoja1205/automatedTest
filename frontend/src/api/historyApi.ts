@@ -55,8 +55,14 @@ export const generateBatchReport = (runIds: string[]) =>
 export const generateSelectedCasesReport = () =>
   api.post<TestReport>('/reports/generate-summary', null, { timeout: 120000 })
 
-export const listReports = (limit = 50, offset = 0) =>
-  api.get<PaginatedReports>('/reports', { params: { limit, offset } })
+export const listReports = (limit = 50, offset = 0, projectId = '') =>
+  api.get<PaginatedReports>('/reports', {
+    params: {
+      limit,
+      offset,
+      ...(projectId ? { project_id: projectId } : {}),
+    },
+  })
 
 export const getReport = (reportId: string) =>
   api.get<TestReport>(`/reports/${reportId}`)

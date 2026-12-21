@@ -27,6 +27,8 @@ import { useNavigate } from 'react-router-dom';
 import { isAxiosError } from 'axios';
 import { listRuns, deleteRun, batchDeleteRuns, generateBatchReport } from '../api/historyApi';
 import { TestRun } from '../types/history';
+import { getLastProject } from './projects/projectHelpers';
+import { runStatusColor, runStatusLabel } from '../constants/stageStatus';
 
 const { Title } = Typography;
 
@@ -72,33 +74,50 @@ const ExecutionHistoryPage: React.FC = () => {
   const [generatingReport, setGeneratingReport] = useState(false);
   // 按所用用例版本过滤（项目版本目录名，如 v1）；空 = 不过滤
   const [caseVersion, setCaseVersion] = useState('');
+  // 默认过滤当前项目（?projectId= 或最近项目），可切换为「全部项目」
+  const [projectId] = useState(
+    () =>
+      new URLSearchParams(window.location.search).get('projectId') ||
+      getLastProject() ||
+      ''
+  );
+  const [allProjects, setAllProjects] = useState(false);
+  const effectiveProjectId = allProjects ? '' : projectId;
 
-  const loadRuns = useCallback(async (p: number, version: string) => {
-    setLoading(true);
-    try {
-      const res = await listRuns(PAGE_SIZE, (p - 1) * PAGE_SIZE, '', version.trim());
-      setRuns(res.data.runs ?? []);
-      setTotal(res.data.total ?? 0);
-    } catch (error: unknown) {
-      if (isAxiosError(error)) {
-        void message.error(
-          error.response?.data?.detail || '获取执行记录失败，请稍后重试'
+  const loadRuns = useCallback(
+    async (p: number, version: string, pid: string) => {
+      setLoading(true);
+      try {
+        const res = await listRuns(
+          PAGE_SIZE,
+          (p - 1) * PAGE_SIZE,
+          pid,
+          version.trim()
         );
-      } else {
-        void message.error('获取执行记录失败，请稍后重试');
+        setRuns(res.data.runs ?? []);
+        setTotal(res.data.total ?? 0);
+      } catch (error: unknown) {
+        if (isAxiosError(error)) {
+          void message.error(
+            error.response?.data?.detail || '获取执行记录失败，请稍后重试'
+          );
+        } else {
+          void message.error('获取执行记录失败，请稍后重试');
+        }
+      } finally {
+        setLoading(false);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+    },
+    []
+  );
 
   useEffect(() => {
-    void loadRuns(page, caseVersion);
-  }, [page, caseVersion, loadRuns]);
+    void loadRuns(page, caseVersion, effectiveProjectId);
+  }, [page, caseVersion, effectiveProjectId, loadRuns]);
 
   const handleRefresh = async () => {
     setSelectedKeys([]);
-    await loadRuns(page, caseVersion);
+    await loadRuns(page, caseVersion, effectiveProjectId);
   };
 
   const handleVersionFilter = (value: string) => {
@@ -130,7 +149,12 @@ const ExecutionHistoryPage: React.FC = () => {
       const pages = Math.max(1, Math.ceil(total / chunk));
       const ids: string[] = [];
       for (let i = 0; i < pages; i += 1) {
-        const res = await listRuns(chunk, i * chunk);
+        const res = await listRuns(
+          chunk,
+          i * chunk,
+          effectiveProjectId,
+          caseVersion.trim()
+        );
         for (const run of res.data.runs ?? []) {
           ids.push(run.run_id);
         }
@@ -159,7 +183,7 @@ const ExecutionHistoryPage: React.FC = () => {
       if (runs.length === 1 && page > 1) {
         setPage(page - 1);
       } else {
-        await loadRuns(page, caseVersion);
+        await loadRuns(page, caseVersion, effectiveProjectId);
       }
     } catch (error: unknown) {
       if (isAxiosError(error)) {
@@ -177,7 +201,7 @@ const ExecutionHistoryPage: React.FC = () => {
       const res = await batchDeleteRuns(selectedKeys);
       void message.success(res.data.message);
       setSelectedKeys([]);
-      await loadRuns(page, caseVersion);
+      await loadRuns(page, caseVersion, effectiveProjectId);
     } catch (error: unknown) {
       if (isAxiosError(error)) {
         void message.error(
@@ -207,18 +231,6 @@ const ExecutionHistoryPage: React.FC = () => {
     } finally {
       setGeneratingReport(false);
     }
-  };
-
-  const statusColorMap: Record<string, string> = {
-    finished: 'green',
-    stopped: 'orange',
-    failed: 'red',
-  };
-
-  const statusTextMap: Record<string, string> = {
-    finished: '已完成',
-    stopped: '已停止',
-    failed: '失败',
   };
 
   const columns = [
@@ -297,9 +309,7 @@ const ExecutionHistoryPage: React.FC = () => {
       key: 'status',
       width: 80,
       render: (status: string) => (
-        <Tag color={statusColorMap[status] || 'default'}>
-          {statusTextMap[status] || status}
-        </Tag>
+        <Tag color={runStatusColor(status)}>{runStatusLabel(status)}</Tag>
       ),
     },
     {
@@ -354,6 +364,21 @@ const ExecutionHistoryPage: React.FC = () => {
             </Title>
           </Space>
           <Space>
+            {projectId && !allProjects && (
+              <Tag color="blue">当前项目</Tag>
+            )}
+            {projectId && (
+              <Checkbox
+                checked={allProjects}
+                onChange={(e) => {
+                  setAllProjects(e.target.checked);
+                  setSelectedKeys([]);
+                  setPage(1);
+                }}
+              >
+                全部项目
+              </Checkbox>
+            )}
             <Input.Search
               allowClear
               placeholder="按用例版本过滤，如 v1"

@@ -39,12 +39,14 @@ from app.api.casegen_routes import (
     _write_text_if_absent,
 )
 from app.api.unit_run_routes import (
+    _assert_case_in_project,
     _build_case_info,
     _clear_case_artifacts,
     _iso,
     _looks_like_case_dir,
     _normalize_scan_root,
     _parse_case_report,
+    _project_test_root,
     _register_root,
     _resolve_case_directory,
     _resolve_existing_dir,
@@ -354,17 +356,20 @@ async def generate_integration_test_scaffold(req: GenerateIntegrationScaffoldReq
 # ============================================================================
 
 class ScanIntegrationTestTreeRequest(BaseModel):
-    directory: str
+    directory: str = ""
+    project_id: str = ""
 
 
 class RunIntegrationTestCaseRequest(BaseModel):
     case_directory: str
     extra_includes: str = ""
     extra_defines: str = ""
+    project_id: str = ""
 
 
 class ClearIntegrationTestCaseRequest(BaseModel):
     case_directory: str
+    project_id: str = ""
 
 
 def _walk_mirror_files(mirror_dir: str) -> list[str]:
@@ -423,8 +428,11 @@ def _scan_integration_root(root: str) -> dict:
 
 @router.post("/scan")
 async def scan_integration_test_tree(req: ScanIntegrationTestTreeRequest):
-    """扫描集成测试目录，返回单个集成测试套件及其产物摘要。"""
-    root = _normalize_scan_root(_resolve_existing_dir(req.directory))
+    """扫描集成测试目录，返回单个集成测试套件及其产物摘要。带 project_id 时使用项目绑定目录。"""
+    if req.project_id:
+        root = _project_test_root(req.project_id, "integration", "集成")
+    else:
+        root = _normalize_scan_root(_resolve_existing_dir(req.directory))
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, _scan_integration_root, root)
 
@@ -432,6 +440,8 @@ async def scan_integration_test_tree(req: ScanIntegrationTestTreeRequest):
 @router.post("/run")
 async def run_integration_test_case(req: RunIntegrationTestCaseRequest):
     """执行用例目录内的 run.sh（build + gtest + coverage）。"""
+    if req.project_id:
+        _assert_case_in_project(req.project_id, "integration", "集成", req.case_directory)
     root, case_path = _resolve_case_directory(req.case_directory, "集成")
     if not os.path.isfile(os.path.join(case_path, "run.sh")):
         raise HTTPException(status_code=400, detail="该用例目录缺少 run.sh，无法运行")
@@ -460,6 +470,8 @@ async def run_integration_test_case(req: RunIntegrationTestCaseRequest):
 @router.post("/clear")
 async def clear_integration_test_case(req: ClearIntegrationTestCaseRequest):
     """清除集成测试用例的构建产物与报告产物（build/ 与 doc/）。"""
+    if req.project_id:
+        _assert_case_in_project(req.project_id, "integration", "集成", req.case_directory)
     root, case_path = _resolve_case_directory(req.case_directory, "集成")
     with _running_lock:
         if case_path in _running_cases:
@@ -473,8 +485,10 @@ async def clear_integration_test_case(req: ClearIntegrationTestCaseRequest):
 
 
 @router.get("/report")
-async def get_integration_test_case_report(case_directory: str):
+async def get_integration_test_case_report(case_directory: str, project_id: str = ""):
     """解析指定用例目录 doc/ 下的 gtest XML 与覆盖率数据。"""
+    if project_id:
+        _assert_case_in_project(project_id, "integration", "集成", case_directory)
     root, case_path = _resolve_case_directory(case_directory, "集成")
     token = _register_root(root)
     loop = asyncio.get_running_loop()

@@ -1,6 +1,5 @@
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import Layout from './components/Layout'
-import Dashboard from './pages/Dashboard'
 import LogViewer from './pages/LogViewer'
 import BoardLogPage from './pages/BoardLogPage'
 import SSHConfigPage from './pages/SSHConfigPage'
@@ -15,24 +14,49 @@ import RunDetailPage from './pages/RunDetailPage'
 import RunComparePage from './pages/RunComparePage'
 import ReportsPage from './pages/ReportsPage'
 import ReportViewPage from './pages/ReportViewPage'
-import CaseGenPage from './pages/casegen/CaseGenPage'
-import TestProjectsPage from './pages/TestProjectsPage'
-import PlatformConfigPage from './pages/PlatformConfigPage'
-import UnitTestGenPage from './pages/casegen/UnitTestGenPage'
 import MergeCasesPage from './pages/casegen/MergeCasesPage'
-import UnitTestRunPage from './pages/unittest/UnitTestRunPage'
-import IntegrationTestGenPage from './pages/casegen/IntegrationTestGenPage'
-import IntegrationTestRunPage from './pages/integrationtest/IntegrationTestRunPage'
-import UnitTestReportPage from './pages/unittest/UnitTestReportPage'
 import UnitTestConfigPage from './pages/unittest/UnitTestConfigPage'
-import AspiceProjectsPage from './pages/aspice/AspiceProjectsPage'
-import AspiceWizardPage from './pages/aspice/AspiceWizardPage'
 import FlowchartPage from './pages/flowchart/FlowchartPage'
 import SeqDiagProjectsPage from './pages/seqdiag/SeqDiagProjectsPage'
 import SeqDiagWorkspacePage from './pages/seqdiag/SeqDiagWorkspacePage'
 import ClassDiagProjectsPage from './pages/classdiag/ClassDiagProjectsPage'
 import ClassDiagWorkspacePage from './pages/classdiag/ClassDiagWorkspacePage'
+import ProjectListPage from './pages/projects/ProjectListPage'
+import ProjectCreatePage from './pages/projects/ProjectCreatePage'
+import ProjectWorkspacePage from './pages/projects/ProjectWorkspacePage'
+import WorkbenchPage from './pages/workbench/WorkbenchPage'
+import PlatformsPage from './pages/PlatformsPage'
+import { useStore } from './stores/useStore'
 import { useWebSocket } from './hooks/useWebSocket'
+
+/** 旧执行路由 → 执行工作台（携带 URL 中的 projectId 查询参数） */
+function WorkbenchRedirect({ to }: { to: string }) {
+  const [params] = useSearchParams()
+  const projectId = params.get('projectId')
+  const version = params.get('version')
+  const query = new URLSearchParams()
+  if (projectId) query.set('projectId', projectId)
+  if (version) query.set('version', version)
+  const qs = query.toString()
+  return <Navigate to={`${to}${qs ? `?${qs}` : ''}`} replace />
+}
+
+/** 旧路由 → 项目工作台阶段（单测 / 集成 / 用例生成等） */
+function ProjectStageRedirect({ stage, tab }: { stage: string; tab?: string }) {
+  const { projectId: paramId } = useParams<{ projectId?: string }>()
+  const projectId = paramId || useStore.getState().projectId
+  if (!projectId) return <Navigate to="/projects" replace />
+  return <Navigate to={`/projects/${projectId}/${stage}${tab ? `?tab=${tab}` : ''}`} replace />
+}
+
+/** /aspice/edit/:projectId → /projects/:projectId/:stage（保留 ?stage=） */
+function AspiceEditRedirect() {
+  const { projectId = '' } = useParams<{ projectId: string }>()
+  const [params] = useSearchParams()
+  const stage = params.get('stage') || 'swe1'
+  const tab = params.get('tab')
+  return <Navigate to={`/projects/${projectId}/${stage}${tab ? `?tab=${tab}` : ''}`} replace />
+}
 
 function App() {
   useWebSocket()
@@ -41,10 +65,22 @@ function App() {
     <BrowserRouter>
       <Layout>
         <Routes>
-          {/* 运行测试模块 */}
-          <Route path="/" element={<Dashboard />} />
+          {/* 项目（P4 统一入口） */}
+          <Route path="/projects" element={<ProjectListPage />} />
+          <Route path="/projects/new" element={<ProjectCreatePage />} />
+          <Route path="/projects/:projectId/:stage?" element={<ProjectWorkspacePage />} />
+          <Route path="/platforms" element={<PlatformsPage />} />
+          <Route path="/platform/profiles" element={<Navigate to="/platforms" replace />} />
+
+          {/* 执行工作台 */}
+          <Route path="/" element={<Navigate to="/workbench/execute" replace />} />
+          <Route path="/workbench" element={<Navigate to="/workbench/execute" replace />} />
+          <Route path="/workbench/execute" element={<WorkbenchPage key="execute" mode="execute" />} />
+          <Route path="/workbench/unit" element={<WorkbenchPage key="unit" mode="unit" />} />
+          <Route path="/workbench/integration" element={<WorkbenchPage key="integration" mode="integration" />} />
+          <Route path="/workbench/logs/board" element={<BoardLogPage />} />
           <Route path="/logs" element={<LogViewer />} />
-          <Route path="/logs/board" element={<BoardLogPage />} />
+          <Route path="/logs/board" element={<Navigate to="/workbench/logs/board" replace />} />
           <Route path="/config/ssh" element={<SSHConfigPage />} />
           <Route path="/config/workspace" element={<WorkspaceConfigPage />} />
           <Route path="/config/ai" element={<AIConfigPage />} />
@@ -52,36 +88,30 @@ function App() {
           <Route path="/config/cleanup" element={<CleanupConfigPage />} />
           <Route path="/tools/push" element={<FilePushPage />} />
           <Route path="/docs/manual" element={<ManualPage />} />
-          {/* 记录报告（已并入软件测试模块，路由不变） */}
+          {/* 记录报告（按项目过滤，入口保留） */}
           <Route path="/records/runs" element={<ExecutionHistoryPage />} />
           <Route path="/records/runs/:runId" element={<RunDetailPage />} />
           <Route path="/records/compare" element={<RunComparePage />} />
           <Route path="/records/reports" element={<ReportsPage />} />
           <Route path="/records/reports/:reportId" element={<ReportViewPage />} />
-          {/* 软件测试模块（用例生成） */}
-          <Route path="/casegen" element={<CaseGenPage />} />
-          {/* 测试项目外壳 */}
-          <Route path="/projects" element={<TestProjectsPage />} />
-          <Route path="/platform/profiles" element={<PlatformConfigPage />} />
           <Route path="/casegen/merge" element={<MergeCasesPage />} />
-          {/* 单元测试模块 */}
-          <Route path="/casegen/unit" element={<UnitTestGenPage />} />
-          <Route path="/unittest/run" element={<UnitTestRunPage />} />
-          <Route path="/unittest/report" element={<UnitTestReportPage />} />
           <Route path="/unittest/config" element={<UnitTestConfigPage />} />
-          {/* 集成测试模块 */}
-          <Route path="/casegen/integration" element={<IntegrationTestGenPage />} />
-          <Route path="/integrationtest/run" element={<IntegrationTestRunPage />} />
-          {/* ASPICE 文档模块 */}
-          <Route path="/aspice/projects" element={<AspiceProjectsPage />} />
-          <Route path="/aspice/new" element={<AspiceWizardPage />} />
-          <Route path="/aspice/edit/:projectId" element={<AspiceWizardPage />} />
-          {/* 函数流程图模块 */}
+
+          {/* 旧路由重定向（P4 §6.6） */}
+          <Route path="/aspice/projects" element={<Navigate to="/projects" replace />} />
+          <Route path="/aspice/new" element={<Navigate to="/projects/new" replace />} />
+          <Route path="/aspice/edit/:projectId" element={<AspiceEditRedirect />} />
+          <Route path="/unittest/run" element={<WorkbenchRedirect to="/workbench/unit" />} />
+          <Route path="/unittest/report" element={<WorkbenchRedirect to="/workbench/unit" />} />
+          <Route path="/casegen/unit" element={<ProjectStageRedirect stage="swe4" />} />
+          <Route path="/integrationtest/run" element={<WorkbenchRedirect to="/workbench/integration" />} />
+          <Route path="/casegen/integration" element={<ProjectStageRedirect stage="swe5" />} />
+          <Route path="/casegen" element={<ProjectStageRedirect stage="swe6" tab="casegen" />} />
+
+          {/* 代码分析 */}
           <Route path="/flowchart" element={<FlowchartPage />} />
-          {/* 函数时序图模块 */}
           <Route path="/seqdiag/projects" element={<SeqDiagProjectsPage />} />
           <Route path="/seqdiag/workspace/:projectId" element={<SeqDiagWorkspacePage />} />
-          {/* 类图分析模块 */}
           <Route path="/classdiag/projects" element={<ClassDiagProjectsPage />} />
           <Route path="/classdiag/workspace/:projectId" element={<ClassDiagWorkspacePage />} />
         </Routes>

@@ -11,7 +11,7 @@ import {
   RobotOutlined, BulbOutlined, FileTextOutlined, CodeOutlined,
   ExperimentOutlined, LoadingOutlined, DownOutlined, QuestionCircleOutlined,
   PictureOutlined, BugOutlined, EditOutlined, SaveOutlined, ReloadOutlined,
-  DesktopOutlined, FileDoneOutlined,
+  DesktopOutlined, FileDoneOutlined, LinkOutlined, DeleteOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import { useNavigate } from 'react-router-dom'
@@ -29,6 +29,8 @@ import TestCaseStepsEditModal from '../components/TestCaseStepsEditModal'
 import TestStepsRewriteDiffModal from '../components/TestStepsRewriteDiffModal'
 import CaseResultLogEditModal from '../components/CaseResultLogEditModal'
 import ExecutionDraftBox from '../components/ExecutionDraftBox'
+import BoardLogPage from './BoardLogPage'
+import CleanupDrawer from '../components/CleanupDrawer'
 import {
   downloadResults,
   getCases,
@@ -54,6 +56,14 @@ import {
   setWorkspace as apiSetWorkspace,
 } from '../api/axios'
 import { uploadProjectExcel, getCurrentProject } from '../api/testProjectApi'
+import {
+  addProjectLinks,
+  deleteProjectLink,
+  listProjectLinks,
+  type ProjectLink,
+} from '../api/projectApi'
+import { getTraceModel } from '../api/aspiceApi'
+import type { TraceModel } from '../api/aspiceApi'
 import type { ManualEvidencePayload, DryRunResponse } from '../api/axios'
 import { generateSelectedCasesReport } from '../api/historyApi'
 import {
@@ -318,7 +328,7 @@ const getCaseResultText = (record: TestCase): string => {
   return parsed.valid ? parsed.aiText : (record.remarks || 'NT')
 }
 
-export default function Dashboard() {
+export default function Dashboard({ skipProjectSync = false }: { skipProjectSync?: boolean } = {}) {
   const navigate = useNavigate()
   const store = useStore()
   const { visibleCaseColumnKeys: visibleColumnKeys, setVisibleCaseColumnKeys: setVisibleColumnKeys } = store
@@ -357,6 +367,13 @@ export default function Dashboard() {
   const [logModalCase, setLogModalCase] = useState<TestCase | null>(null)
   // YUV 出图弹窗（查看板端下载回来的 PNG）
   const [imageModalCase, setImageModalCase] = useState<TestCase | null>(null)
+  // P4 项目关联：SWE.6 用例 ↔ SWE.1~3 节点
+  const [projectCaseLinks, setProjectCaseLinks] = useState<ProjectLink[]>([])
+  const [linkEditorCase, setLinkEditorCase] = useState<TestCase | null>(null)
+  const [linkEditorTargets, setLinkEditorTargets] = useState<string[]>([])
+  const [linkEditorTrace, setLinkEditorTrace] = useState<TraceModel | null>(null)
+  const [linkEditorLoading, setLinkEditorLoading] = useState(false)
+  const [linkSaving, setLinkSaving] = useState(false)
   // 测试类型筛选（空数组表示显示全部类型）
   const [typeFilter, setTypeFilter] = useState<string[]>(initialViewState.typeFilter)
   // 执行状态筛选（已生效值；空数组表示显示全部状态）
@@ -395,6 +412,9 @@ export default function Dashboard() {
   const [savingStatusCaseKey, setSavingStatusCaseKey] = useState('')
   // 执行日志草稿箱
   const [draftBoxOpen, setDraftBoxOpen] = useState(false)
+  // 板端实时日志 / 文件清理抽屉（不离开执行页，保留执行状态）
+  const [boardLogOpen, setBoardLogOpen] = useState(false)
+  const [cleanupOpen, setCleanupOpen] = useState(false)
   const [draftCount, setDraftCount] = useState(() => getAllExecutionDrafts().length)
   const [pendingRestoreDraft, setPendingRestoreDraft] = useState<ExecutionDraft | null>(null)
   const [restoringLogs, setRestoringLogs] = useState(false)
@@ -701,6 +721,8 @@ export default function Dashboard() {
   // 从后端会话恢复项目绑定：快照可能过期（新标签页、清缓存），
   // 以 session 的真实绑定为准，避免打开项目后仍显示「未绑定项目」
   useEffect(() => {
+    // 临时会话模式：不从后端会话恢复项目绑定
+    if (skipProjectSync) return
     let alive = true
     getCurrentProject()
       .then((res) => {
@@ -723,6 +745,86 @@ export default function Dashboard() {
     // 只在挂载时对齐一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // P4：加载当前项目的 SWE.6 用例关联
+  const reloadCaseLinks = useCallback(async (projectId: string) => {
+    if (!projectId) {
+      setProjectCaseLinks([])
+      return
+    }
+    try {
+      const res = await listProjectLinks(projectId, { from_type: 'swe6_case' })
+      setProjectCaseLinks(res.data.links || [])
+    } catch {
+      setProjectCaseLinks([])
+    }
+  }, [])
+
+  useEffect(() => {
+    void reloadCaseLinks(store.projectId)
+  }, [store.projectId, reloadCaseLinks])
+
+  // 用例 ID → 已关联的 SWE 节点
+  const linksByCaseId: Record<string, ProjectLink[]> = {}
+  for (const link of projectCaseLinks) {
+    if (link.from_type === 'swe6_case' && link.from_id) {
+      (linksByCaseId[link.from_id] = linksByCaseId[link.from_id] || []).push(link)
+    }
+  }
+
+  /** 打开关联编辑器：读取当前用例的关联与 SWE.1~3 节点候选 */
+  const openLinkEditor = async (record: TestCase) => {
+    setLinkEditorCase(record)
+    const existing = (linksByCaseId[record.case_id] || []).map(
+      (l) => `${l.to_type}:${l.to_id}`,
+    )
+    setLinkEditorTargets(Array.from(new Set(existing)))
+    setLinkEditorTrace(null)
+    if (!store.projectId) return
+    setLinkEditorLoading(true)
+    try {
+      const res = await getTraceModel(store.projectId)
+      setLinkEditorTrace(res.data)
+    } catch {
+      setLinkEditorTrace(null)
+    } finally {
+      setLinkEditorLoading(false)
+    }
+  }
+
+  /** 保存关联编辑器：只提交新增和删除的差异 */
+  const saveLinkEditor = async () => {
+    if (!linkEditorCase || !store.projectId) return
+    setLinkSaving(true)
+    try {
+      const current = (linksByCaseId[linkEditorCase.case_id] || [])
+      const currentKeys = new Set(current.map((l) => `${l.to_type}:${l.to_id}`))
+      const targetKeys = new Set(linkEditorTargets)
+      const toAdd = linkEditorTargets
+        .filter((key) => !currentKeys.has(key))
+        .map((key) => {
+          const idx = key.indexOf(':')
+          return {
+            from_type: 'swe6_case',
+            from_id: linkEditorCase.case_id,
+            case_version: store.caseVersion || '',
+            to_type: key.slice(0, idx),
+            to_id: key.slice(idx + 1),
+            relation: 'tests',
+          }
+        })
+      const toDelete = current.filter((l) => !targetKeys.has(`${l.to_type}:${l.to_id}`))
+      if (toAdd.length > 0) await addProjectLinks(store.projectId, toAdd)
+      await Promise.all(toDelete.map((l) => deleteProjectLink(store.projectId, l.id)))
+      await reloadCaseLinks(store.projectId)
+      message.success('已保存关联')
+      setLinkEditorCase(null)
+    } catch {
+      message.error('保存关联失败')
+    } finally {
+      setLinkSaving(false)
+    }
+  }
 
   useEffect(() => {
     const handler = () => setDraftCount(getAllExecutionDrafts().length)
@@ -1796,6 +1898,43 @@ export default function Dashboard() {
         )
       },
     },
+    {
+      title: '关联',
+      key: 'links',
+      width: 140,
+      render: (_: unknown, record: TestCase) => {
+        if (!store.projectId) return <Text type="secondary">-</Text>
+        const caseLinks = linksByCaseId[record.case_id] || []
+        return (
+          <Space size={2} wrap>
+            {caseLinks.slice(0, 2).map((link) => (
+              <Tag
+                key={link.id}
+                color={link.to_type === 'swe1_req' ? 'blue' : link.to_type === 'swe2_arch' ? 'cyan' : 'purple'}
+                style={{ marginInlineEnd: 0, maxWidth: 96, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                title={`${link.to_type}:${link.to_id}`}
+              >
+                {link.to_id}
+              </Tag>
+            ))}
+            {caseLinks.length > 2 ? (
+              <Tag style={{ marginInlineEnd: 0 }}>+{caseLinks.length - 2}</Tag>
+            ) : null}
+            <Tooltip title="编辑 SWE 节点关联">
+              <span style={{ display: 'inline-flex', flexShrink: 0 }}>
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<LinkOutlined />}
+                  onClick={() => void openLinkEditor(record)}
+                  style={{ padding: '0 2px', color: '#2f54eb' }}
+                />
+              </span>
+            </Tooltip>
+          </Space>
+        )
+      },
+    },
   ]
 
   const optionalColumns = columns.filter(column => optionalCaseColumnKeys.includes(String(column.key)))
@@ -1951,11 +2090,16 @@ export default function Dashboard() {
             </Badge>
             <Badge dot={store.isRunning} status="processing" offset={[-2, 2]}>
               <Tooltip title="执行期间多终端并列实时显示板端日志，执行完成后可回看">
-                <Button icon={<DesktopOutlined />} onClick={() => navigate('/logs/board')}>
+                <Button icon={<DesktopOutlined />} onClick={() => setBoardLogOpen(true)}>
                   板端日志
                 </Button>
               </Tooltip>
             </Badge>
+            <Tooltip title="查看存储占用并立即清理上传文件">
+              <Button icon={<DeleteOutlined />} onClick={() => setCleanupOpen(true)}>
+                文件清理
+              </Button>
+            </Tooltip>
             <Button
               type="primary"
               icon={<PlayCircleOutlined />}
@@ -2131,7 +2275,7 @@ export default function Dashboard() {
                 <Button
                   type="link"
                   size="small"
-                  onClick={() => navigate('/logs/board')}
+                  onClick={() => setBoardLogOpen(true)}
                   style={{ padding: 0 }}
                 >
                   板端实时日志 →
@@ -2692,6 +2836,28 @@ export default function Dashboard() {
         </Space>
       </Modal>
 
+      {/* ===== 板端实时日志抽屉（不离开执行页） ===== */}
+      <Drawer
+        title="板端实时日志"
+        placement="right"
+        width="80%"
+        open={boardLogOpen}
+        onClose={() => setBoardLogOpen(false)}
+        styles={{ body: { padding: 12 } }}
+      >
+        <BoardLogPage embedded />
+      </Drawer>
+
+      {/* ===== 文件清理快捷抽屉 ===== */}
+      <CleanupDrawer
+        open={cleanupOpen}
+        onClose={() => setCleanupOpen(false)}
+        onOpenSettings={() => {
+          setCleanupOpen(false)
+          navigate('/config/cleanup')
+        }}
+      />
+
       {/* ===== 执行日志草稿箱 ===== */}
       <Drawer
         title="执行日志草稿箱"
@@ -2760,6 +2926,62 @@ export default function Dashboard() {
               若重新上传的用例文件与草稿中的用例编号一致，日志会同时写回后端会话；
               恢复后即可在「实际结果」栏查看日志，或在草稿箱中导出日志文本。
             </Text>
+          </Space>
+        )}
+      </Modal>
+
+      {/* ===== 关联编辑器（P4） ===== */}
+      <Modal
+        title={linkEditorCase ? `关联 SWE 节点 - ${linkEditorCase.case_id}` : '关联 SWE 节点'}
+        open={!!linkEditorCase}
+        onCancel={() => {
+          if (!linkSaving) setLinkEditorCase(null)
+        }}
+        onOk={() => void saveLinkEditor()}
+        confirmLoading={linkSaving}
+        okText="保存"
+        cancelText="取消"
+        width={640}
+      >
+        {!store.projectId ? (
+          <Alert type="info" showIcon message="请先绑定项目后再维护用例关联" />
+        ) : (
+          <Space direction="vertical" style={{ width: '100%' }}>
+            <Text type="secondary">
+              选择该用例对应的需求 / 架构 / 详设节点（可多选，也可留空）。这些关联用于项目追溯覆盖统计。
+            </Text>
+            <Select
+              mode="multiple"
+              showSearch
+              allowClear
+              loading={linkEditorLoading}
+              style={{ width: '100%' }}
+              placeholder="搜索并选择 SWE.1 需求 / SWE.2 架构 / SWE.3 详设节点"
+              value={linkEditorTargets}
+              onChange={setLinkEditorTargets}
+              optionFilterProp="label"
+              options={[
+                ...(linkEditorTrace?.requirements || []).map((r) => ({
+                  value: `swe1_req:${r.id}`,
+                  label: `[需求] ${r.id} ${r.title || r.text || ''}`.slice(0, 120),
+                })),
+                ...(linkEditorTrace?.arch || []).map((a) => ({
+                  value: `swe2_arch:${a.id}`,
+                  label: `[架构] ${a.id} ${a.component || a.component_id || ''}`,
+                })),
+                ...(linkEditorTrace?.details || []).map((d) => ({
+                  value: `swe3_detail:${d.id}`,
+                  label: `[详设] ${d.id} ${d.name || ''}`,
+                })),
+              ]}
+            />
+            {linkEditorTrace && !linkEditorTrace.ready && linkEditorTrace.missing?.length > 0 ? (
+              <Alert
+                type="warning"
+                showIcon
+                message={`上游尚未就绪：${linkEditorTrace.missing.join('、')}`}
+              />
+            ) : null}
           </Space>
         )}
       </Modal>

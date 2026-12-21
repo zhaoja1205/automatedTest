@@ -675,7 +675,7 @@ export interface Swe3ScannedFunction {
   // 推送 G 新增：diff/豁免/AI 状态
   diff_status?: 'added' | 'modified' | 'unchanged' | 'unchanged_sdk'
   exempt_from_ai?: boolean
-  ai_status?: 'pending' | 'ok' | 'failed' | 'exception'
+  ai_status?: 'pending' | 'ok' | 'failed' | 'exception' | 'skipped_complex'
   ai_retry_count?: number
   ai_last_error?: string
   ai_exception_note?: string
@@ -741,4 +741,23 @@ export interface Swe3PushDData {
   module_code_sources: Swe3ModuleCodeSource[]
   scan_indices: Swe3ScanIndex[]
   focus_functions: Swe3FocusFunctions[]
+}
+
+/** 工程代码下游配置/扫描/关注函数计数 */
+export interface EngineeringDownstreamCounts {
+  module_code_sources: number
+  scan_indices: number
+  focus_functions: number
+}
+
+/** GET /engineering/state —— 以磁盘为事实源的共享工程代码状态 */
+export interface EngineeringState {
+  uploaded: boolean
+  meta: Swe3EngineeringUpload | null
+  downstream: EngineeringDownstreamCounts
+  scan_ready: boolean
+  needs_repair: boolean
+  upload_state: 'idle' | 'uploading'
+  /** 轻量扫描索引（回填 store 用，可能不含完整 files） */
+  scan_indices?: Swe3ScanIndex[]
 }

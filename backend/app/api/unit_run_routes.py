@@ -853,6 +853,34 @@ def _parse_case_report(case_path: str, root: str, token: str) -> dict:
 # ---------------------------------------------------------------------------
 # 脚本执行
 # ---------------------------------------------------------------------------
+def _project_test_root(project_id: str, key: str, label: str) -> str:
+    """读取统一项目绑定的测试目录（P2）；项目不存在 404，未绑定/目录不存在 400。"""
+    from app.core import creator_store, project_schema
+
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail=f"项目不存在: {project_id}")
+    binding = project_schema.normalize_binding(project.get(key))
+    root = binding["test_root"]
+    if not binding["enabled"] or not root:
+        raise HTTPException(status_code=400, detail=f"项目未绑定{label}测试目录")
+    if not os.path.isdir(root):
+        raise HTTPException(status_code=400, detail=f"项目绑定的{label}测试目录不存在: {root}")
+    return _normalize_scan_root(_resolve_existing_dir(root, f"{label}测试目录"))
+
+
+def _assert_case_in_project(project_id: str, key: str, label: str, case_directory: str) -> str:
+    """校验用例目录位于项目绑定的测试目录内，返回规范化后的用例目录。"""
+    root = _project_test_root(project_id, key, label)
+    case_path = _resolve_existing_dir(case_directory, "用例目录")
+    if not _is_under(root, case_path):
+        raise HTTPException(
+            status_code=400,
+            detail=f"用例目录不在项目绑定的{label}测试目录内",
+        )
+    return case_path
+
+
 def _resolve_case_directory(raw: str, kind_label: str = "单元") -> tuple[str, str]:
     """解析用例目录，并校验其位于已扫描登记的测试目录根下。
 
@@ -990,28 +1018,35 @@ def _clear_case_artifacts(case_path: str) -> dict:
 # 请求模型与路由
 # ---------------------------------------------------------------------------
 class ScanUnitTestTreeRequest(BaseModel):
-    directory: str
+    directory: str = ""
+    project_id: str = ""
 
 
 class RunUnitTestCaseRequest(BaseModel):
     case_directory: str
     extra_includes: str = ""
     extra_defines: str = ""
+    project_id: str = ""
 
 
 class ClearUnitTestCaseRequest(BaseModel):
     case_directory: str
+    project_id: str = ""
 
 
 class UnitArtifactTextRequest(BaseModel):
     case_directory: str
     name: str
+    project_id: str = ""
 
 
 @router.post("/scan")
 async def scan_unit_test_tree(req: ScanUnitTestTreeRequest):
-    """扫描测试目录，识别 Module 分层与用例。"""
-    root = _normalize_scan_root(_resolve_existing_dir(req.directory))
+    """扫描测试目录，识别 Module 分层与用例。带 project_id 时使用项目绑定目录。"""
+    if req.project_id:
+        root = _project_test_root(req.project_id, "unit", "单元")
+    else:
+        root = _normalize_scan_root(_resolve_existing_dir(req.directory))
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(None, _scan_test_root, root)
 
@@ -1019,6 +1054,8 @@ async def scan_unit_test_tree(req: ScanUnitTestTreeRequest):
 @router.post("/run")
 async def run_unit_test_case(req: RunUnitTestCaseRequest):
     """执行用例目录内的 run.sh（build + gtest + coverage），并返回解析后的报告。"""
+    if req.project_id:
+        _assert_case_in_project(req.project_id, "unit", "单元", req.case_directory)
     root, case_path = _resolve_case_directory(req.case_directory)
     if not os.path.isfile(os.path.join(case_path, "run.sh")):
         raise HTTPException(
@@ -1050,6 +1087,8 @@ async def run_unit_test_case(req: RunUnitTestCaseRequest):
 @router.post("/clear")
 async def clear_unit_test_case(req: ClearUnitTestCaseRequest):
     """清除用例的构建产物与报告产物（build/ 与 doc/）。"""
+    if req.project_id:
+        _assert_case_in_project(req.project_id, "unit", "单元", req.case_directory)
     root, case_path = _resolve_case_directory(req.case_directory)
     with _running_lock:
         if case_path in _running_cases:
@@ -1063,8 +1102,10 @@ async def clear_unit_test_case(req: ClearUnitTestCaseRequest):
 
 
 @router.get("/report")
-async def get_unit_test_case_report(case_directory: str):
+async def get_unit_test_case_report(case_directory: str, project_id: str = ""):
     """解析指定用例目录 doc/ 下的 gtest XML、覆盖率与未覆盖报告。"""
+    if project_id:
+        _assert_case_in_project(project_id, "unit", "单元", case_directory)
     root, case_path = _resolve_case_directory(case_directory)
     token = _register_root(root)
     loop = asyncio.get_running_loop()
@@ -1075,6 +1116,8 @@ async def get_unit_test_case_report(case_directory: str):
 @router.post("/artifact-text")
 async def get_unit_test_artifact_text(req: UnitArtifactTextRequest):
     """读取 doc/ 下单个产物文件内容（用于日志 / XML / Markdown 在线预览）。"""
+    if req.project_id:
+        _assert_case_in_project(req.project_id, "unit", "单元", req.case_directory)
     _root, case_path = _resolve_case_directory(req.case_directory)
     name = (req.name or "").strip()
     if not name or "/" in name or "\\" in name or name in (".", ".."):

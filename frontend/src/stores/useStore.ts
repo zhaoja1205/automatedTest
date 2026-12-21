@@ -13,7 +13,7 @@ import type {
 } from '../types'
 
 export const optionalCaseColumnKeys = [
-  'case_id', 'description', 'test_type', 'priority', 'status', 'duration_seconds',
+  'case_id', 'description', 'test_type', 'priority', 'status', 'links', 'duration_seconds',
   'prerequisites', 'test_steps', 'expected_result', 'actual_result',
 ]
 
@@ -21,8 +21,9 @@ export const optionalCaseColumnKeys = [
 const VISIBLE_COLUMNS_STORAGE_KEY = 'automatedTest.visibleCaseColumnKeys'
 /** 配置版本：新增列时升级，旧配置第一次读取会补齐新列（之后仍可手动隐藏） */
 const VISIBLE_COLUMNS_VERSION_KEY = 'automatedTest.visibleCaseColumnKeys.version'
-const VISIBLE_COLUMNS_VERSION = 2
+const VISIBLE_COLUMNS_VERSION = 3
 const COLUMNS_ADDED_IN_VERSION_2 = ['duration_seconds']
+const COLUMNS_ADDED_IN_VERSION_3 = ['links']
 
 /** 保存显示列配置到浏览器（失败不影响页面使用） */
 const saveVisibleColumnKeys = (keys: string[]) => {
@@ -52,9 +53,11 @@ const loadVisibleColumnKeys = (): string[] => {
     // 新字段；用户之后手动隐藏时会随版本号一起保存，不会每次刷新都被加回来。
     const version = Number(localStorage.getItem(VISIBLE_COLUMNS_VERSION_KEY) || 0)
     if (version < VISIBLE_COLUMNS_VERSION) {
+      const added = version < 2 ? COLUMNS_ADDED_IN_VERSION_2 : []
       const migrated = [
         ...stored,
-        ...COLUMNS_ADDED_IN_VERSION_2.filter((key) => !stored.includes(key)),
+        ...added.filter((key) => !stored.includes(key)),
+        ...COLUMNS_ADDED_IN_VERSION_3.filter((key) => !stored.includes(key) && !added.includes(key)),
       ]
       saveVisibleColumnKeys(migrated)
       return migrated

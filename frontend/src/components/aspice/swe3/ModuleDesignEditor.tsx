@@ -411,7 +411,11 @@ export default function ModuleDesignEditor({ modules, onChange, hasCameraSecurit
   }
 
   const updateModule = (componentId: string, patch: Partial<Swe3Module>) => {
-    const updated = modules.map((m) => m.component_id === componentId ? { ...m, ...patch } : m)
+    // 用 ref 读最新 modules：批量 AI 补齐时多个异步回调会连续调用 updateModule，
+    // 若依赖闭包里的旧 modules，后一次会把前一次写入的 intro 覆盖回空。
+    const updated = latestModulesRef.current.map((m) =>
+      m.component_id === componentId ? { ...m, ...patch } : m)
+    latestModulesRef.current = updated
     onChange(updated)
   }
 
@@ -581,13 +585,28 @@ function ModulePanel({ module: mod, onChange }: ModulePanelProps) {
     })
   }
 
-  const updateClass = (idx: number, field: keyof Swe3Class, value: any) => {
-    const updated = [...classes]
-    updated[idx] = { ...updated[idx], [field]: value }
+  // 批量 AI 补齐函数介绍时，循环里的异步回调持有的是首次渲染的闭包；
+  // 必须从 ref 读最新 classes/functions，否则后一个结果会用旧数组覆盖掉前一个 intro。
+  const classesRef = useRef<Swe3Class[]>(classes)
+  const functionsRef = useRef<Swe3Function[]>(functions)
+  classesRef.current = classes
+  functionsRef.current = functions
+  const commitClasses = (updated: Swe3Class[]) => {
+    classesRef.current = updated
     onChange({ classes: updated })
   }
+  const commitFunctions = (updated: Swe3Function[]) => {
+    functionsRef.current = updated
+    onChange({ functions: updated })
+  }
 
-  const deleteClass = (idx: number) => onChange({ classes: classes.filter((_, i) => i !== idx) })
+  const updateClass = (idx: number, field: keyof Swe3Class, value: any) => {
+    const updated = [...classesRef.current]
+    updated[idx] = { ...updated[idx], [field]: value }
+    commitClasses(updated)
+  }
+
+  const deleteClass = (idx: number) => commitClasses(classesRef.current.filter((_, i) => i !== idx))
 
   const addFunction = (inClass: Swe3Class | null, inClassIdx: number) => {
     const newFunc: Swe3Function = {
@@ -596,34 +615,34 @@ function ModulePanel({ module: mod, onChange }: ModulePanelProps) {
       parameters: [], returns: [], flowchart_plantuml: '',
     }
     if (inClass) {
-      const updated = [...classes]
+      const updated = [...classesRef.current]
       updated[inClassIdx] = {
         ...updated[inClassIdx],
         functions: [...(updated[inClassIdx].functions || []), newFunc],
       }
-      onChange({ classes: updated })
+      commitClasses(updated)
     } else {
-      onChange({ functions: [...functions, newFunc] })
+      commitFunctions([...functionsRef.current, newFunc])
     }
   }
 
   const updateIndependentFunction = (idx: number, field: keyof Swe3Function, value: any) => {
-    const updated = [...functions]
+    const updated = [...functionsRef.current]
     updated[idx] = { ...updated[idx], [field]: value }
-    onChange({ functions: updated })
+    commitFunctions(updated)
   }
 
   const deleteIndependentFunction = (idx: number) =>
-    onChange({ functions: functions.filter((_, i) => i !== idx) })
+    commitFunctions(functionsRef.current.filter((_, i) => i !== idx))
 
   const updateInClassFunction = (
     cIdx: number, fIdx: number, field: keyof Swe3Function, value: any,
   ) => {
-    const updated = [...classes]
+    const updated = [...classesRef.current]
     const fs = [...(updated[cIdx].functions || [])]
     fs[fIdx] = { ...fs[fIdx], [field]: value }
     updated[cIdx] = { ...updated[cIdx], functions: fs }
-    onChange({ classes: updated })
+    commitClasses(updated)
   }
 
   /**

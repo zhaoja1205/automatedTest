@@ -164,6 +164,9 @@ async def save_aspice_project(project_id: str, req: SaveAspiceRequest):
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
     aspice = project.get("aspice") or creator_store._default_aspice()
+    project["aspice"] = aspice
+    # 保存前先按磁盘对齐 push_d（客户端旧快照永远不参与 push_d 合并）
+    _heal_engineering(project_id, _get_push_d(project))
     update = req.model_dump(exclude_none=True)
     if "project_code" in update:
         aspice["project_code"] = update["project_code"]
@@ -172,7 +175,17 @@ async def save_aspice_project(project_id: str, req: SaveAspiceRequest):
     if "swe2" in update:
         aspice["swe2"] = {**aspice.get("swe2", {}), **update["swe2"]}
     if "swe3" in update:
-        aspice["swe3"] = {**aspice.get("swe3", {}), **update["swe3"]}
+        server_swe3 = aspice.get("swe3") or {}
+        incoming_swe3 = dict(update["swe3"])
+        # push_d 由工程/扫描专用接口维护，整包保存不得用客户端旧快照覆盖
+        incoming_swe3.pop("push_d", None)
+        merged_swe3 = {**server_swe3, **incoming_swe3}
+        if isinstance(server_swe3.get("push_d"), dict):
+            merged_swe3["push_d"] = server_swe3["push_d"]
+        else:
+            from app.core import arch_sections_swe3
+            merged_swe3["push_d"] = arch_sections_swe3.default_push_d()
+        aspice["swe3"] = merged_swe3
     project["aspice"] = aspice
     creator_store.save_project(project)
     return {"message": "已保存"}
@@ -269,12 +282,16 @@ async def save_swe3(project_id: str, req: SaveSwe3Request):
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
     aspice = project.get("aspice") or creator_store._default_aspice()
+    project["aspice"] = aspice
+    _heal_engineering(project_id, _get_push_d(project))
     swe3 = aspice.get("swe3") or {}
     update = req.model_dump(exclude_none=True)
 
     # project_code 单独同步到 aspice 顶层（与 SWE.1/SWE.2 一致）
     if "project_code" in update:
         aspice["project_code"] = update.pop("project_code")
+    # push_d 只允许通过工程/扫描专用接口修改，忽略整包里的旧快照
+    update.pop("push_d", None)
 
     for k, v in update.items():
         swe3[k] = v
@@ -1539,18 +1556,95 @@ def _get_push_d(project: dict) -> dict:
 def _heal_engineering(project_id: str, push_d: dict) -> bool:
     """SWE.2/SWE.3 共享 engineering_src/。
 
-    如果 push_d.engineering 为 None 但磁盘上已存在 engineering_meta.json（例如
-    另一标签页刚上传完、或项目 JSON 被清掉但工程未清掉、或 tree_finish 之后 push_d
-    没被成功回写），就把 meta 读回来贴到 push_d，避免"SWE.2 显示 445 文件 / SWE.3
-    说未上传"这种跨标签页状态漂移。返回是否做了补齐。
+    1. push_d.engineering 为空但磁盘上有 engineering_meta.json → 从磁盘补齐；
+    2. scan_cache/*.json 存在但 push_d.scan_indices 缺失/缺项 → 从缓存重建轻量索引。
+
+    已有 engineering 时不覆盖（避免覆盖真实 meta）；返回是否有改动。
     """
-    if push_d.get("engineering"):
-        return False
-    meta = engineering_store.read_meta(project_id)
-    if not meta:
-        return False
-    push_d["engineering"] = meta
-    return True
+    changed = False
+    if not push_d.get("engineering"):
+        meta = engineering_store.read_meta(project_id)
+        if meta:
+            push_d["engineering"] = meta
+            changed = True
+    if not push_d.get("engineering"):
+        return changed
+
+    caches = engineering_store.list_scan_caches(project_id)
+    if not caches:
+        return changed
+    existing = [it for it in (push_d.get("scan_indices") or []) if isinstance(it, dict)]
+    existing_cids = {str(it.get("component_id") or "") for it in existing}
+    rebuilt = list(existing)
+    added = False
+    for cid in sorted(caches):
+        if cid and cid not in existing_cids:
+            rebuilt.append(engineering_store.scan_index_from_cache(cid, caches[cid]))
+            added = True
+    if added:
+        push_d["scan_indices"] = rebuilt
+        changed = True
+    return changed
+
+
+def _engineering_downstream(push_d: dict) -> dict:
+    """下游配置/扫描/关注函数计数。"""
+    srcs = push_d.get("module_code_sources") or []
+    configured = sum(1 for s in srcs if isinstance(s, dict) and s.get("path_patterns"))
+    indices = push_d.get("scan_indices") or []
+    focus_count = 0
+    for ff in push_d.get("focus_functions") or []:
+        if not isinstance(ff, dict):
+            continue
+        keys = {str(k) for k in (ff.get("focused_keys") or []) if k}
+        for m in ff.get("manual_additions") or []:
+            if isinstance(m, dict):
+                key = m.get("key") or m.get("name")
+                if key:
+                    keys.add(str(key))
+            elif m:
+                keys.add(str(m))
+        focus_count += len(keys)
+    return {
+        "module_code_sources": configured,
+        "scan_indices": len(indices),
+        "focus_functions": focus_count,
+    }
+
+
+def _build_engineering_state(project_id: str, project: dict) -> dict:
+    """以磁盘为准构造工程代码状态（不修改 project）。"""
+    push_d = _get_push_d(project)
+    disk_meta = engineering_store.read_meta(project_id)
+    push_meta = push_d.get("engineering") if isinstance(push_d.get("engineering"), dict) else None
+    uploading = engineering_store.is_tree_uploading(project_id)
+
+    meta_mismatch = False
+    if bool(disk_meta) != bool(push_meta):
+        meta_mismatch = True
+    elif disk_meta and push_meta:
+        for k in ("zip_name", "uploaded_at", "total_files", "total_bytes"):
+            if disk_meta.get(k) != push_meta.get(k):
+                meta_mismatch = True
+                break
+
+    caches = engineering_store.list_scan_caches(project_id)
+    indices = [it for it in (push_d.get("scan_indices") or []) if isinstance(it, dict)]
+    index_cids = {str(it.get("component_id") or "") for it in indices}
+    cache_cids = set(caches)
+    # 磁盘 cache 与 project.json 轻量索引不一致（任一方多出 cid）即需修复
+    index_mismatch = bool(cache_cids != index_cids)
+
+    downstream = _engineering_downstream(push_d)
+    return {
+        "uploaded": bool(disk_meta),
+        "meta": disk_meta,
+        "downstream": downstream,
+        "scan_ready": bool(disk_meta and len(indices) > 0),
+        "needs_repair": bool(meta_mismatch or index_mismatch),
+        "upload_state": "uploading" if uploading else "idle",
+        "scan_indices": indices,
+    }
 
 
 def _upsert_by_component(items: list[dict], item: dict) -> list[dict]:
@@ -1738,7 +1832,7 @@ async def _auto_augment_focus_functions(project_id: str, project: dict) -> dict:
                         continue
                     body_lines = int(fn.get("body_lines") or 0)
                     if not fn.get("ai_flowchart"):
-                        if body_lines > _AUTO_AUGMENT_FLOW_BODY_LIMIT:
+                        if _AUTO_AUGMENT_FLOW_BODY_LIMIT > 0 and body_lines > _AUTO_AUGMENT_FLOW_BODY_LIMIT:
                             fn["ai_status"] = "skipped_complex"
                             fn["ai_last_error"] = (
                                 f"函数体 {body_lines} 行超过 {_AUTO_AUGMENT_FLOW_BODY_LIMIT} "
@@ -1859,31 +1953,86 @@ async def swe3_upload_engineering(
 
     push_d = _get_push_d(project)
     push_d["engineering"] = meta
+    # 源码已替换，旧扫描索引失效；保留模块 glob 规则，仅清零统计
+    push_d["scan_indices"] = []
+    for src in push_d.get("module_code_sources", []):
+        src["scan_hit_count"] = 0
+        src["last_scanned_at"] = None
     creator_store.save_project(project)
-    return meta
+    return {**meta, "upload_state": "idle"}
+
+
+# ---- 工程代码状态（磁盘为单一事实源）----
+
+@router.get("/projects/{project_id}/engineering/state")
+async def get_engineering_state(project_id: str):
+    """SWE.2/SWE.3 共享工程代码状态：以磁盘 meta / scan_cache 为准。"""
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    return _build_engineering_state(project_id, project)
+
+
+@router.post("/projects/{project_id}/engineering/repair")
+async def repair_engineering_state(project_id: str):
+    """强制对齐 project.json 中的工程引用与磁盘 meta / scan_cache。"""
+    project = creator_store.get_project(project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail="项目不存在")
+    push_d = _get_push_d(project)
+    # 1) 旧项目：scan_indices 内嵌完整 files 但缺 cache 文件 → 先落 cache
+    for it in push_d.get("scan_indices") or []:
+        if not isinstance(it, dict):
+            continue
+        cid = str(it.get("component_id") or "")
+        if cid and "files" in it and not os.path.isfile(
+            engineering_store.scan_cache_path(project_id, cid)
+        ):
+            engineering_store.write_scan_cache(project_id, cid, it)
+    # 2) engineering 以磁盘 meta 为准
+    push_d["engineering"] = engineering_store.read_meta(project_id)
+    # 3) scan_indices 以磁盘 scan_cache 为准重建
+    caches = engineering_store.list_scan_caches(project_id)
+    rebuilt = [
+        engineering_store.scan_index_from_cache(cid, caches[cid])
+        for cid in sorted(caches)
+    ]
+    push_d["scan_indices"] = rebuilt
+    by_cid = {it["component_id"]: it for it in rebuilt}
+    for src in push_d.get("module_code_sources") or []:
+        if not isinstance(src, dict):
+            continue
+        idx = by_cid.get(str(src.get("component_id") or ""))
+        if idx:
+            src["last_scanned_at"] = idx.get("scanned_at")
+            src["scan_hit_count"] = (idx.get("stats") or {}).get("total_files", 0)
+        else:
+            src["last_scanned_at"] = None
+            src["scan_hit_count"] = 0
+    creator_store.save_project(project)
+    return {**_build_engineering_state(project_id, project), "repaired": True}
 
 
 # ---- 7D-1b 浏览器直传工程树（推送 G R2，方案 B）----
 #
 # zip 替代路径：前端用 File System Access API 选目录 → 分片 POST 过来。
 # 用户本机零安装：showDirectoryPicker 是浏览器 Web 标准。
-# 和 7D-1 zip 上传是**互斥**的：调 tree_start 会清掉旧 engineering_src/。
+# 直传只写暂存目录 engineering_staging/，finish 时原子替换 engineering_src/，
+# 中途 abort/失败不会破坏上一次成功上传的工程。
 
 @router.post("/projects/{project_id}/swe3/engineering/tree/start")
 async def swe3_engineering_tree_start(project_id: str):
-    """开始一次浏览器直传：清空旧工程目录。"""
+    """开始一次浏览器直传：只准备暂存目录，旧工程与 push_d 保持不变。"""
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
     engineering_store.tree_start(project_id)
     push_d = _get_push_d(project)
-    push_d["engineering"] = None
-    push_d["scan_indices"] = []
-    for src in push_d.get("module_code_sources", []):
-        src["scan_hit_count"] = 0
-        src["last_scanned_at"] = None
-    creator_store.save_project(project)
-    return {"message": "已清空工程目录，准备接收直传"}
+    return {
+        "message": "已准备暂存目录，开始接收直传",
+        "upload_state": "uploading",
+        "engineering": push_d.get("engineering"),
+    }
 
 
 @router.post("/projects/{project_id}/swe3/engineering/tree/chunk")
@@ -1943,21 +2092,23 @@ async def swe3_engineering_tree_finish(
         raise HTTPException(status_code=400, detail=str(e))
     push_d = _get_push_d(project)
     push_d["engineering"] = meta
+    # 源码已替换，旧扫描索引失效；保留模块 glob 规则，仅清零统计
+    push_d["scan_indices"] = []
+    for src in push_d.get("module_code_sources", []):
+        src["scan_hit_count"] = 0
+        src["last_scanned_at"] = None
     creator_store.save_project(project)
-    return meta
+    return {**meta, "upload_state": "idle"}
 
 
 @router.post("/projects/{project_id}/swe3/engineering/tree/abort")
 async def swe3_engineering_tree_abort(project_id: str):
-    """中途取消：清半包，回到"未上传"状态。"""
+    """中途取消：只删暂存目录，旧工程与 push_d 保持不变。"""
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    engineering_store.clear_engineering(project_id)
-    push_d = _get_push_d(project)
-    push_d["engineering"] = None
-    creator_store.save_project(project)
-    return {"message": "已取消直传并清理"}
+    engineering_store.tree_abort(project_id)
+    return {"message": "已取消直传并清理暂存目录", "upload_state": "idle"}
 
 
 # ---- 7D-2 清空工程 ----
@@ -2017,8 +2168,8 @@ async def swe3_common_defs_files(project_id: str, keyword: str = "",
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
     push_d = _get_push_d(project)
-    if not push_d.get("engineering"):
-        _heal_engineering(project_id, push_d)
+    if _heal_engineering(project_id, push_d):
+        creator_store.save_project(project)
     files = cs.list_candidate_files(project_id, keyword=keyword, limit=limit)
     return {"total": len(files), "files": files}
 
@@ -2520,7 +2671,7 @@ async def swe3_ai_augment_one_retry(project_id: str, req: AugmentOneRetryRequest
     # 2) 流程图（带 retry；阈值 0 = 不限函数体行数，全部生成）
     body_lines = int(fn.get("body_lines") or 0)
     SKIP_FLOW_IF_LINES_OVER = _AUTO_AUGMENT_FLOW_BODY_LIMIT
-    if body_lines > SKIP_FLOW_IF_LINES_OVER:
+    if SKIP_FLOW_IF_LINES_OVER > 0 and body_lines > SKIP_FLOW_IF_LINES_OVER:
         fn["ai_status"] = "skipped_complex"
         fn["ai_retry_count"] = 0
         fn["ai_last_error"] = f"函数体 {body_lines} 行超过 {SKIP_FLOW_IF_LINES_OVER} 行阈值；AI 流程图跳过，请手工绘制"
@@ -2586,7 +2737,8 @@ async def trace_matrix(project_id: str, fmt: str = Query("json", pattern="^(json
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    model = trace_uml.build_trace_model(project)
+    from app.core import link_store
+    model = trace_uml.build_trace_model(project, links=link_store.list_links(project_id))
     matrix = trace_uml.build_coverage_matrix(model)
     if fmt == "svg":
         svg = trace_uml.render_coverage_svg(matrix)
@@ -2598,14 +2750,15 @@ async def trace_matrix(project_id: str, fmt: str = Query("json", pattern="^(json
 
 @router.get("/projects/{project_id}/trace/puml")
 async def trace_puml(project_id: str,
-                     level: str = Query("arch", pattern="^(req|arch|detail)$"),
+                     level: str = Query("arch", pattern="^(req|arch|detail|unit|integration|sw)$"),
                      desc: bool = Query(True)):
     """溯源图 PlantUML 源码，供前端 `/api/plantuml/render` 渲染。"""
     from app.core import trace_uml
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    model = trace_uml.build_trace_model(project)
+    from app.core import link_store
+    model = trace_uml.build_trace_model(project, links=link_store.list_links(project_id))
     return {"ready": model["ready"], "missing": model["missing"],
             "puml": trace_uml.to_mindmap(model, level=level, with_desc=desc),
             "coverage": model["coverage"]}
@@ -2619,6 +2772,7 @@ async def trace_sankey_svg(project_id: str, max_rows: int = Query(60, ge=1, le=5
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    model = trace_uml.build_trace_model(project)
+    from app.core import link_store
+    model = trace_uml.build_trace_model(project, links=link_store.list_links(project_id))
     svg = trace_uml.to_sankey_static(model, max_rows=max_rows)
     return Response(content=svg, media_type="image/svg+xml")
