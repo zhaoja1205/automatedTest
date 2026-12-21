@@ -5,7 +5,6 @@ import {
   FileTextOutlined,
   RobotOutlined,
   CloudUploadOutlined,
-  ApiOutlined,
   FolderOpenOutlined,
   HistoryOutlined,
   BarChartOutlined,
@@ -24,6 +23,7 @@ import {
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
 import { listProjectSummaries } from '../api/projectApi'
+import { getSSHConfig } from '../api/axios'
 import {
   LAST_PROJECT_EVENT, clearLastProject, getLastProject, getLastProjectName, getLastStage,
   getTabRoute, rememberTabRoute,
@@ -67,7 +67,6 @@ const CONFIG_SIDER_MENUS = [
   { key: '/config/ai', icon: <RobotOutlined />, label: 'AI 配置方案' },
   { key: '/config/ai-prompts', icon: <FileTextOutlined />, label: '提示词配置' },
   { key: 'divider-env', type: 'divider' as const },
-  { key: '/config/ssh', icon: <ApiOutlined />, label: 'SSH 连接' },
   { key: '/config/workspace', icon: <FolderOpenOutlined />, label: '工作区配置' },
   { key: '/config/cleanup', icon: <DeleteOutlined />, label: '文件清理' },
   { key: 'divider-tools', type: 'divider' as const },
@@ -151,11 +150,15 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         ? CONFIG_SIDER_MENUS
         : WORKBENCH_SIDER_MENUS
 
-  const sshStatusDot = store.sshStatus?.connected
-    ? 'success' as const
-    : store.sshStatus?.tested
-      ? 'error' as const
-      : 'default' as const
+  useEffect(() => {
+    if (useStore.getState().sshConfig) return
+    getSSHConfig()
+      .then((res) => useStore.getState().setSSHConfig(res.data))
+      .catch(() => { /* 忽略，顶栏保持未配置提示 */ })
+  }, [])
+
+  const sshConfigured = Boolean(store.sshConfig?.host?.trim() || store.sshStatus?.connected)
+  const sshStatusDot = sshConfigured ? 'success' as const : 'default' as const
 
   const selectedKey = (() => {
     if (path === '/' || path === '') return '/workbench/execute'
@@ -173,7 +176,6 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/aspice/new')) return '/projects/new'
     if (path.startsWith('/aspice')) return '/projects'
     if (path === '/logs') return '/logs'
-    if (path.startsWith('/config/ssh')) return '/config/ssh'
     if (path.startsWith('/config/workspace')) return '/config/workspace'
     if (path.startsWith('/config/ai-prompts')) return '/config/ai-prompts'
     if (path.startsWith('/config/ai')) return '/config/ai'
@@ -292,7 +294,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           )}
           <Badge status={sshStatusDot} text={
             <span style={{ fontSize: 12, color: '#5e6c84' }}>
-              {store.sshStatus?.connected ? 'SSH 已连接' : 'SSH 未连接'}
+              {sshConfigured ? 'SSH 已配置' : 'SSH 未配置'}
             </span>
           } />
           <Badge status={store.isConnected ? 'success' : 'error'} text={

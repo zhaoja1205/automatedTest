@@ -2,7 +2,6 @@ import { BrowserRouter, Routes, Route, Navigate, useParams, useSearchParams } fr
 import Layout from './components/Layout'
 import LogViewer from './pages/LogViewer'
 import BoardLogPage from './pages/BoardLogPage'
-import SSHConfigPage from './pages/SSHConfigPage'
 import WorkspaceConfigPage from './pages/WorkspaceConfigPage'
 import AIConfigPage from './pages/AIConfigPage'
 import PromptConfigPage from './pages/PromptConfigPage'
@@ -81,7 +80,7 @@ function App() {
           <Route path="/workbench/logs/board" element={<BoardLogPage />} />
           <Route path="/logs" element={<LogViewer />} />
           <Route path="/logs/board" element={<Navigate to="/workbench/logs/board" replace />} />
-          <Route path="/config/ssh" element={<SSHConfigPage />} />
+          <Route path="/config/ssh" element={<Navigate to="/workbench/execute" replace />} />
           <Route path="/config/workspace" element={<WorkspaceConfigPage />} />
           <Route path="/config/ai" element={<AIConfigPage />} />
           <Route path="/config/ai-prompts" element={<PromptConfigPage />} />

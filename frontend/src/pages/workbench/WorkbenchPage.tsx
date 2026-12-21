@@ -283,7 +283,20 @@ export default function WorkbenchPage({ mode }: { mode: WorkbenchMode }) {
           </div>
         )
       }
-      return <Dashboard key={`wb-${projectId}-${version}`} skipProjectSync={!projectId} />
+      return (
+        <Dashboard
+          key={`wb-${projectId}-${version}`}
+          skipProjectSync={!projectId}
+          projects={projects}
+          projectId={projectId}
+          onProjectChange={handleProjectChange}
+          versions={versions}
+          activeVersion={activeVersion}
+          version={version}
+          onVersionChange={handleVersionChange}
+          projectsLoading={projectsLoading}
+        />
+      )
     }
     if (!boundLoaded) {
       return (
@@ -311,20 +324,22 @@ export default function WorkbenchPage({ mode }: { mode: WorkbenchMode }) {
 
   return (
     <div style={{ padding: 16 }}>
-      <ExecutionContextBar
-        mode={mode}
-        projects={projects}
-        projectId={projectId}
-        projectName={selectedProject?.name}
-        onProjectChange={handleProjectChange}
-        versions={versions}
-        activeVersion={activeVersion}
-        version={version}
-        onVersionChange={handleVersionChange}
-        boundRoot={boundRoot}
-        onNavigate={navigate}
-        loading={projectsLoading}
-      />
+      {mode !== 'execute' && (
+        <ExecutionContextBar
+          mode={mode}
+          projects={projects}
+          projectId={projectId}
+          projectName={selectedProject?.name}
+          onProjectChange={handleProjectChange}
+          versions={versions}
+          activeVersion={activeVersion}
+          version={version}
+          onVersionChange={handleVersionChange}
+          boundRoot={boundRoot}
+          onNavigate={navigate}
+          loading={projectsLoading}
+        />
+      )}
       {renderBody()}
     </div>
   )
