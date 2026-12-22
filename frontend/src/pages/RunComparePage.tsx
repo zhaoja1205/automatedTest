@@ -181,7 +181,7 @@ export default function RunComparePage() {
                   <strong>执行人:</strong> {data.run1.tester_name}
                 </p>
                 <p>
-                  <strong>版本:</strong> {data.run1.test_version}
+                  <strong>版本:</strong> {data.run1.case_version || data.run1.test_version}
                 </p>
                 <Row gutter={16} style={{ marginTop: 16 }}>
                   <Col span={6}>
@@ -224,7 +224,7 @@ export default function RunComparePage() {
                   <strong>执行人:</strong> {data.run2.tester_name}
                 </p>
                 <p>
-                  <strong>版本:</strong> {data.run2.test_version}
+                  <strong>版本:</strong> {data.run2.case_version || data.run2.test_version}
                 </p>
                 <Row gutter={16} style={{ marginTop: 16 }}>
                   <Col span={6}>

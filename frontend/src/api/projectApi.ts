@@ -78,6 +78,40 @@ export interface PlatformTemplate extends PlatformTemplateSummary {
   case_templates: Array<Record<string, any>>
   defaults: Record<string, any>
   pending_fields: string[]
+  source?: string
+}
+
+export interface PlatformSchemaResponse {
+  criteria_methods?: Array<string | { value: string; label?: string }>
+  oracles?: Array<string | { value: string; label?: string }>
+  case_categories?: Array<string | { value: string; label?: string }>
+  board_types?: Array<string | { value: string; label?: string }>
+  artifact_types?: Array<string | { value: string; label?: string }>
+}
+
+export interface PlatformGenerateResponse {
+  platform: {
+    board: Record<string, any>
+    criteria: Record<string, any>
+    defaults: Record<string, any>
+    case_templates: Array<Record<string, any>>
+  }
+  pending_fields: string[]
+  issues: Array<{ level?: string; message?: string; code?: string; path?: string }>
+  summary?: { lines: string[] }
+}
+
+export interface PlatformDraftResponse {
+  platform: {
+    board?: Record<string, any>
+    criteria?: Record<string, any>
+    defaults?: Record<string, any>
+    case_templates?: Array<Record<string, any>>
+  }
+  pending_fields?: string[]
+  issues?: Array<{ level?: string; message?: string }>
+  ai_meta?: Record<string, any>
+  ai_error?: string
 }
 
 export const listProjectSummaries = () =>
@@ -162,6 +196,18 @@ export const savePlatform = (name: string, payload: Partial<PlatformTemplate>) =
 
 export const deletePlatform = (name: string) =>
   api.delete<{ deleted: boolean }>(`/platforms/${encodeURIComponent(name)}`)
+
+export const getPlatformSchema = () =>
+  api.get<PlatformSchemaResponse>('/platforms/schema')
+
+export const generatePlatform = (payload: Record<string, any>) =>
+  api.post<PlatformGenerateResponse>('/platforms/generate', payload)
+
+export const generatePlatformDraft = (payload: {
+  description: string
+  name?: string
+  files?: string[]
+}) => api.post<PlatformDraftResponse>('/platforms/generate-draft', payload)
 
 export const createProjectFromPlatform = (payload: {
   name: string

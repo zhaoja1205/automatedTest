@@ -176,7 +176,7 @@ export default function ReportViewPage() {
           <span>报告 ID: {report.report_id}</span>
           <span>生成时间: {report.created_at ? new Date(report.created_at).toLocaleString('zh-CN') : '-'}</span>
           <span>测试人: {report.tester_name || '-'}</span>
-          <span>版本: {report.test_version || '-'}</span>
+          <span>用例版本: {(report as { case_version?: string }).case_version || report.test_version || '-'}</span>
         </div>
       </div>
     </>

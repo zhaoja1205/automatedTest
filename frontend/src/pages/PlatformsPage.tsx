@@ -6,11 +6,11 @@
  */
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Alert, Button, Card, Empty, Input, Modal, Popconfirm,
+  Alert, Button, Card, Empty, Input, Modal, Popconfirm, Segmented, Select,
   Space, Table, Tabs, Tag, Typography, message,
 } from 'antd'
 import {
-  DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, RobotOutlined,
+  DeleteOutlined, EditOutlined, ImportOutlined, PlusOutlined, ReloadOutlined, RobotOutlined,
 } from '@ant-design/icons'
 import {
   deletePlatform,
@@ -20,6 +20,8 @@ import {
   type PlatformTemplate,
   type PlatformTemplateSummary,
 } from '../api/projectApi'
+import PlatformWizard, { type WizardSavePayload } from '../components/PlatformWizard'
+import { getProjectCriteria, listTestProjects, type TestProjectSummary } from '../api/testProjectApi'
 
 const { Text, Title, Paragraph } = Typography
 const { TextArea } = Input
@@ -44,6 +46,12 @@ export default function PlatformsPage() {
   const [modalOpen, setModalOpen] = useState(false)
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState('')
+  const [editMode, setEditMode] = useState<'wizard' | 'json'>('wizard')
+  const [prefillFrom, setPrefillFrom] = useState<PlatformTemplate | null>(null)
+  const [importOpen, setImportOpen] = useState(false)
+  const [importing, setImporting] = useState(false)
+  const [importProjectId, setImportProjectId] = useState<string | undefined>(undefined)
+  const [projectOptions, setProjectOptions] = useState<TestProjectSummary[]>([])
 
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
@@ -78,6 +86,8 @@ export default function PlatformsPage() {
       setCriteriaText(formatJson(p.criteria))
       setDefaultsText(formatJson(p.defaults))
       setTemplatesText(formatJson(p.case_templates))
+      setPrefillFrom(null)
+      setEditMode('wizard')
       setModalOpen(true)
     } catch {
       message.error('加载平台模板详情失败')
@@ -93,6 +103,8 @@ export default function PlatformsPage() {
     setDefaultsText(formatJson({}))
     setTemplatesText('[]')
     setFormError('')
+    setPrefillFrom(null)
+    setEditMode('wizard')
     setModalOpen(true)
   }
 
@@ -137,6 +149,89 @@ export default function PlatformsPage() {
     }
   }
 
+  const handleWizardSave = async (payload: WizardSavePayload) => {
+    setSaving(true)
+    setFormError('')
+    try {
+      await savePlatform(payload.name, {
+        description: payload.description,
+        board: payload.board,
+        criteria: payload.criteria,
+        defaults: payload.defaults,
+        case_templates: payload.case_templates,
+        source: 'wizard',
+      })
+      message.success('平台模板已保存')
+      setModalOpen(false)
+      void fetchList()
+    } catch (e) {
+      const detail = (e as { response?: { data?: { detail?: string } } })?.response?.data?.detail
+      setFormError(typeof detail === 'string' && detail ? detail : '保存失败')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const openImport = async () => {
+    setImportProjectId(undefined)
+    setImportOpen(true)
+    try {
+      const res = await listTestProjects()
+      setProjectOptions(Array.isArray(res.data) ? res.data : [])
+    } catch {
+      setProjectOptions([])
+    }
+  }
+
+  const handleImportFromProject = async () => {
+    if (!importProjectId) {
+      message.warning('请选择项目')
+      return
+    }
+    setImporting(true)
+    try {
+      const res = await getProjectCriteria(importProjectId)
+      const raw = res.data.criteria || {}
+      const resolved = res.data.resolved || {}
+      const src = Object.keys(raw).length ? raw : resolved
+      const criteria: Record<string, any> = {}
+      if (src.criterion_mapping) criteria.criterion_mapping = src.criterion_mapping
+      if (src.oracles) criteria.oracles = src.oracles
+      if (src.semantic_hints) criteria.semantic_hints = src.semantic_hints
+      const board: Record<string, any> = src.board && typeof src.board === 'object' ? src.board : {}
+      const project = projectOptions.find((p) => p.project_id === importProjectId)
+      const pseudo: PlatformTemplate = {
+        name: '',
+        description: project ? `从项目「${project.name}」另存` : '从已有项目另存',
+        updated_at: '',
+        board_name: '',
+        case_template_count: 0,
+        case_categories: [],
+        pending_fields: [],
+        board,
+        criteria,
+        defaults: src.defaults && typeof src.defaults === 'object' ? src.defaults : {},
+        case_templates: [],
+      }
+      setEditing(null)
+      setPrefillFrom(pseudo)
+      setName('')
+      setDescription(pseudo.description)
+      setBoardText(formatJson(board))
+      setCriteriaText(formatJson(criteria))
+      setDefaultsText(formatJson(pseudo.defaults))
+      setTemplatesText('[]')
+      setFormError('')
+      setEditMode('wizard')
+      setImportOpen(false)
+      setModalOpen(true)
+    } catch {
+      message.error('读取项目判据失败')
+    } finally {
+      setImporting(false)
+    }
+  }
+
   const handleDelete = async (platformName: string) => {
     try {
       await deletePlatform(platformName)
@@ -161,6 +256,7 @@ export default function PlatformsPage() {
         </div>
         <Space>
           <Button icon={<ReloadOutlined />} onClick={() => void fetchList()} loading={loading}>刷新</Button>
+          <Button icon={<ImportOutlined />} onClick={() => void openImport()}>从已有项目另存</Button>
           <Button type="primary" icon={<PlusOutlined />} onClick={openNew}>新建平台模板</Button>
         </Space>
       </div>
@@ -224,13 +320,35 @@ export default function PlatformsPage() {
       <Modal
         title={editing ? `编辑平台模板 - ${editing.name}` : '新建平台模板'}
         open={modalOpen}
-        width={900}
+        width={editMode === 'wizard' ? 980 : 900}
         onCancel={() => setModalOpen(false)}
+        footer={editMode === 'wizard' ? null : undefined}
         onOk={() => void handleSave()}
         confirmLoading={saving}
         okText="保存"
         destroyOnClose
       >
+        <div style={{ marginBottom: 12 }}>
+          <Segmented
+            value={editMode}
+            onChange={(v) => { setFormError(''); setEditMode(v as 'wizard' | 'json') }}
+            options={[
+              { value: 'wizard', label: '向导模式（推荐）' },
+              { value: 'json', label: 'JSON 模式（高级）' },
+            ]}
+          />
+        </div>
+        {editMode === 'wizard' ? (
+          <PlatformWizard
+            key={editing?.name || (prefillFrom ? 'prefill' : '__new__')}
+            editing={editing}
+            prefillFrom={prefillFrom}
+            saving={saving}
+            serverError={formError}
+            onCancel={() => setModalOpen(false)}
+            onSave={(payload) => void handleWizardSave(payload)}
+          />
+        ) : (
         <Space direction="vertical" style={{ width: '100%' }} size={12}>
           {formError ? <Alert type="error" showIcon message={formError} /> : null}
           {editing?.pending_fields?.length ? (
@@ -293,6 +411,32 @@ export default function PlatformsPage() {
                 children: <TextArea rows={10} value={defaultsText} onChange={(e) => setDefaultsText(e.target.value)} style={{ fontFamily: 'monospace' }} />,
               },
             ]}
+          />
+        </Space>
+        )}
+      </Modal>
+
+      <Modal
+        title="从已有项目另存为平台模板"
+        open={importOpen}
+        onCancel={() => setImportOpen(false)}
+        onOk={() => void handleImportFromProject()}
+        confirmLoading={importing}
+        okText="读取项目判据"
+        destroyOnClose
+      >
+        <Space direction="vertical" style={{ width: '100%' }} size={10}>
+          <Text type="secondary">
+            读取项目的 board / criteria（criterion_mapping、oracles、semantic_hints）作为向导预填，保存时再生成新的平台模板名称。
+          </Text>
+          <Select
+            style={{ width: '100%' }}
+            showSearch
+            optionFilterProp="label"
+            placeholder="选择项目"
+            value={importProjectId}
+            onChange={(v) => setImportProjectId(v)}
+            options={projectOptions.map((p) => ({ value: p.project_id, label: p.name }))}
           />
         </Space>
       </Modal>

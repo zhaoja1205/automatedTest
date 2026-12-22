@@ -71,6 +71,10 @@ export interface SSHStatus {
 export interface WorkspaceConfig {
   tester_name: string
   test_version: string
+  /** 当前生效的平台配置名（工作区配置页「平台配置」选择） */
+  active_platform?: string
+  /** 关联的本地 SSH 配置 id（SSH 连接配置页中的命名配置） */
+  ssh_profile_id?: string
   /** 下载结果时是否把失败用例登记到 BugList统计 页 */
   generate_bug_list: boolean
   default_remote_path: string
@@ -113,6 +117,14 @@ export interface WorkspaceConfig {
   unit_test_root: string
   /** 单元测试报告默认「测试环境」 */
   unit_test_environment: string
+  /** 配置方案默认的文件清理策略（切换生效方案时同步到全局清理配置） */
+  cleanup_enabled?: boolean
+  cleanup_retention_days?: number
+  cleanup_interval_hours?: number
+  /** 配置方案默认的文件推送目标目录 */
+  push_default_remote_path?: string
+  /** 配置方案关联的 AI 配置方案 id */
+  ai_profile_id?: string
 }
 
 export interface ExecutionTask {

@@ -34,6 +34,8 @@ import ExecutionDraftBox from '../components/ExecutionDraftBox'
 import BoardLogPage from './BoardLogPage'
 import CleanupDrawer from '../components/CleanupDrawer'
 import SSHConfigPanel from '../components/SSHConfigPanel'
+import TesterInput from '../components/TesterInput'
+import WorkspaceProfileSelect from '../components/WorkspaceProfileSelect'
 import {
   downloadResults,
   getCases,
@@ -2220,6 +2222,7 @@ export default function Dashboard({
               }))}
               onChange={(v) => onVersionChange?.(v)}
             />
+            <WorkspaceProfileSelect projectId={activeProjectId} projectName={projects.find((p) => p.project_id === activeProjectId)?.name} projectPlatform={activeProjectPlatform} />
             {activeProjectId && (
               <Tooltip title="已绑定项目时可选。留空自动递增为下一个 vN；同名版本会被覆盖">
                 <Input
@@ -2231,6 +2234,8 @@ export default function Dashboard({
                 />
               </Tooltip>
             )}
+            <Text type="secondary">测试人员</Text>
+            <TesterInput />
             {activeProjectPlatform ? <Tag color="geekblue">平台：{activeProjectPlatform}</Tag> : null}
             <Tooltip title="点击配置 SSH 连接">
               <Tag
