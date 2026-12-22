@@ -24,7 +24,6 @@ import ProjectListPage from './pages/projects/ProjectListPage'
 import ProjectCreatePage from './pages/projects/ProjectCreatePage'
 import ProjectWorkspacePage from './pages/projects/ProjectWorkspacePage'
 import WorkbenchPage from './pages/workbench/WorkbenchPage'
-import PlatformsPage from './pages/PlatformsPage'
 import { useStore } from './stores/useStore'
 import { useWebSocket } from './hooks/useWebSocket'
 
@@ -68,8 +67,8 @@ function App() {
           <Route path="/projects" element={<ProjectListPage />} />
           <Route path="/projects/new" element={<ProjectCreatePage />} />
           <Route path="/projects/:projectId/:stage?" element={<ProjectWorkspacePage />} />
-          <Route path="/platforms" element={<PlatformsPage />} />
-          <Route path="/platform/profiles" element={<Navigate to="/platforms" replace />} />
+          <Route path="/platforms" element={<Navigate to="/config/workspace" replace />} />
+          <Route path="/platform/profiles" element={<Navigate to="/config/workspace" replace />} />
 
           {/* 执行工作台 */}
           <Route path="/" element={<Navigate to="/workbench/execute" replace />} />

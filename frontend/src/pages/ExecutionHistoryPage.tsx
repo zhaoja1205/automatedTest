@@ -255,10 +255,11 @@ const ExecutionHistoryPage: React.FC = () => {
       width: 90,
     },
     {
-      title: '版本',
-      dataIndex: 'test_version',
-      key: 'test_version',
+      title: '用例版本',
+      dataIndex: 'case_version',
+      key: 'case_version',
       width: 100,
+      render: (v: string, r: { test_version?: string }) => v || r.test_version || '-',
     },
     {
       title: '用例版本',

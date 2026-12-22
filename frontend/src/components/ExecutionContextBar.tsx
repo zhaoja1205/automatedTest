@@ -17,6 +17,8 @@ import {
 import BoardLogPage from '../pages/BoardLogPage'
 import CleanupDrawer from './CleanupDrawer'
 import SSHConfigPanel from './SSHConfigPanel'
+import TesterInput from './TesterInput'
+import WorkspaceProfileSelect from './WorkspaceProfileSelect'
 import { useStore } from '../stores/useStore'
 import { getSSHConfig } from '../api/axios'
 import type { ProjectSummary } from '../api/projectApi'
@@ -110,6 +112,14 @@ export default function ExecutionContextBar({
                 }))}
                 onChange={(v) => onVersionChange?.(v)}
               />
+            </>
+          )}
+
+          {mode === 'execute' && (
+            <>
+              <WorkspaceProfileSelect projectId={projectId} projectName={selected?.name || projectName} projectPlatform={selected?.platform || ''} />
+              <Text type="secondary">测试人员</Text>
+              <TesterInput />
             </>
           )}
 

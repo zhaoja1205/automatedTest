@@ -180,9 +180,10 @@ export default function ReportsPage() {
       width: 90,
     },
     {
-      title: '版本',
-      dataIndex: 'test_version',
+      title: '用例版本',
+      key: 'case_version',
       width: 100,
+      render: (_: unknown, r: { case_version?: string; test_version?: string }) => r.case_version || r.test_version || '-',
     },
     {
       title: '生成时间',
@@ -332,7 +333,7 @@ export default function ReportsPage() {
                 onChange={(v) => setSelectedRunId(v)}
                 options={runs.map((run) => ({
                   value: run.run_id,
-                  label: `${new Date(run.started_at).toLocaleString('zh-CN')} - ${run.test_version || '未知版本'} - ${run.pass_rate?.toFixed(1) ?? '-'}%`,
+                  label: `${new Date(run.started_at).toLocaleString('zh-CN')} - ${run.case_version || run.test_version || '未知版本'} - ${run.pass_rate?.toFixed(1) ?? '-'}%`,
                 }))}
               />
             </div>

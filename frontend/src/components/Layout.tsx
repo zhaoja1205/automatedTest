@@ -71,7 +71,6 @@ const CONFIG_SIDER_MENUS = [
   { key: '/config/cleanup', icon: <DeleteOutlined />, label: '文件清理' },
   { key: 'divider-tools', type: 'divider' as const },
   { key: '/tools/push', icon: <CloudUploadOutlined />, label: '文件推送' },
-  { key: '/platforms', icon: <SettingOutlined />, label: '平台模板' },
   { key: '/docs/manual', icon: <BookOutlined />, label: '说明书' },
 ]
 
@@ -166,7 +165,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/workbench/unit')) return '/workbench/unit'
     if (path.startsWith('/workbench/integration')) return '/workbench/integration'
     if (path.startsWith('/workbench/logs/board') || path.startsWith('/logs/board')) return '/workbench/logs/board'
-    if (path.startsWith('/platforms') || path.startsWith('/platform/profiles')) return '/platforms'
+    if (path.startsWith('/platforms') || path.startsWith('/platform/profiles')) return '/config/workspace'
     if (path.startsWith('/projects/new')) return '/projects/new'
     if (path.startsWith('/projects/')) {
       const pid = path.split('/')[2] || ''

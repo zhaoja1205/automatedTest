@@ -19,6 +19,8 @@ import {
 import { createTestProject } from '../../api/testProjectApi'
 import { STAGE_KEYS, STAGE_LABELS, type StageKey } from '../../constants/stageStatus'
 import { buildScope, firstEnabledStage } from './projectHelpers'
+import { useStore } from '../../stores/useStore'
+import { loadStoredWorkspace } from '../../utils/workspaceStorage'
 
 const { Text, Title, Paragraph } = Typography
 
@@ -37,7 +39,14 @@ export default function ProjectCreatePage() {
   useEffect(() => {
     setPlatformLoading(true)
     listPlatforms()
-      .then((res) => setPlatforms(res.data.platforms || []))
+      .then((res) => {
+        const list = res.data.platforms || []
+        setPlatforms(list)
+        // 默认选中工作区配置里设置的「当前生效平台」
+        const active = useStore.getState().workspace?.active_platform
+          || loadStoredWorkspace()?.active_platform
+        if (active && list.some((p) => p.name === active)) setPlatform(active)
+      })
       .catch(() => setPlatforms([]))
       .finally(() => setPlatformLoading(false))
   }, [])
@@ -156,7 +165,7 @@ export default function ProjectCreatePage() {
             平台模板的 board / criteria 会复制到项目里作为初始判据；之后修改平台模板不影响已创建项目。
           </Text>
           <Space>
-            <Button size="small" onClick={() => navigate('/platforms')}>管理平台模板</Button>
+            <Button size="small" onClick={() => navigate('/config/workspace')}>管理平台配置</Button>
           </Space>
         </Space>
       </Card>

@@ -46,6 +46,7 @@ import {
   type PushScanNode,
   type PushTreeItemResult,
 } from '../api/axios'
+import { loadStoredWorkspace } from '../utils/workspaceStorage'
 
 const { Text } = Typography
 const STORAGE_KEY = 'file_push_state_v1'
@@ -239,7 +240,9 @@ export default function FilePushPage() {
     )
   }
 
-  const [remoteBase, setRemoteBase] = useState(() => savedState?.remoteBase ?? '')
+  const [remoteBase, setRemoteBase] = useState(
+    () => savedState?.remoteBase || loadStoredWorkspace()?.push_default_remote_path || '',
+  )
   const [boardType, setBoardType] = useState<'linux' | 'qnx'>(
     () => savedState?.boardType ?? 'linux',
   )

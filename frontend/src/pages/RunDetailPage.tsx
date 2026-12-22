@@ -369,7 +369,7 @@ export default function RunDetailPage() {
               </Descriptions.Item>
               <Descriptions.Item label="耗时">{formatDuration(run.duration_seconds)}</Descriptions.Item>
               <Descriptions.Item label="测试人员">{run.tester_name || '-'}</Descriptions.Item>
-              <Descriptions.Item label="测试版本">{run.test_version || '-'}</Descriptions.Item>
+              <Descriptions.Item label="用例版本">{run.case_version || run.test_version || '-'}</Descriptions.Item>
               <Descriptions.Item label="测试文件">{run.excel_filename || '-'}</Descriptions.Item>
               <Descriptions.Item label="页签">{run.sheets_used || '-'}</Descriptions.Item>
               <Descriptions.Item label="状态">

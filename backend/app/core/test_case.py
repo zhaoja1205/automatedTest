@@ -250,6 +250,17 @@ class WorkspaceConfig(BaseModel):
     # 单元测试模块：默认测试目录与报告中的「测试环境」默认值
     unit_test_root: str = ""
     unit_test_environment: str = "host gtest + stubs"
+    # 配置方案相关：当前生效平台、关联的本地 SSH 配置 id
+    active_platform: str = ""
+    ssh_profile_id: str = ""
+    # 配置方案默认的文件清理策略（切换生效方案时同步到全局清理配置）
+    cleanup_enabled: bool = True
+    cleanup_retention_days: int = 3
+    cleanup_interval_hours: int = 6
+    # 配置方案默认的文件推送目标目录（文件推送页作为默认值）
+    push_default_remote_path: str = ""
+    # 配置方案关联的 AI 配置方案 id（切换生效方案时同步激活）
+    ai_profile_id: str = ""
 
 
 # 旧版按供应商配置的值 → 协议（兼容已持久化的 ai_provider）
