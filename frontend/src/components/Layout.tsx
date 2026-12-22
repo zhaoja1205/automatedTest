@@ -79,7 +79,9 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const navigate = useNavigate()
   const location = useLocation()
   const sshStatus = useStore((state) => state.sshStatus)
+  const sshConfig = useStore((state) => state.sshConfig)
   const isConnected = useStore((state) => state.isConnected)
+  const isRunning = useStore((state) => state.isRunning)
   const [collapsed, setCollapsed] = useState(false)
   const [lastProjectId, setLastProjectId] = useState(() => getLastProject() || '')
   const [lastProjectName, setLastProjectName] = useState(() => getLastProjectName() || '')
@@ -158,7 +160,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       .catch(() => { /* 忽略，顶栏保持未配置提示 */ })
   }, [])
 
-  const sshConfigured = Boolean(store.sshConfig?.host?.trim() || store.sshStatus?.connected)
+  const sshConfigured = Boolean(sshConfig?.host?.trim() || sshStatus?.connected)
   const sshStatusDot = sshConfigured ? 'success' as const : 'default' as const
 
   const selectedKey = (() => {
@@ -285,7 +287,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           ))}
         </div>
         <div className="header-right">
-          {store.isRunning && (
+          {isRunning && (
             <Badge
               status="processing"
               text={
