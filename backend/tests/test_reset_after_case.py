@@ -90,9 +90,9 @@ def test_reset_after_each_case_in_execute_all():
         reset_steps="1、终端A：echo reset\n2、等待1秒",
     )
     cases = [
-        CaseModel(case_id="TC1", selected=True),
-        CaseModel(case_id="TC2", selected=True),
-        CaseModel(case_id="TC3", selected=False),
+        CaseModel(case_id="TC1", selected=True, test_steps="1、执行命令：echo hi"),
+        CaseModel(case_id="TC2", selected=True, test_steps="1、执行命令：echo hi"),
+        CaseModel(case_id="TC3", selected=False, test_steps="1、执行命令：echo hi"),
     ]
 
     async def fake_execute_single(case):

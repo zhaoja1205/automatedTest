@@ -874,6 +874,99 @@ class ExecutorAdapter:
 
         return results
 
+    async def _mark_unresolved(self, case: TestCase) -> "TestResult":
+        """用例内容未完成：标 Unresolved，不下发任何测试步骤。"""
+        now = datetime.now()
+        reason = case.unresolved_reason or "用例内容未完成"
+        result = TestResult(case_id=case.case_id, start_time=now, end_time=now)
+        result.status = "Unresolved"
+        result.match_reason = reason
+        result.unresolved_reason = reason
+
+        case.status = "Unresolved"
+        case.actual_result = reason
+        note = f"[Unresolved] {reason}"
+        case.judgment = note if not case.judgment else f"{case.judgment}\n{note}"
+        case.remarks = note if not case.remarks else f"{case.remarks}\n{note}"
+        self._write_case_log(
+            case, result,
+            f"[Unresolved] {reason}\n\n用例: {case.case_id}\n"
+            f"描述: {case.description}\n判定: 用例内容未完成，未执行测试步骤\n",
+        )
+        await self.ws.send_log(
+            f"[{case.case_id}] 标记为 Unresolved：{reason}", "warning")
+        return result
+
+    async def _precheck_unresolved(self, cases: list) -> None:
+        """标记本身不可执行的用例（Unresolved）；不参与硬件匹配，不执行。"""
+        from app.core.unresolved_check import check_unresolved
+
+        blocked = 0
+        for case in cases:
+            try:
+                unresolved, reason = check_unresolved(
+                    {
+                        "test_steps": case.test_steps,
+                        "expected_result": case.expected_result,
+                        "prerequisites": case.prerequisites,
+                        "description": case.description,
+                    }
+                )
+            except Exception as exc:  # 预检异常不能影响执行
+                await self.ws.send_log(
+                    f"[{case.case_id}] 可执行性预检异常，按可执行处理：{exc}", "warning")
+                continue
+            case.unresolved_reason = reason if unresolved else ""
+            if unresolved:
+                blocked += 1
+                await self.ws.send_log(
+                    f"[{case.case_id}] 用例未决，跳过执行：{reason}", "warning")
+        if blocked:
+            await self.ws.send_log(
+                f"可执行性预检：{blocked}/{len(cases)} 条用例内容未完成，结果标为 Unresolved",
+                "warning")
+
+    async def _precheck_hardware(self, cases: list) -> None:
+        """逐条做硬件匹配，结果写进用例/结果上下文；不阻断执行。"""
+        board = getattr(self, "board_profile", None) or {}
+        if not board:
+            return
+        from app.core import hardware_match
+
+        mismatched = 0
+        for case in cases:
+            try:
+                verdict = hardware_match.check_hardware_match(
+                    {
+                        "test_steps": case.test_steps,
+                        "expected_result": case.expected_result,
+                        "prerequisites": case.prerequisites,
+                        "description": case.description,
+                    },
+                    board,
+                )
+            except Exception as exc:  # 校验器出错不能影响执行
+                await self.ws.send_log(
+                    f"[{case.case_id}] 硬件匹配校验异常，按未判定处理：{exc}", "warning")
+                continue
+            case.hardware_match = verdict["hardware_match"]
+            case.hardware_reason = verdict["reason"]
+            case.hardware_suggestions = list(verdict.get("suggestions") or [])
+            self._hardware_verdicts[case.case_key or case.case_id] = verdict
+            if verdict["hardware_match"] == "mismatch":
+                mismatched += 1
+                pretty = "；".join([verdict["reason"], *verdict.get("suggestions", [])])
+                await self.ws.send_log(
+                    f"[{case.case_id}] 硬件待确认：{pretty}（照常执行，结论将标为 HwMismatch）",
+                    "warning")
+        if mismatched:
+            await self.ws.send_log(
+                f"硬件匹配：{mismatched}/{len(cases)} 条用例与本板不匹配，"
+                f"仍会执行，但结果状态标为 HwMismatch", "warning")
+        else:
+            await self.ws.send_log(
+                f"硬件匹配：{len(cases)} 条用例均未发现硬件不匹配", "info")
+
     async def _run_reset_after_case(self, case: TestCase) -> None:
         """用例执行结束后的复位：开启复位功能时按工作区配置的复位步骤执行一次。
 
@@ -932,6 +1025,11 @@ class ExecutorAdapter:
     async def _execute_single(self, case: TestCase) -> TestResult:
         result = TestResult(case_id=case.case_id, start_time=datetime.now())
         self._current_case = case
+        # 板上文带到结果里，导出时用于 BUG / 备注列
+        verdict = self._hardware_verdicts.get(case.case_key or case.case_id) or {}
+        result.hardware_match = case.hardware_match or (verdict.get("hardware_match") or "")
+        result.hardware_reason = case.hardware_reason or (verdict.get("reason") or "")
+        result.hardware_suggestions = list(case.hardware_suggestions or verdict.get("suggestions") or [])
         # 同一条用例重跑时重新开始归档：清掉上一轮的基名与累计日志，
         # 否则新一次执行的日志会覆盖到上一次的归档文件里。
         self._reset_archive_state(case)
