@@ -29,7 +29,10 @@ _FAULT_INTENT_PATTERNS = (
     r'故障注入', r'注入.*故障', r'故障报出', r'观察.*故障', r'查看.*故障',
     r'fault\s*inject', r'inject.*fault',
 )
-_FAULT_NAME_RE = re.compile(r'\b[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+\b')
+# 故障名是英文大写标识符；中文与标识符紧挨着写法很常见（如「查看到SENSOR_FAULT故障报出」），
+# 不能用 \b —— Python 里中文也属于 \w，紧邻中文时 \b 不成立会漏判。
+_FAULT_NAME_RE = re.compile(
+    r'(?<![A-Za-z0-9_])[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+(?![A-Za-z0-9_])')
 
 # 步骤里提取命令时跳过纯说明行
 _STEP_PREFIX_RE = re.compile(r'^\s*\d+[、.．]\s*')

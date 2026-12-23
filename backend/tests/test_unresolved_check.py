@@ -98,6 +98,17 @@ def test_fault_case_with_fault_name_is_executable():
     assert unresolved is False
 
 
+def test_fault_name_adjacent_to_chinese_is_recognized():
+    """故障名紧挨中文（无空格 / 标点）时也应识别，不误判为缺少故障名。"""
+    unresolved, reason = check_unresolved(
+        _case(
+            description="IMX728clock monitor故障验证",
+            expected_result="查看到CDI_SENSOR_CLK_ABNORMAL_ERR故障报出",
+        )
+    )
+    assert unresolved is False, reason
+
+
 def test_non_fault_case_needs_no_fault_name():
     unresolved, _ = check_unresolved(_case(expected_result="输出正常"))
     assert unresolved is False
