@@ -2594,7 +2594,12 @@ class ExecutorAdapter:
             blocks.append(f"===== {label} =====\n" + "\n".join(c for c in chunks if c))
         terminal_log = "\n\n".join(blocks)
         seq_raw = "\n".join(seq_outputs)
-        return seq_outputs, last_exit_code, last_cmd, terminal_log
+        # 循环轮数（四种循环指令的最大完成轮数），供判据前置校验（oracle_gate）使用
+        loop_total = max(
+            [0] + [int(v) + 1 for v in loop_rounds.values()]
+            + [int(v) + 1 for v in stream_rounds.values()])
+        return (seq_outputs, last_exit_code, last_cmd, terminal_log,
+                {"loop_rounds": loop_total or None})
 
     @staticmethod
     def _pool_foreground_shells(pool) -> list:
