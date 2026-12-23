@@ -1444,7 +1444,7 @@ export default function UnitTestGenPage() {
                 <Text code>mirror/</Text>（源文件与同目录同主文件名的头文件）、
                 <Text code>Makefile</Text>、
                 <Text code>test_源文件名.cpp</Text>（空白占位，按 AI_PROMPT.md 补充 gtest 用例）、
-                <Text code>AI_PROMPT.md</Text>（给 AI 工具的单文件提示词：源码项目路径、头文件拷贝、static direct-call wrappers、桩、固定 Case 注释格式和未覆盖部分报告格式）、
+                <Text code>AI_PROMPT.md</Text>（给 AI 工具的单文件提示词：被测代码在测试目录内的位置、缺失头文件的 shadow 补全、static direct-call wrappers、桩、固定 Case 注释格式和未覆盖部分报告格式）、
                 <Text code>stubs/</Text>（空目录，供后续按源文件依赖补充）、
                 <Text code>doc/</Text>（测试输出产物：gtest XML、日志与覆盖率报告）、
                 <Text code>run.sh</Text>（依次执行 build、gtest 与 coverage，产物写入 doc/）。

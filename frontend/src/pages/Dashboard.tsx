@@ -45,7 +45,6 @@ import {
   getWorkspace,
   restoreCaseLogs,
   selectCases,
-  sessionId,
   startExecution,
   dryRunExecution,
   uploadExcel,
@@ -81,6 +80,22 @@ import {
 import { extractAiEvidence, extractLogText, parseRemark } from '../utils/remarkDisplay'
 import { formatWaitCountdown } from '../utils/countdown'
 import { formatDurationSeconds } from '../utils/duration'
+import {
+  STATUS_EDIT_LABELS,
+  STATUS_EDIT_OPTIONS,
+  canonicalCaseStatus,
+  getCaseResultText,
+  normalizeCaseStatus,
+  resolveCaseKey,
+} from '../utils/caseDisplay'
+import {
+  ALL_SHEETS_TAB,
+  buildStatusFilterCaseKeys,
+  casesForSheet,
+  loadDashboardViewState,
+  saveDashboardViewState,
+} from '../utils/dashboardView'
+import type { DashboardViewState } from '../utils/dashboardView'
 import { useWaitCountdown } from '../hooks/useWaitCountdown'
 import { canShowCaseImages, isYuvCase } from '../utils/caseImages'
 import {
@@ -164,53 +179,6 @@ const getFilenameFromDisposition = (
   }
 }
 
-/** 状态统一按大写比较；空状态视为 NT */
-const normalizeCaseStatus = (status?: string) => (status || 'NT').toUpperCase()
-
-/**
- * 「全部页签」的选中值：显示所有用例表（功能测试 / 故障测试等）的内容。
- * Excel 工作表名不允许包含冒号，因此不会与真实页签名冲突。
- */
-const ALL_SHEETS_TAB = ':all-sheets:'
-
-/** 按页签过滤用例；选中「全部页签」或页签为空时返回全部用例 */
-const casesForSheet = (cases: TestCase[], sheet: string): TestCase[] => (
-  !sheet || sheet === ALL_SHEETS_TAB
-    ? cases
-    : cases.filter((c) => c.source_sheet === sheet)
-)
-
-/** 状态筛选下拉的展示文案（与状态列标签保持一致） */
-const STATUS_FILTER_LABELS: Record<string, string> = {
-  NT: 'NT', PASS: 'Pass', FAIL: 'Fail', BLOCK: 'Block',
-  REVIEW: '待确认', NA: 'NA', RUNNING: '执行中',
-}
-
-/** 状态筛选选项的展示顺序，未列出的状态追加在后面 */
-const STATUS_FILTER_ORDER = ['NT', 'PASS', 'FAIL', 'BLOCK', 'REVIEW', 'NA', 'RUNNING']
-
-/** 手动编辑测试状态的可选值；value 为写回工作簿 / 后端使用的标准写法 */
-const STATUS_EDIT_OPTIONS = [
-  { value: 'Pass', label: 'Pass', color: 'green' },
-  { value: 'Fail', label: 'Fail', color: 'red' },
-  { value: 'NT', label: 'NT', color: 'default' },
-  { value: 'NA', label: 'NA', color: 'default' },
-  { value: 'BLOCK', label: 'BLOCK', color: 'orange' },
-  { value: 'Review', label: '待确认', color: 'blue' },
-]
-
-const STATUS_EDIT_LABELS: Record<string, string> = Object.fromEntries(
-  STATUS_EDIT_OPTIONS.map((option) => [option.value, option.label]),
-)
-
-/** 把界面上的状态统一成下拉菜单的可选值（RUNNING 等非手动状态原样返回） */
-const canonicalCaseStatus = (status?: string): string => {
-  const normalized = normalizeCaseStatus(status)
-  return STATUS_EDIT_OPTIONS.find(
-    (option) => option.value.toUpperCase() === normalized,
-  )?.value || normalized
-}
-
 /** 选择栏快捷选项：按执行状态批量选中当前表页的用例 */
 const QUICK_SELECT_STATUSES = [
   { status: 'NT', label: 'NT' },
@@ -221,118 +189,15 @@ const QUICK_SELECT_STATUSES = [
   { status: 'NA', label: 'NA' },
 ]
 
-/**
- * 表格筛选条件、页码与滚动位置存放在 sessionStorage，刷新页面后恢复。
- * key 带上 sessionId：与用例快照同生命周期，新标签页/新会话不会套用旧的视图状态。
- */
-const DASHBOARD_VIEW_STORAGE_KEY = `automatedTest.dashboardView.${sessionId}`
-
-interface DashboardViewState {
-  currentPage: number
-  typeFilter: string[]
-  statusFilter: string[]
-  statusFilterDraft: string[]
-  /** 内容区（.page-content）的纵向滚动距离 */
-  scrollTop: number
-  /** 用例表格的横向滚动距离 */
-  scrollLeft: number
+const STATUS_FILTER_LABELS: Record<string, string> = {
+  NT: 'NT', PASS: 'Pass', FAIL: 'Fail', BLOCK: 'Block',
+  REVIEW: '待确认', NA: 'NA', RUNNING: '执行中',
 }
 
-const DEFAULT_DASHBOARD_VIEW_STATE: DashboardViewState = {
-  currentPage: 1,
-  typeFilter: [],
-  statusFilter: [],
-  statusFilterDraft: [],
-  scrollTop: 0,
-  scrollLeft: 0,
-}
+const STATUS_FILTER_ORDER = ['NT', 'PASS', 'FAIL', 'BLOCK', 'REVIEW', 'NA', 'RUNNING']
 
-/** 读取滚动距离：只接受有限非负数 */
-const parseScrollOffset = (value: unknown): number =>
-  typeof value === 'number' && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : 0
-
-/** 只接受字符串数组，过滤掉旧数据里的非法值 */
-const parseStringList = (value: unknown): string[] =>
-  Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
-
-/** 读取上次的筛选条件与页码；无数据或损坏时回退到默认值 */
-const loadDashboardViewState = (): DashboardViewState => {
-  try {
-    if (typeof sessionStorage === 'undefined') return { ...DEFAULT_DASHBOARD_VIEW_STATE }
-    const raw = sessionStorage.getItem(DASHBOARD_VIEW_STORAGE_KEY)
-    if (!raw) return { ...DEFAULT_DASHBOARD_VIEW_STATE }
-    const parsed = JSON.parse(raw) as Partial<DashboardViewState>
-    const currentPage =
-      typeof parsed.currentPage === 'number' && Number.isFinite(parsed.currentPage)
-        ? Math.max(1, Math.floor(parsed.currentPage))
-        : 1
-    return {
-      currentPage,
-      typeFilter: parseStringList(parsed.typeFilter),
-      statusFilter: parseStringList(parsed.statusFilter),
-      statusFilterDraft: parseStringList(parsed.statusFilterDraft),
-      scrollTop: parseScrollOffset(parsed.scrollTop),
-      scrollLeft: parseScrollOffset(parsed.scrollLeft),
-    }
-  } catch {
-    return { ...DEFAULT_DASHBOARD_VIEW_STATE }
-  }
-}
-
-/** 写回筛选条件、页码与滚动距离（隐私模式/存储已满等场景静默降级） */
-const saveDashboardViewState = (state: DashboardViewState) => {
-  try {
-    if (typeof sessionStorage === 'undefined') return
-    sessionStorage.setItem(DASHBOARD_VIEW_STORAGE_KEY, JSON.stringify(state))
-  } catch {
-    // 忽略存储失败，不影响页面使用
-  }
-}
-
-/** 用例表格（含 BugList 页）的横向滚动容器 */
 const isTableScrollContainer = (el: HTMLElement) =>
   el.classList.contains('ant-table-content') || el.classList.contains('ant-table-body')
-
-/**
- * 按「表页 + 测试类型 + 状态」生成行快照。
- * 与点击「筛选」时的语义一致：之后执行导致用例状态变化也不会改变这份结果。
- */
-const buildStatusFilterCaseKeys = (
-  cases: TestCase[],
-  typeFilter: string[],
-  statusFilter: string[],
-): Set<string> => {
-  const typeFiltered = typeFilter.length === 0
-    ? cases
-    : cases.filter((c) => typeFilter.includes(c.test_type))
-  return new Set(
-    typeFiltered
-      .filter((c) => statusFilter.includes(normalizeCaseStatus(c.status)))
-      .map((c) => c.case_key),
-  )
-}
-
-/** 「实际结果」单元格展示文本：优先 BUG 列，其次备注中的 AI 区块，最后原样备注 */
-const getCaseResultText = (record: TestCase): string => {
-  const parsed = parseRemark(record.remarks)
-  const judgmentText = record.judgment?.trim() || ''
-  if (judgmentText) {
-    // BUG 列（judgment）按设计只保留状态与判定理由，不含证据行。
-    // 重新判定后 judgment 会被写入并覆盖备注展示，这里把 AI 证据补回来，
-    // 避免原来可见的「AI证据」行消失。
-    const evidenceLines = record.ai_evidence?.length
-      ? record.ai_evidence
-      : extractAiEvidence(record.remarks)
-    const missingEvidence = (evidenceLines || [])
-      .map((line) => line.trim())
-      .filter((line) => line && !judgmentText.includes(line))
-    if (missingEvidence.length > 0) {
-      return `${judgmentText}\nAI证据:\n${missingEvidence.map((line) => `- ${line}`).join('\n')}`
-    }
-    return judgmentText
-  }
-  return parsed.valid ? parsed.aiText : (record.remarks || 'NT')
-}
 
 export interface DashboardProps {
   skipProjectSync?: boolean
@@ -2579,11 +2444,26 @@ export default function Dashboard({
         }
       >
         <Table
+          className="case-table-clickable"
           columns={visibleColumns}
           dataSource={filteredCases}
           rowKey="case_key"
           scroll={hasScrollableColumns ? { x: visibleTableWidth } : undefined}
           size="small"
+          onRow={(record) => ({
+            onClick: (event) => {
+              // 勾选框、按钮、下拉、标签、输入框等交互元素不触发进入详情页
+              const target = event.target as HTMLElement | null
+              if (target?.closest(
+                'button, a, input, textarea, select, .ant-checkbox-wrapper, .ant-dropdown-trigger, .ant-select, .ant-tag, .ant-tooltip',
+              )) {
+                return
+              }
+              // 用户拖拽选中文字时不跳转
+              if (window.getSelection?.()?.toString()) return
+              navigate(`/cases/${encodeURIComponent(resolveCaseKey(record))}`)
+            },
+          })}
           onChange={(pagination, filters) => {
             const rawFilter = filters.test_type
             const nextTypeFilter = Array.isArray(rawFilter) ? rawFilter.map(String) : []

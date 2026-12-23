@@ -34,6 +34,7 @@ from app.api.project_stage_routes import router as project_stage_router
 from app.api.stage_version_routes import router as stage_version_router
 from app.api.project_trace_routes import router as project_trace_router
 from app.api.platform_routes import router as platform_router
+from app.api.integration_report_routes import router as integration_report_router
 
 # 全局 session 注册表（替代原来的单 app_state）
 session_store = SessionStore()
@@ -139,6 +140,7 @@ app.include_router(project_stage_router, prefix="/api")
 app.include_router(stage_version_router, prefix="/api")
 app.include_router(project_trace_router, prefix="/api")
 app.include_router(platform_router, prefix="/api")
+app.include_router(integration_report_router, prefix="/api/casegen")
 
 SESSION_HEADER = "X-Session-ID"
 

@@ -5,11 +5,9 @@
  * - 识别集成测试目录下的单个集成测试套件（集成测试不划分 Module）；
  * - 每个用例可运行（调用用例目录的 run.sh：build + gtest + coverage）
  *   与清除（调用 Makefile 的 clean / clean-doc）；
- * - 展示用例文件是否仍为空、最近一次运行结果与覆盖率摘要。
- *
- * 测试报告生成功能暂不实现，页面只展示 run.sh 产物的统计摘要与完整日志。
+ * - 解析并可视化 doc/ 下的 gtest XML、lcov 覆盖率、UNCOVERED_REPORT.md 与日志。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Alert,
   Button,
@@ -35,6 +33,7 @@ import {
 import { isAxiosError } from 'axios'
 import {
   clearIntegrationTestCase,
+  getIntegrationTestReport,
   runIntegrationTestCase,
   scanIntegrationTestTree,
 } from '../../api/integrationApi'
@@ -48,6 +47,7 @@ import { IntegrationCaseDetail } from '../../components/integration/IntegrationC
 import type {
   UnitScriptResult,
   UnitTestCaseInfo,
+  UnitTestReport,
   UnitTestTree,
 } from '../../types/unitRun'
 
@@ -95,6 +95,8 @@ export default function IntegrationTestRunPage() {
   const [scanning, setScanning] = useState(false)
   const [scanError, setScanError] = useState('')
   const [selectedDirectory, setSelectedDirectory] = useState<string | null>(null)
+  const [report, setReport] = useState<UnitTestReport | null>(null)
+  const [reportLoading, setReportLoading] = useState(false)
   const [runningDirectory, setRunningDirectory] = useState<string | null>(null)
   const [clearingDirectory, setClearingDirectory] = useState<string | null>(null)
   const [extraIncludes, setExtraIncludes] = useState(() => readStorage(EXTRA_INCLUDES_KEY))
@@ -102,12 +104,35 @@ export default function IntegrationTestRunPage() {
   const [scriptResult, setScriptResult] = useState<UnitScriptResult | null>(null)
   const [scriptAction, setScriptAction] = useState<'run' | 'clear'>('run')
   const [logOpen, setLogOpen] = useState(false)
+  // 报告请求序号：快速切换用例时丢弃过期响应
+  const reportRequestRef = useRef(0)
 
   const allCases = useMemo(() => flattenCases(tree), [tree])
   const selectedCase = useMemo(
     () => allCases.find(item => item.directory === selectedDirectory) ?? null,
     [allCases, selectedDirectory],
   )
+
+  const loadReport = useCallback(async (caseDirectory: string) => {
+    const requestId = reportRequestRef.current + 1
+    reportRequestRef.current = requestId
+    setReportLoading(true)
+    try {
+      const res = await getIntegrationTestReport(caseDirectory)
+      if (reportRequestRef.current === requestId) {
+        setReport(res.data)
+      }
+    } catch (err) {
+      if (reportRequestRef.current === requestId) {
+        setReport(null)
+        message.error(errorText(err, '读取集成测试报告失败'))
+      }
+    } finally {
+      if (reportRequestRef.current === requestId) {
+        setReportLoading(false)
+      }
+    }
+  }, [])
 
   /** 只刷新用例树（运行 / 清除后更新状态与统计），保持当前选中用例。 */
   const refreshTreeOnly = useCallback(async () => {
@@ -122,8 +147,10 @@ export default function IntegrationTestRunPage() {
 
   const handleSelect = useCallback((caseInfo: UnitTestCaseInfo) => {
     setSelectedDirectory(caseInfo.directory)
+    setReport(null)
     setScriptResult(null)
-  }, [])
+    void loadReport(caseInfo.directory)
+  }, [loadReport])
 
   const runScan = useCallback(async (rawDirectory: string, keepSelection: boolean) => {
     const trimmed = rawDirectory.trim()
@@ -146,20 +173,30 @@ export default function IntegrationTestRunPage() {
         : undefined)
         ?? cases.find(item => item.summary.has_report)
         ?? cases[0]
-      setSelectedDirectory(preferred?.directory ?? null)
-      setScriptResult(null)
+
+      if (preferred) {
+        setSelectedDirectory(preferred.directory)
+        setReport(null)
+        setScriptResult(null)
+        await loadReport(preferred.directory)
+      } else {
+        setSelectedDirectory(null)
+        setReport(null)
+        setScriptResult(null)
+      }
       message.success(
         `已识别 ${data.totals.case_count} 个集成测试用例，${data.totals.report_count} 个已有运行产物`,
       )
     } catch (err) {
       setTree(null)
       setSelectedDirectory(null)
+      setReport(null)
       setScriptResult(null)
       setScanError(errorText(err, '扫描集成测试目录失败'))
     } finally {
       setScanning(false)
     }
-  }, [selectedDirectory])
+  }, [loadReport, selectedDirectory])
 
   // 首次进入时自动扫描上次使用的测试目录
   useEffect(() => {
@@ -220,6 +257,7 @@ export default function IntegrationTestRunPage() {
     }
     if (selectedDirectory !== target.directory) {
       setSelectedDirectory(target.directory)
+      setReport(null)
     }
     setRunningDirectory(target.directory)
     setScriptResult(null)
@@ -233,6 +271,7 @@ export default function IntegrationTestRunPage() {
       writeStorage(EXTRA_DEFINES_KEY, extraDefines)
       setScriptResult(res.data)
       setScriptAction('run')
+      setReport(res.data.report)
       if (res.data.success) {
         message.success(`运行完成，用时 ${(res.data.duration_ms / 1000).toFixed(1)} 秒`)
       } else {
@@ -254,12 +293,14 @@ export default function IntegrationTestRunPage() {
     }
     if (selectedDirectory !== target.directory) {
       setSelectedDirectory(target.directory)
+      setReport(null)
     }
     setClearingDirectory(target.directory)
     try {
       const res = await clearIntegrationTestCase(target.directory)
       setScriptResult(res.data)
       setScriptAction('clear')
+      setReport(res.data.report)
       if (res.data.success) {
         message.success('已清除 build/ 与 doc/ 产物')
       } else {
@@ -272,6 +313,12 @@ export default function IntegrationTestRunPage() {
     } finally {
       setClearingDirectory(null)
     }
+  }
+
+  const handleRefreshReport = async () => {
+    if (!selectedCase) return
+    await loadReport(selectedCase.directory)
+    await refreshTreeOnly()
   }
 
   const totals = tree?.totals
@@ -294,6 +341,7 @@ export default function IntegrationTestRunPage() {
             {totals ? <Tag color="blue">{totals.case_count} 个用例</Tag> : null}
             {totals && totals.tests ? <Tag color="green">通过 {totals.passed}</Tag> : null}
             {totals?.failed ? <Tag color="red">失败 {totals.failed}</Tag> : null}
+            {totals?.uncovered ? <Tag color="orange">未覆盖 {totals.uncovered}</Tag> : null}
           </Space>
           {scriptResult ? (
             <Button icon={<SolutionOutlined />} onClick={() => setLogOpen(true)}>
@@ -359,6 +407,8 @@ export default function IntegrationTestRunPage() {
               {selectedCase ? (
                 <IntegrationCaseDetail
                   caseInfo={selectedCase}
+                  report={report}
+                  reportLoading={reportLoading}
                   runLoading={runningDirectory === selectedCase.directory}
                   clearLoading={clearingDirectory === selectedCase.directory}
                   extraIncludes={extraIncludes}
@@ -367,6 +417,7 @@ export default function IntegrationTestRunPage() {
                   onExtraDefinesChange={setExtraDefines}
                   onRun={() => requestRun(selectedCase)}
                   onClear={() => void handleClear(selectedCase)}
+                  onRefreshReport={() => void handleRefreshReport()}
                 />
               ) : (
                 <Empty description="请从左侧选择集成测试套件" />

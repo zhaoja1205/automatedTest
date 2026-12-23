@@ -1,8 +1,8 @@
 /**
- * 集成测试用例详情面板：运行 / 清除，并展示集成源文件与用例文件状态。
+ * 集成测试用例详情面板：运行 / 清除 / 刷新报告，并展示报告可视化。
  *
- * 报告生成功能暂不提供，这里只展示 run.sh 执行后写入用例摘要的
- * gtest 数量与覆盖率百分比，深入明细可在「集成测试执行」的日志抽屉查看。
+ * 与单元测试详情面板一致：展示 gtest 执行结果、lcov 覆盖率、
+ * UNCOVERED_REPORT.md 与全部产物，支持产物在线预览与打开 lcov HTML 报告。
  */
 import {
   Alert,
@@ -15,15 +15,20 @@ import {
   Popconfirm,
   Row,
   Space,
+  Spin,
   Tag,
   Typography,
 } from 'antd'
 import {
   DeleteOutlined,
+  FolderOpenOutlined,
   PlayCircleOutlined,
+  ReloadOutlined,
 } from '@ant-design/icons'
+import { UnitCaseReport } from '../unittest/UnitCaseReport'
 import { caseStatusTag, hasNoTestCases } from '../unittest/UnitCaseTree'
-import type { UnitTestCaseInfo } from '../../types/unitRun'
+import { getIntegrationTestArtifactText } from '../../api/integrationApi'
+import type { UnitTestCaseInfo, UnitTestReport } from '../../types/unitRun'
 
 const { Text, Title } = Typography
 
@@ -36,6 +41,8 @@ function formatTime(value: string | null | undefined): string {
 
 interface IntegrationCaseDetailProps {
   caseInfo: UnitTestCaseInfo
+  report: UnitTestReport | null
+  reportLoading: boolean
   runLoading: boolean
   clearLoading: boolean
   extraIncludes: string
@@ -44,10 +51,13 @@ interface IntegrationCaseDetailProps {
   onExtraDefinesChange: (value: string) => void
   onRun: () => void
   onClear: () => void
+  onRefreshReport: () => void
 }
 
 export function IntegrationCaseDetail({
   caseInfo,
+  report,
+  reportLoading,
   runLoading,
   clearLoading,
   extraIncludes,
@@ -56,7 +66,16 @@ export function IntegrationCaseDetail({
   onExtraDefinesChange,
   onRun,
   onClear,
+  onRefreshReport,
 }: IntegrationCaseDetailProps) {
+  const hasReport = Boolean(
+    report && (
+      report.test_results
+      || report.coverage
+      || report.uncovered_report.exists
+      || report.html_report.exists
+    )
+  )
   const summary = caseInfo.summary
 
   return (
@@ -107,6 +126,17 @@ export function IntegrationCaseDetail({
                 清除
               </Button>
             </Popconfirm>
+            <Button icon={<ReloadOutlined />} loading={reportLoading} onClick={onRefreshReport}>
+              刷新报告
+            </Button>
+            {report?.html_report.exists && report.html_report.url ? (
+              <Button
+                icon={<FolderOpenOutlined />}
+                onClick={() => window.open(report.html_report.url as string, '_blank')}
+              >
+                HTML 覆盖率报告
+              </Button>
+            ) : null}
           </Space>
         </div>
 
@@ -203,36 +233,37 @@ export function IntegrationCaseDetail({
             doc/
           </Text>
         </Descriptions.Item>
-        <Descriptions.Item label="最近运行">
-          {formatTime(summary.generated_at)}
-        </Descriptions.Item>
-        <Descriptions.Item label="运行结果">
-          <Space size={[4, 4]} wrap>
-            <Tag color="green">通过 {summary.passed}</Tag>
-            {summary.failed > 0 ? <Tag color="red">失败 {summary.failed}</Tag> : <Tag>失败 0</Tag>}
-            {summary.skipped > 0 ? <Tag color="orange">跳过 {summary.skipped}</Tag> : null}
-          </Space>
-        </Descriptions.Item>
-        <Descriptions.Item label="覆盖率" span={2}>
-          <Space size={[4, 4]} wrap>
-            <Tag color="blue">行 {summary.lines_pct == null ? '-' : `${summary.lines_pct}%`}</Tag>
-            <Tag color="geekblue">
-              函数 {summary.functions_pct == null ? '-' : `${summary.functions_pct}%`}
-            </Tag>
-            <Tag color="purple">
-              分支 {summary.branches_pct == null ? '-' : `${summary.branches_pct}%`}
-            </Tag>
-          </Space>
+        <Descriptions.Item label="报告生成时间">
+          {formatTime(report?.generated_at ?? summary.generated_at)}
         </Descriptions.Item>
       </Descriptions>
 
-      {!summary.has_report ? (
+      {reportLoading && !report ? (
         <Card size="small">
-          <Text type="secondary">
-            doc/ 目录暂无运行产物。点击「运行」执行 run.sh 后会生成
-            doc/test_results.xml、coverage_summary.txt 与 coverage/html。
-          </Text>
+          <Space>
+            <Spin size="small" />
+            <Text type="secondary">正在加载 doc/ 报告…</Text>
+          </Space>
         </Card>
+      ) : null}
+
+      {report && !hasReport ? (
+        <Alert
+          type="info"
+          showIcon
+          message="doc/ 目录暂无报告产物"
+          description={
+            !caseInfo.doc_exists
+              ? '该集成测试用例还没有 doc/ 目录，运行 run.sh 后会生成 gtest XML、覆盖率报告与未覆盖报告。'
+              : '运行 run.sh 后会生成 doc/test_results.xml、coverage_summary.txt、coverage/html 与 UNCOVERED_REPORT.md。'
+          }
+        />
+      ) : null}
+
+      {report && hasReport ? (
+        <Spin spinning={reportLoading}>
+          <UnitCaseReport report={report} loadArtifact={getIntegrationTestArtifactText} />
+        </Spin>
       ) : null}
     </Space>
   )

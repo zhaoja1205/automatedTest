@@ -631,17 +631,41 @@ class CommandParser:
 
     @classmethod
     def is_wait_only_step(cls, text: str) -> bool:
-        """判断步骤是否只是等待指令（如「等待2秒」，不含其他动作）。"""
+        """判断步骤是否只是等待指令（如「等待2秒」，不含其他动作）。
+
+        等待时长后紧跟标点分隔的补充说明（如「等待8小时，ss」「等待8小时，观察日志」），
+        只要说明里没有可执行命令，仍按纯等待步骤处理（说明文字忽略）；
+        「等待30秒后查看输出」这类无标点分隔、直接跟动作的写法不算纯等待。
+        """
         if not text:
             return False
         normalized = str(text).translate(cls._FULLWIDTH_DIGITS)
         # 终端标注（如「等待2秒（终端B）」）不是动作，判断前先去掉
         normalized = cls._TERMINAL_ANNOTATION_PATTERN.sub('', normalized)
-        if not cls._WAIT_UNIT_PATTERN.search(normalized):
+        matches = list(cls._WAIT_UNIT_PATTERN.finditer(normalized))
+        if not matches:
             return False
         remainder = cls._WAIT_UNIT_PATTERN.sub("", normalized)
         remainder = re.sub(r"[：:，,。．.；;、\s（）()【】\[\]]+", "", remainder)
-        return not remainder
+        if not remainder:
+            return True
+        # 等待词之前不能有其他动作内容（允许「请/先/然后」等引导语）
+        first = matches[0]
+        before = cls._LEADING_PROSE_PATTERN.sub('', normalized[:first.start()].strip())
+        before = re.sub(r"[：:，,。．.；;、\s（）()【】\[\]]+", "", before)
+        if before:
+            return False
+        # 等待时长与补充说明之间必须有标点分隔
+        tail = normalized[first.end():]
+        if not re.match(r'^\s*[，,、。；;：:]', tail):
+            return False
+        tail_body = re.sub(r"[\s，,、。；;：:（）()【】\[\]]+", "", tail)
+        # 补充说明里含可执行命令或显式命令引导语时不算纯等待
+        if cls.extract_command(tail_body):
+            return False
+        if re.search(r'(?:执行|运行|输入|敲入|键入)(?:命令|指令)', tail_body):
+            return False
+        return True
 
     @classmethod
     def _attach_step_waits(cls, steps: List["CommandStep"], text: str) -> List["CommandStep"]:
@@ -680,7 +704,11 @@ class CommandParser:
 
     @staticmethod
     def parse_steps_numbered(text: str) -> List[Tuple[int, str]]:
-        """切分步骤并保留原始编号。返回 [(step_num, step_text), ...]"""
+        """切分步骤并保留原始编号。返回 [(step_num, step_text), ...]
+
+        相同编号只保留第一次出现的步骤：中英对照的用例常在中文章节后
+        再附一份从 1 重新编号的英文翻译，重复编号的英文部分直接忽略。
+        """
         if not text:
             return []
         # 找到所有编号标记及其位置
@@ -691,13 +719,18 @@ class CommandParser:
             stripped = text.strip()
             return [(1, stripped)] if stripped else []
         result = []
+        seen_nums = set()
         for i, m in enumerate(matches):
             step_num = int(m.group(1))
             start = m.end()
             end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
             content = text[start:end].strip()
-            if content:
-                result.append((step_num, content))
+            if not content:
+                continue
+            if step_num in seen_nums:
+                continue
+            seen_nums.add(step_num)
+            result.append((step_num, content))
         return result
 
     # ------------------------------------------------------------------

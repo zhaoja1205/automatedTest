@@ -14,6 +14,10 @@ import type {
   UnitTestReport,
   UnitTestTree,
 } from '../types/unitRun'
+import type {
+  IntegrationReport,
+  IntegrationReportRequest,
+} from '../types/integrationReport'
 
 /** 扫描集成测试被测源码目录 */
 export const scanIntegrationSourceDirectory = (path: string) =>
@@ -71,4 +75,28 @@ export const getIntegrationTestReport = (caseDirectory: string) =>
   api.get<UnitTestReport>(
     '/casegen/integration-test/report',
     { params: { case_directory: caseDirectory }, timeout: 60000 },
+  )
+
+/** 读取集成测试 doc/ 下单个产物文件内容（日志 / XML / Markdown 在线预览）。 */
+export const getIntegrationTestArtifactText = (caseDirectory: string, name: string) =>
+  api.post<string>(
+    '/casegen/integration-test/artifact-text',
+    { case_directory: caseDirectory, name },
+    { timeout: 30000, responseType: 'text' },
+  )
+
+/** 生成集成测试报告：解析集成测试 CASE_BEGIN 用例表并关联 gtest 结果。 */
+export const buildIntegrationTestReport = (data: IntegrationReportRequest) =>
+  api.post<IntegrationReport>(
+    '/casegen/integration-report/build',
+    data,
+    { timeout: 120000 },
+  )
+
+/** 导出集成测试报告 Excel（按软件集成测试用例模板填写）。 */
+export const exportIntegrationTestReport = (data: IntegrationReportRequest) =>
+  api.post<Blob>(
+    '/casegen/integration-report/export',
+    data,
+    { timeout: 300000, responseType: 'blob' },
   )

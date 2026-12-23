@@ -7,6 +7,86 @@
 
 ---
 
+## [未发布] — 2026-12-22 — 相同步骤编号只识别第一次出现（跳过英文翻译列表）
+
+### 修复 — 中英对照用例的英文翻译步骤不再被重复解析
+
+- **`backend/app/core/command_parser.py`** — `parse_steps_numbered()` 对相同编号只保留第一次出现的步骤：中英对照用例常在中文章节后再附一份从 1 重新编号的英文翻译，重复编号的内容（含英文翻译里的命令）直接忽略；内容为空的不占用编号，整份步骤全为英文时行为不变
+- **`backend/tests/test_duplicate_step_numbers.py`** — 新增用例：中英两份编号列表只解析中文部分、纯英文步骤保持解析、首次出现内容为空时保留后续同编号步骤
+- **`backend/app/core/command_parser.py`** — `is_wait_only_step()` 支持等待时长后跟标点分隔的补充说明（如「等待8小时，ss」「等待8小时，观察日志」）：补充说明不含可执行命令、也不是显式命令引导语时仍识别为纯等待步骤；「等待30秒后查看输出」这类直接跟动作的写法仍不视为纯等待；「等待2秒，执行命令：ls」照常解析命令并挂接等待时长
+- **`backend/tests/test_step_wait.py`** — 新增用例：等待时长后跟标点分隔补充说明仍为纯等待步骤、补充说明含命令时照常解析命令并挂等待
+
+---
+
+## [未发布] — 2026-12-21 — 跳板机模式推送失败不再误报缺少 sshpass
+
+### 修复 — SFTP 写入失败被 scp 回退掩盖成「请安装 sshpass」
+
+- **`backend/app/core/ssh_manager.py`** — `upload_file()` / `download_file()` 区分 SFTP 失败类型：只有 `open_sftp()` 失败（板端未启用 sftp-server、通道异常等）才回退 scp；SFTP 已建立但 `put` / `mkdir` / `get` 返回远端错误时直接抛出真实原因（含失败的板端路径与 SFTP 详情），不再走 scp 回退。此前跳板机模式下任何 SFTP 异常都会回退 scp，而 scp 回退依赖 sshpass，最终报错变成「跳板机模式的文件传输需要 sshpass」，把「目标路径无写权限，SFTP 返回 Failure」这一真实原因掩盖掉；勾选「sudo 中转」后可成功也印证了这一点（先写 /tmp 再 sudo cp）。新增 `_SftpOpError` 保存远端路径与原始异常，`_sftp_failure_message()` 按权限 / 不存在 / 其他分类给出可操作提示（如「可勾选『sudo 中转』后重试」）
+- **`backend/app/api/routes.py`** — `_push_failure_hint()` 在消息已含「sudo 中转」提示时不再重复追加
+- **`backend/tests/test_scp_transfer.py`** — 新增 SFTP 写失败不回退 scp、递归上传 mkdir 被拒上报远端目录、下载远端错误不回退 scp 三个用例
+
+---
+
+## [未发布] — 2026-12-18 — 单元测试提示词不再提供源码目录
+
+### 变更 — 单元测试 AI 提示词（总览 + 单文件）只基于测试目录内的被测代码
+
+- **`backend/app/api/casegen_routes.py`** — `_build_unit_test_ai_prompt()` 与 `_build_unit_test_root_prompt()` 移除「源码项目根目录」、源文件在源码项目中的绝对 / 相对路径，以及未覆盖报告中的「源码项目路径」字段；仅列出测试目录内 `mirror/` 下的被测代码，要求 AI 只依据测试目录内的代码编写单元测试，缺失头文件在 `stubs/` 中建立 shadow 头文件，不得访问或依赖测试目录之外的源码目录
+- **`frontend/src/pages/casegen/UnitTestGenPage.tsx`** — 更新 AI_PROMPT.md 说明文案（不再包含源码项目路径）
+- **`backend/app/templates/unit_test/README.md`** — 同步模板 AI_PROMPT.md 说明
+- **`backend/tests/test_unit_test_scaffold.py`** — 提示词回归断言改为校验不包含源码目录路径、「源码项目根目录」与「源码项目路径」
+
+---
+
+## [未发布] — 2026-12-18 — 集成测试提示词不再提供源码目录
+
+### 变更 — 集成测试 AI 提示词只基于测试目录内的被测代码
+
+- **`backend/app/api/integration_routes.py`** — `_build_integration_ai_prompt()` 移除「源码项目根目录」与源文件的源码绝对路径，仅列出测试目录内 `mirror/` 下的被测源文件，要求 AI 只依据测试目录内的代码编写集成测试，缺失头文件在 `stubs/` 中建立 shadow 头文件，不得访问或依赖测试目录之外的源码目录；提示词中不再暴露源码目录路径
+- **`backend/tests/test_integration_test_scaffold.py`** — 提示词回归断言改为校验不包含源码目录路径与「源码项目根目录」
+
+---
+
+## [未发布] — 2026-12-18 — 集成测试报告生成与导出
+
+### 新增 — 集成测试报告（按《软件集成测试用例模板.xlsx》导出）
+
+- **`backend/app/templates/integration_test/软件集成测试用例模板.xlsx`** — 纳入项目模板
+- **`backend/app/api/integration_report_routes.py`** — 新增集成测试报告模块（`/api/casegen/integration-report`）：解析集成测试 `test_*.cpp` 中的 `CASE_BEGIN` / `CASE_END` 注释块（Test Class / Test API / Test Case ID / Test Case / Test Case Types / Test method / Test case design method / precondition / Test Procedure / Expect Result / Automation / Test Module），关联 `doc/test_results.xml` 的 gtest 结果与 `doc/coverage_summary.txt` / `doc/coverage_uut.info` 覆盖率；`POST /integration-report/build` 返回报告数据，`POST /integration-report/export` 按模板填充导出 Excel（`2-测试用例` 写入用例明细并按需扩展 / 裁剪带样式数据行、`1-测试用例统计` 按 Test Module 汇总 API 总数 / 已覆盖 API / 覆盖率 / 用例总数 / 已执行 / 通过 / 执行率 / 通过率、`Introduction 简介` 的 5 Test Object 写入模块 / 功能 / 软件版本、封面日期同步测试日期）
+- **`backend/app/main.py`** — 挂载 `integration_report_router`
+- **`frontend/src/types/integrationReport.ts`** — 集成测试报告类型
+- **`frontend/src/api/integrationApi.ts`** — 新增 `buildIntegrationTestReport()` / `exportIntegrationTestReport()`
+- **`frontend/src/pages/integrationtest/IntegrationTestReportPage.tsx`** — 集成测试报告页面：输入集成测试目录，展示用例表、统计、覆盖率与筛选，支持生成报告与导出 Excel
+- **`frontend/src/App.tsx`** / **`frontend/src/components/Layout.tsx`** — 新增 `/integrationtest/report` 路由与「单元测试 → 集成测试报告」菜单
+- **`scripts/user_manual_content.py`** / **`docs/测试执行管理系统_使用说明.docx`** — 补充集成测试与集成测试报告说明、接口列表，并重新生成说明书
+- **`backend/tests/test_integration_test_report.py`** — 新增集成测试报告测试：注释解析、gtest 结果关联、覆盖率汇总、TEST 宏兜底、空文件、无测试文件报错、模板导出（用例表 / 统计表 / Introduction / 封面 / 扩展行 / 空行处理）
+
+---
+
+## [未发布] — 2026-12-18 — 集成测试执行页与单元测试执行页对齐
+
+### 变更 — 集成测试执行页展示完整报告可视化
+
+- **`backend/app/api/unit_run_routes.py`** — 抽出 `_read_artifact_text()` 复用产物文本读取（文件名合法性、后缀、大小上限校验），`/artifact-text` 接口改为调用它
+- **`backend/app/api/integration_routes.py`** — 新增 `POST /api/casegen/integration-test/artifact-text` 接口，复用 `_read_artifact_text()` 读取集成测试 `doc/` 下单个产物文件内容（用于日志 / XML / Markdown 在线预览）
+- **`frontend/src/api/integrationApi.ts`** — 新增 `getIntegrationTestArtifactText()` API
+- **`frontend/src/components/unittest/UnitCaseReport.tsx`** — `UnitCaseReport` 新增可选 `loadArtifact` 属性，默认仍用单元测试接口，集成测试传入自己的接口，报告可视化组件完全复用
+- **`frontend/src/components/integration/IntegrationCaseDetail.tsx`** — 与 `UnitCaseDetail` 对齐：新增「刷新报告」「HTML 覆盖率报告」按钮，展示报告生成时间、加载态与 `UnitCaseReport` 可视化（用例结果统计 / 覆盖率 / 覆盖率明细 / 未覆盖报告 / 产物与日志预览）
+- **`frontend/src/pages/integrationtest/IntegrationTestRunPage.tsx`** — 选中用例、扫描完成、运行 / 清除后加载集成测试报告；新增报告请求序号防止过期响应；顶部统计新增「未覆盖」标签；向 `IntegrationCaseDetail` 传入 `report` / `reportLoading` / `onRefreshReport`
+- **`backend/tests/test_integration_test_scaffold.py`** — 新增集成测试报告与产物文本接口回归用例
+
+---
+
+## [未发布] — 2026-12-18 — 集成测试提示词补充用例固定格式注释
+
+### 新增 — 集成测试用例固定格式注释
+
+- **`backend/app/api/integration_routes.py`** — `_build_integration_ai_prompt()` 新增第 4 节「每个用例必须带固定格式注释」，要求每个 `TEST` / `TEST_F` 正上方写入 `CASE_BEGIN` / `CASE_END` 注释块，字段顺序固定为 Test Class / Test API / Test Case ID / Test Case / Test Case Types / Test method / Test case design method / precondition / Test Procedure / Expect Result / Automation / Test Module，并说明各字段填写规则；原「修改范围」顺延为第 5 节，工作步骤第 5 条补充按第 4 节添加注释的要求
+- **`backend/tests/test_integration_test_scaffold.py`** — 提示词回归断言补充固定格式注释章节与 12 个字段的顺序校验
+
+---
+
 ## [4.0.0] — 2026-12-23 — 全自动化里程碑版
 
 ### 新增 — 核心能力升级与全链路自动化

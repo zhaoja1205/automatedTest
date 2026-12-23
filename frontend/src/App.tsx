@@ -1,5 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate, useParams, useSearchParams } from 'react-router-dom'
 import Layout from './components/Layout'
+import CaseDetailPage from './pages/CaseDetailPage'
+import IntegrationTestReportPage from './pages/integrationtest/IntegrationTestReportPage'
 import LogViewer from './pages/LogViewer'
 import BoardLogPage from './pages/BoardLogPage'
 import WorkspaceConfigPage from './pages/WorkspaceConfigPage'
@@ -77,6 +79,10 @@ function App() {
           <Route path="/workbench/unit" element={<WorkbenchPage key="unit" mode="unit" />} />
           <Route path="/workbench/integration" element={<WorkbenchPage key="integration" mode="integration" />} />
           <Route path="/workbench/logs/board" element={<BoardLogPage />} />
+          {/* 单条用例详情（由执行测试页用例表格进入） */}
+          <Route path="/cases/:caseKey" element={<CaseDetailPage />} />
+          {/* 集成测试报告 */}
+          <Route path="/integrationtest/report" element={<IntegrationTestReportPage />} />
           <Route path="/logs" element={<LogViewer />} />
           <Route path="/logs/board" element={<Navigate to="/workbench/logs/board" replace />} />
           <Route path="/config/ssh" element={<Navigate to="/workbench/execute" replace />} />
@@ -94,7 +100,6 @@ function App() {
           <Route path="/records/reports/:reportId" element={<ReportViewPage />} />
           <Route path="/casegen/merge" element={<MergeCasesPage />} />
           <Route path="/unittest/config" element={<UnitTestConfigPage />} />
-
           {/* 旧路由重定向（P4 §6.6） */}
           <Route path="/aspice/projects" element={<Navigate to="/projects" replace />} />
           <Route path="/aspice/new" element={<Navigate to="/projects/new" replace />} />
@@ -106,7 +111,7 @@ function App() {
           <Route path="/casegen/integration" element={<ProjectStageRedirect stage="swe5" />} />
           <Route path="/casegen" element={<ProjectStageRedirect stage="swe6" tab="casegen" />} />
 
-          {/* 代码分析 */}
+          {/* 函数流程图 / 代码分析 */}
           <Route path="/flowchart" element={<FlowchartPage />} />
           <Route path="/seqdiag/projects" element={<SeqDiagProjectsPage />} />
           <Route path="/seqdiag/workspace/:projectId" element={<SeqDiagWorkspacePage />} />

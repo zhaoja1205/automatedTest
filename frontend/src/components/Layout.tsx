@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Layout as AntLayout, Menu, Badge, message } from 'antd'
+import { Layout as AntLayout, Menu, Badge, Tooltip, message } from 'antd'
 import {
   ExperimentOutlined,
   FileTextOutlined,
@@ -19,6 +19,9 @@ import {
   BookOutlined,
   PlayCircleOutlined,
   DesktopOutlined,
+  FileDoneOutlined,
+  MenuFoldOutlined,
+  MenuUnfoldOutlined,
 } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
@@ -51,6 +54,7 @@ const WORKBENCH_SIDER_MENUS = [
   { key: '/records/reports', icon: <BarChartOutlined />, label: '测试报告' },
   { key: 'divider-casegen', type: 'divider' as const },
   { key: '/casegen/merge', icon: <MergeCellsOutlined />, label: '合并测试用例' },
+  { key: '/integrationtest/report', icon: <FileDoneOutlined />, label: '集成测试报告' },
   { key: 'divider-unit-config', type: 'divider' as const },
   { key: '/unittest/config', icon: <SettingOutlined />, label: '单元测试配置' },
 ]
@@ -81,7 +85,25 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const sshConfig = useStore((state) => state.sshConfig)
   const isConnected = useStore((state) => state.isConnected)
   const isRunning = useStore((state) => state.isRunning)
-  const [collapsed, setCollapsed] = useState(false)
+  // 侧边栏收起状态持久化，刷新后沿用上次的展开/收起选择
+  const [collapsed, setCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('automatedTest.siderCollapsed') === '1'
+    } catch {
+      return false
+    }
+  })
+  const toggleCollapsed = () => {
+    setCollapsed((value) => {
+      const next = !value
+      try {
+        localStorage.setItem('automatedTest.siderCollapsed', next ? '1' : '0')
+      } catch {
+        // 隐私模式 / 存储已满时忽略
+      }
+      return next
+    })
+  }
   const [lastProjectId, setLastProjectId] = useState(() => getLastProject() || '')
   const [lastProjectName, setLastProjectName] = useState(() => getLastProjectName() || '')
 
@@ -163,6 +185,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const sshStatusDot = sshConfigured ? 'success' as const : 'default' as const
 
   const selectedKey = (() => {
+    // 单条用例详情页由用例表格进入，侧边栏保持高亮「软件测试执行」
+    if (path.startsWith('/cases/')) return '/workbench/execute'
     if (path === '/' || path === '') return '/workbench/execute'
     if (path.startsWith('/workbench/execute')) return '/workbench/execute'
     if (path.startsWith('/workbench/unit')) return '/workbench/unit'
@@ -187,6 +211,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/records/reports')) return '/records/reports'
     if (path.startsWith('/records/runs') || path.startsWith('/records/compare')) return '/records/runs'
     if (path.startsWith('/unittest/config')) return '/unittest/config'
+    if (path.startsWith('/integrationtest/report')) return '/integrationtest/report'
     if (path.startsWith('/unittest') || path.startsWith('/casegen/unit')) return '/workbench/unit'
     if (path.startsWith('/integrationtest') || path.startsWith('/casegen/integration')) return '/workbench/integration'
     if (path.startsWith('/casegen/merge')) return '/casegen/merge'
@@ -317,6 +342,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         {/* ===== 左侧 Sider（白底 + 右侧细线） ===== */}
         <Sider
           collapsible
+          trigger={null}
           collapsed={collapsed}
           onCollapse={setCollapsed}
           width={180}
@@ -327,6 +353,16 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           <div className="sider-logo">
             <ExperimentOutlined className="logo-icon" />
             <span className="logo-text">{siderTitle}</span>
+            <Tooltip title={collapsed ? '展开菜单' : '收起菜单'} placement="right">
+              <button
+                type="button"
+                className="sider-collapse-btn"
+                aria-label={collapsed ? '展开菜单' : '收起菜单'}
+                onClick={toggleCollapsed}
+              >
+                {collapsed ? <MenuUnfoldOutlined /> : <MenuFoldOutlined />}
+              </button>
+            </Tooltip>
           </div>
           <Menu
             mode="inline"

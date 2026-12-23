@@ -1485,7 +1485,6 @@ def _same_stem_headers(source_path: str) -> list[str]:
 
 
 def _build_unit_test_root_prompt(
-    root: str,
     test_root: str,
     items: list[dict],
 ) -> str:
@@ -1500,20 +1499,20 @@ def _build_unit_test_root_prompt(
 你是熟悉 GoogleTest、C/C++ 单元测试、桩（stub/mock）设计和覆盖率分析的测试工程师。
 本测试目录需要为下列被测源文件生成单元测试。请按子目录逐个执行，不要跳过。
 
-- 源码项目根目录（查找依赖和头文件时使用）：`{root}`
 - 测试目录根：`{test_root}`
 - 内置工具链：`{test_root}/tools/gtest`、`{test_root}/tools/lcov`
+- 只依据各测试目录内 `mirror/` 下的被测代码编写用例：不要访问、查找或依赖测试目录之外的任何源码目录；缺少的依赖头文件在对应测试目录内自行补齐。
 
 ## 执行方式
 
 1. 依次进入下表每个测试目录，阅读并严格遵守该目录内的 `AI_PROMPT.md`。
-2. 按提示词要求从源码项目根目录查找并复制所需头文件，不依赖源码项目路径参与构建。
+2. 按提示词要求补齐缺失的头文件：`mirror/` 中已有的直接使用，其余在对应测试目录的 `stubs/` 中建立 shadow 头文件，所有构建依赖都必须位于测试目录内，不依赖源码项目路径参与构建。
 3. 在对应 `stubs/` 中按需添加桩，在 `test_*.cpp` 中生成尽可能高覆盖率的 gtest 用例。
 4. 如果源文件包含 static 函数，必须按子目录提示词第 3 节在 `mirror` 源文件末尾追加 `UNIT_TEST_ENABLED` UT Helper 块，为每个 static 函数提供 `UT_<函数名>` direct-call wrapper，并用 `LCOV_EXCL_START/STOP` 排除覆盖率统计。
 5. 每个 `TEST` / `TEST_F` 上方必须按子目录提示词中的固定 `CASE_BEGIN` / `CASE_END` 字段格式添加注释，便于后续程序解析。
 6. 每个目录执行 `bash run.sh`，确认 build、gtest、coverage 全部成功，覆盖率尽可能高。
 7. 每个目录完成最终覆盖率分析后，必须按子目录提示词第 5 节生成固定格式的 `doc/UNCOVERED_REPORT.md`，逐条列出未覆盖的函数、行、分支和条件及补充建议；覆盖率 100% 时也要生成。
-8. 只修改各测试目录内的测试代码、stubs 和必要的 Makefile include 配置；`mirror` 业务代码不得改动，唯一例外是文件末尾的 UT Helper 块；不要修改源码项目。
+8. 只修改各测试目录内的测试代码、stubs 和必要的 Makefile include 配置；`mirror` 业务代码不得改动，唯一例外是文件末尾的 UT Helper 块；不要访问或修改测试目录之外的任何源码 / 文件。
 
 ## 源文件任务列表
 
@@ -1524,33 +1523,27 @@ def _build_unit_test_root_prompt(
 
 
 def _build_unit_test_ai_prompt(
-    root: str,
     test_root: str,
     test_dir: str,
     plan: dict,
 ) -> str:
     """生成交给 AI 工具的单文件单元测试提示词。
 
-    提示词只描述任务与约束：源项目路径供 AI 查找并拷贝依赖头文件，
-    生成的测试代码不得依赖源码项目路径构建。
+    提示词只基于测试目录内 mirror 下的被测代码，不提供源码项目路径；
+    生成的测试代码与构建依赖都必须位于测试目录内。
     """
-    source_abs = plan["source_path"]
     source_name = plan["source_name"]
     source_stem = plan["source_stem"]
-    source_relative = plan["file"].replace(os.sep, "/")
     test_dir_abs = test_dir.replace(os.sep, "/")
     test_root_abs = test_root.replace(os.sep, "/")
 
     return f"""# 单元测试用例生成提示词
 
 你是一名熟悉 GoogleTest、C/C++ 单元测试、桩（stub/mock）设计和覆盖率分析的测试工程师。
-请在当前测试目录内，为下面这个被测源文件编写尽可能高覆盖率的 gtest 单元测试，并保证可以直接构建执行。
+请在当前测试目录内，根据 `mirror/` 中已提供的被测代码编写尽可能高覆盖率的 gtest 单元测试，并保证可以直接构建执行。
 
 ## 1. 任务上下文
 
-- 源码项目根目录（查找依赖和头文件时使用）：`{root}`
-- 被测源文件在源码项目中的路径：`{source_abs}`
-- 被测源文件相对源码项目根目录的路径：`{source_relative}`
 - 被测源文件在本测试目录的 mirror 副本：`{test_dir_abs}/mirror/{source_name}`
 - 目标测试文件：`{test_dir_abs}/test_{source_stem}.cpp`（当前为空）
 - 桩 / mock 目录：`{test_dir_abs}/stubs/`（当前为空）
@@ -1559,15 +1552,16 @@ def _build_unit_test_ai_prompt(
 - 测试产物目录：`{test_dir_abs}/doc/`
 - 未覆盖部分报告（最终必须生成）：`{test_dir_abs}/doc/UNCOVERED_REPORT.md`
 - 内置工具链：`{test_root_abs}/tools/gtest`、`{test_root_abs}/tools/lcov`
+- 只依据本测试目录内的代码编写用例：不要访问、查找或依赖测试目录之外的任何源码目录。
 - 被测源文件 mirror 副本的业务代码必须保持原样；只允许在文件末尾追加 `#ifdef UNIT_TEST_ENABLED` 的 UT Helper 块（见第 3 节）。
 
 ## 2. 工作步骤
 
 1. 阅读被测源文件、同目录头文件以及调用链，识别所有函数、分支、循环、错误返回和边界条件。
-2. 根据源文件中的 `#include` 和实际调用关系，在源码项目根目录 `{root}` 下查找需要的头文件。**构建时需要的头文件要直接复制到本测试目录内**，不能依赖源码项目路径参与编译（gtest / lcov 工具除外）：
-   - 能直接使用的真实头文件优先复制；保持 `#include` 中出现的相对路径结构，必要时复制到 `stubs/` 或 `mirror/`。
-   - 如果新增了 include 根目录，请在 Makefile 的 `EXTRA_INCLUDES` / `INCLUDES` 中补充对应的 `-I` 参数。
-   - 只有确实无法在 host 环境编译的 SDK / OS / 硬件头文件，才在 `stubs/` 中建立同名 shadow 头文件。
+2. 根据源文件中的 `#include` 与实际调用关系补齐缺失的头文件，**所有构建需要的头文件都必须位于本测试目录内**，不能引用测试目录之外的路径（gtest / lcov 工具除外）：
+   - `mirror/` 中已有同主文件名头文件的直接使用。
+   - 其余头文件按代码中的使用方式在 `stubs/` 中建立同名 shadow 头文件，声明被测代码实际用到的类型、宏与函数原型；保持与 `#include` 中出现的相对路径结构一致，必要时复制到 `mirror/`，或调整 `EXTRA_INCLUDES` / `INCLUDES` 中的 `-I` 参数。
+   - 不得访问测试目录之外的文件，也不要修改源码项目中的任何文件。
 3. 对外部依赖（硬件寄存器、OS 调用、SDK、其他模块函数、全局状态等）在 `stubs/` 中编写最小可用桩。桩的函数签名要与真实头文件一致，并尽量做到返回值、输出参数和调用次数可控。Makefile 默认编译 `stubs/*.c`；如果新增子目录或需要额外源文件，请同步完善 `MOCK_SRCS`。
 4. 在 `test_{source_stem}.cpp` 中编写 gtest 用例。每个用例只验证一个明确行为，使用有效的 `EXPECT_*` / `ASSERT_*` 断言，不写空测试，不依赖真实硬件、网络、sleep 或不确定的时序。
 5. 执行 `bash run.sh`，根据 `doc/build.log`、`doc/test_execution.log`、`doc/test_results.xml` 和 `doc/coverage_summary.txt` 修复编译 / 链接 / 断言问题，并迭代补充用例，直到全部测试通过且覆盖率尽可能高。
@@ -1651,7 +1645,6 @@ TEST_F(ExampleSuite, ExampleCase) {{
 
 ## 概要
 - 源文件: {source_name}
-- 源码项目路径: {source_abs}
 - 覆盖率摘要: 行 <xx>% / 函数 <xx>% / 分支 <xx>%
 - 未覆盖行数: <N>
 - 未覆盖分支数: <N>
@@ -1683,7 +1676,7 @@ TEST_F(ExampleSuite, ExampleCase) {{
 
 - 只修改本测试目录内的 `test_{source_stem}.cpp`、`stubs/`、必要的 include 路径和 Makefile 编译参数。
 - `mirror/{source_name}` 中的生产代码不得改动；唯一允许的修改是在文件末尾追加第 3 节规定的 `UNIT_TEST_ENABLED` UT Helper 块（direct-call wrappers + 地址导出），并放在 `LCOV_EXCL_START` / `LCOV_EXCL_STOP` 之间。
-- 不要修改源码项目中的任何文件。
+- 不要访问或修改测试目录之外的任何源码 / 文件；不要依赖外部源码目录参与编译。
 - 不要删除 `doc/` 产物，不要改动 `tools/` 工具链。
 - 完成后运行 `bash run.sh`，确认 build、gtest、coverage 全部成功；再按第 5 节生成/更新 `doc/UNCOVERED_REPORT.md`，并把覆盖率结论和报告路径写入最终回复。
 """
@@ -1910,7 +1903,7 @@ def _generate_unit_test_scaffold(
 
         # 交给 AI 工具的单文件测试用例生成提示词
         prompt_path = os.path.join(test_dir, "AI_PROMPT.md")
-        prompt_content = _build_unit_test_ai_prompt(root, test_root, test_dir, plan)
+        prompt_content = _build_unit_test_ai_prompt(test_root, test_dir, plan)
         _write_text_if_absent(prompt_path, prompt_content, test_root, created, skipped)
 
         # build + gtest + coverage 脚本
@@ -1944,7 +1937,7 @@ def _generate_unit_test_scaffold(
 
     # 测试目录根下的总览提示词：一次驱动全部源文件的 AI 生成任务
     root_prompt_path = os.path.join(test_root, "AI_PROMPT.md")
-    root_prompt_content = _build_unit_test_root_prompt(root, test_root, items)
+    root_prompt_content = _build_unit_test_root_prompt(test_root, items)
     _write_text_if_absent(root_prompt_path, root_prompt_content, test_root, created, skipped)
 
     return {

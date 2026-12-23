@@ -108,9 +108,14 @@ function priorityColor(value: string): string {
 
 interface UnitCaseReportProps {
   report: UnitTestReport
+  /** 读取 doc/ 产物文本；默认使用单元测试接口，集成测试传入自己的接口 */
+  loadArtifact?: (caseDirectory: string, name: string) => Promise<{ data: string }>
 }
 
-export function UnitCaseReport({ report }: UnitCaseReportProps) {
+export function UnitCaseReport({
+  report,
+  loadArtifact = getUnitTestArtifactText,
+}: UnitCaseReportProps) {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewName, setPreviewName] = useState('')
   const [previewLoading, setPreviewLoading] = useState(false)
@@ -128,7 +133,7 @@ export function UnitCaseReport({ report }: UnitCaseReportProps) {
     setPreviewOpen(true)
     setPreviewLoading(true)
     try {
-      const res = await getUnitTestArtifactText(report.case_directory, name)
+      const res = await loadArtifact(report.case_directory, name)
       setPreviewContent(res.data)
     } catch (err) {
       const detail = isAxiosError(err) ? err.response?.data?.detail : ''

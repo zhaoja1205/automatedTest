@@ -82,6 +82,10 @@ class CaseUpdateRequest(BaseModel):
     执行日志与手动高亮行。"""
     case_key: str = ""
     case_id: str = ""
+    # 修改后的用例编号（case_id 仍作为查找键使用，避免与 case_key 混淆）
+    new_case_id: Optional[str] = None
+    # 用例描述
+    description: Optional[str] = None
     # 手动编辑的测试状态（Pass / Fail / NT / NA / BLOCK / Review）
     status: Optional[str] = None
     test_steps: Optional[str] = None
@@ -1416,7 +1420,9 @@ async def update_case(request: Request, payload: CaseUpdateRequest):
         raise HTTPException(status_code=400, detail="执行进行中，暂不能编辑用例内容")
 
     if (
-        payload.status is None
+        payload.new_case_id is None
+        and payload.description is None
+        and payload.status is None
         and payload.test_steps is None
         and payload.expected_result is None
         and payload.result_text is None
@@ -1451,6 +1457,19 @@ async def update_case(request: Request, payload: CaseUpdateRequest):
         raise HTTPException(status_code=404, detail="未找到对应用例")
 
     updated_fields = []
+    if payload.new_case_id is not None:
+        new_case_id = str(payload.new_case_id).strip()
+        if not new_case_id:
+            raise HTTPException(status_code=400, detail="用例编号不能为空")
+        if len(new_case_id) > 255:
+            raise HTTPException(status_code=400, detail="用例编号过长（最多 255 个字符）")
+        if matched_case.get("case_id") != new_case_id:
+            matched_case["case_id"] = new_case_id
+            updated_fields.append("用例编号")
+    if payload.description is not None:
+        if matched_case.get("description") != payload.description:
+            matched_case["description"] = payload.description
+            updated_fields.append("用例描述")
     if payload.status is not None:
         # 手动修改测试状态：只改状态列，不覆盖实际结果 / BUG 判定内容。
         # 下载结果时 ``_apply_edits_to_handler`` 会把这个状态写回工作簿。
@@ -2429,6 +2448,8 @@ def _apply_session_case_edits(
             f"{sc.get('row_number', 0)}:{sc.get('case_id', '')}"
         )
         overrides[key] = {
+            "case_id": sc.get("case_id") or "",
+            "description": sc.get("description") or "",
             "test_steps": sc.get("test_steps") or "",
             "expected_result": sc.get("expected_result") or "",
             "remarks": sc.get("remarks") or "",
@@ -2452,6 +2473,19 @@ def _apply_session_case_edits(
         if not edit:
             continue
         changed = False
+        case_id = edit["case_id"].strip()
+        if (
+            case_id
+            and (tc.case_id or "") != case_id
+            and handler.update_case_id(key, case_id, save=False)
+        ):
+            changed = True
+        description = edit["description"]
+        if (
+            (tc.description or "") != description
+            and handler.update_content_field(key, "description", description, save=False)
+        ):
+            changed = True
         steps = edit["test_steps"]
         if (
             (tc.test_steps or "") != steps
@@ -3613,7 +3647,12 @@ def _push_failure_hint(message: str, use_sudo: bool, board_type: str) -> str:
     """为常见推送失败补充操作提示。"""
     text = (message or "").strip()
     lowered = text.lower()
-    if "permission denied" in lowered and not use_sudo and board_type == "linux":
+    if (
+        "permission denied" in lowered
+        and not use_sudo
+        and board_type == "linux"
+        and "sudo 中转" not in text
+    ):
         text += "；目标目录无写权限，可勾选「sudo 中转」后重试"
     if use_sudo and ("password is required" in lowered or "no password was provided" in lowered):
         text += "；请在 SSH 配置中填写板端 sudo 密码"

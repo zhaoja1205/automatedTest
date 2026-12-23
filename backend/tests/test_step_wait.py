@@ -134,3 +134,28 @@ def test_ai_parsed_step_inherits_wait_seconds():
     assert replaced[0].kind == "command"
     assert replaced[0].command == "ls -l"
     assert replaced[0].wait_seconds == 2.0
+
+
+def test_wait_step_with_trailing_note_after_punctuation():
+    """等待时长后跟标点分隔的补充说明（不含命令）仍识别为纯等待步骤。"""
+    for text, seconds in [
+        ("等待8小时，ss", 28800.0),
+        ("等待8小时，观察日志", 28800.0),
+        ("wait 2s, ss", 2.0),
+    ]:
+        assert CommandParser.is_wait_only_step(text), text
+        assert CommandParser.extract_wait_seconds(text) == seconds
+    steps = CommandParser.parse("1. 执行命令：ls\n2、等待8小时，ss")
+    assert [s.kind for s in steps] == ["command", "wait"]
+    assert steps[1].step_num == 2
+    assert steps[1].wait_seconds == 28800.0
+    assert steps[1].command == "28800"
+
+
+def test_wait_step_trailing_command_not_treated_as_wait_only():
+    """补充说明里含可执行命令时不算纯等待：命令照常解析并挂等待时长。"""
+    assert not CommandParser.is_wait_only_step("等待2秒，执行命令：ls")
+    steps = CommandParser.parse("1. 等待2秒，执行命令：ls")
+    assert steps[0].kind == "command"
+    assert steps[0].command == "ls"
+    assert steps[0].wait_seconds == 2.0
