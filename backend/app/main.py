@@ -111,7 +111,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title="测试执行管理系统",
-    version="3.1.0",
+    version="4.0.0",
     lifespan=lifespan,
 )
 
