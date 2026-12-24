@@ -5819,11 +5819,14 @@ class DryRunRequest(BaseModel):
     project_id: str = Field("", description="项目外壳，用它引用的 profile / board")
     profile: str = Field("", description="直接指定项目 profile；空则取项目 test.profile")
     board: str = Field("", description="直接指定板卡 profile；空则取项目 test.board")
+    probe_board: bool = Field(False, description="SSH 已连接时可只读探测板端文件是否存在")
 
     model_config = {"extra": "ignore"}
 
 
-def _dry_run_one(case: dict, parser, profile, board, board_name: str) -> dict:
+def _dry_run_one(case: dict, parser, profile, board, board_name: str,
+                 workspace=None, ai_parsed_steps: Optional[dict] = None,
+                 project_id: str = "") -> dict:
     """单条用例的 dry-run：预检 → 判据解析 → 造输出 → 匹配 → 状态映射。"""
     from app.core import dry_run, hardware_match, unresolved_check
 
@@ -5842,6 +5845,28 @@ def _dry_run_one(case: dict, parser, profile, board, board_name: str) -> dict:
         "hardware_reason": "",
         "export_status": "",
     }
+
+    # 执行前可执行性预检：命令生成 / 占位符 / 板端文件依赖（每项独立，异常不打断报告）
+    checks: dict = {}
+    try:
+        checks["command"] = dry_run.check_command(case, workspace=workspace,
+                                                  ai_parsed_steps=ai_parsed_steps)
+    except Exception as exc:
+        checks["command"] = {"level": "blocking", "message": f"命令检查异常：{exc}",
+                             "command_preview": ""}
+    try:
+        checks["params"] = dry_run.check_placeholders(case, profile=profile)
+    except Exception as exc:
+        checks["params"] = {"level": "ok", "unresolved": [], "message": f"占位符检查异常：{exc}"}
+    try:
+        checks["board_files"] = dry_run.check_board_files(case, board=board, project_id=project_id)
+    except Exception as exc:
+        checks["board_files"] = {"level": "unknown", "missing": [], "unknown": [],
+                                 "message": f"板端文件检查异常：{exc}"}
+    warnings = [c.get("message", "") for c in checks.values()
+                if c.get("level") in ("warning", "unknown") and c.get("message")]
+    blocking = any(c.get("level") == "blocking" for c in checks.values())
+    row.update({"checks": checks, "blocking": blocking, "warnings": warnings})
 
     try:
         unresolved, reason = unresolved_check.check_unresolved(payload)
@@ -5963,7 +5988,10 @@ async def dry_run_execution(payload: DryRunRequest, request: Request):
         pass
 
     parser = ExpectedResultParser(keyword_threshold=threshold)
-    rows = [_dry_run_one(c, parser, profile, board, board_path) for c in cases]
+    ai_parsed = getattr(session, "ai_parsed_steps", {}) or {}
+    rows = [_dry_run_one(c, parser, profile, board, board_path,
+                         workspace=session.workspace, ai_parsed_steps=ai_parsed,
+                         project_id=project_id) for c in cases]
     report = dry_run_mod.build_contract_report(
         cases, rows, profile_layers=layers,
         board_name=(board or {}).get("name") or board_path,

@@ -351,11 +351,26 @@ export const startExecution = (caseIds?: string[], projectId?: string) =>
     ...(projectId ? { project_id: projectId } : {}),
   })
 
+export interface DryRunCheck {
+  level: string
+  message?: string
+  command_preview?: string
+  unresolved?: string[]
+  missing?: string[]
+  unknown?: string[]
+}
+
+export interface DryRunChecks {
+  command?: DryRunCheck
+  params?: DryRunCheck
+  board_files?: DryRunCheck
+}
+
 export interface DryRunCaseRow {
   case_key: string
   case_id: string
   description: string
-  bucket: 'auto' | 'unresolved' | 'hw_mismatch'
+  bucket: 'auto' | 'unresolved' | 'hw_mismatch' | 'precheck_failed'
   status: string
   hardware_match: string
   reason: string
@@ -363,6 +378,9 @@ export interface DryRunCaseRow {
   simulated_output: string
   export_status: string
   confidence: number
+  checks?: DryRunChecks
+  blocking?: boolean
+  warnings?: string[]
 }
 
 export interface DryRunResponse {
@@ -370,6 +388,10 @@ export interface DryRunResponse {
   auto: number
   unresolved: number
   hw_mismatch: number
+  precheck_failed?: number
+  blocking?: number
+  warnings?: number
+  summary?: { command_fail: number; placeholder_fail: number; missing_files: number }
   ok: boolean
   problems: string[]
   profile_layers: string[]

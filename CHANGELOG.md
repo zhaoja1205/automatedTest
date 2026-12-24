@@ -98,6 +98,15 @@
 
 ---
 
+## [4.0.0] — 2026-12-23 — dry-run 执行前可执行性预检（工具优化第一批·方案一 P0）
+
+### 新增 — dry-run 从判据契约检查升级为可执行性预检
+
+- **`backend/app/core/dry_run.py`** — 新增三项独立检查（异常不打断整份报告）：`check_command`（复用执行器 `preview_commands` 链路，检查能否生成非空命令，NA 用例放行、未识别步骤给 warning）、`check_placeholders`（扫描步骤/预期/前置条件里的 `{x}`、`${x}`、`<x>` 占位符，按 profile `params` 判断能否解析）、`check_board_files`（从步骤/前置条件提取绝对路径与常见扩展名文件，按 board `files` 声明与项目工程索引离线判断 `ok / missing / unknown`）；`build_contract_report` 新增 `precheck_failed` 桶、`blocking / warnings / summary` 字段与分级 `problems`，保留全部旧字段（`ok` 仍只看阻断与原有问题，警告不影响 `ok`）
+- **`backend/app/api/routes.py`** — `_dry_run_one` 接入三项检查并写入行结果 `checks / blocking / warnings`；`DryRunRequest` 增加 `probe_board`；`dry_run_execution` 透传 `session.workspace`、`ai_parsed_steps` 与 `project_id`
+- **`frontend/src/api/axios.ts` / `frontend/src/pages/Dashboard.tsx`** — dry-run 类型补充 `checks / blocking / warnings / precheck_failed / summary`；弹窗新增「预检阻断」统计、阻断/警告 Tag、「仅看问题用例」开关、展开行展示命令生成 / 占位符 / 板端文件三项明细；`handleDryRun` 提示改为阻断项与警告数量
+- **`backend/tests/test_dry_run_precheck.py`** — 新增 17 条测试：占位符三种形式识别、参数表解析与空值、命令生成成功/空步骤/纯文字/异常、板端文件无数据源/声明缺失/声明存在、报告分级汇总与旧字段兼容、Unresolved 优先级
+
 ## [4.0.0] — 2026-12-23 — 全自动化里程碑版
 
 ### 新增 — 核心能力升级与全链路自动化

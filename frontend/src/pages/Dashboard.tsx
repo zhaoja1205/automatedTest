@@ -3,7 +3,7 @@ import { isAxiosError } from 'axios'
 import {
   Card, Row, Col, Upload, Button, Table, Tag, Progress, Statistic,
   Space, Typography, message, Alert, Radio, Checkbox, Tooltip, Dropdown, Popover,
-  Badge, Drawer, Modal, Select, Input,
+  Badge, Drawer, Modal, Select, Input, Switch,
 } from 'antd'
 import type { MenuProps } from 'antd'
 import {
@@ -290,6 +290,7 @@ export default function Dashboard({
   // dry-run 契约检查（不连板跑完整判定链）
   const [dryRunning, setDryRunning] = useState(false)
   const [dryRunResult, setDryRunResult] = useState<DryRunResponse | null>(null)
+  const [dryRunOnlyProblems, setDryRunOnlyProblems] = useState(false)
   // 测试步骤编写规则弹窗
   const [stepRulesOpen, setStepRulesOpen] = useState(false)
   // 测试步骤编辑弹窗
@@ -905,10 +906,17 @@ export default function Dashboard({
       const selectedKeys = store.testCases.filter((c) => c.selected).map((c) => c.case_key)
       const { data } = await dryRunExecution(selectedKeys, store.projectId)
       setDryRunResult(data)
+      setDryRunOnlyProblems(false)
       if (data.ok) {
-        message.success(`dry-run 通过：${data.auto} 条可自动判定`)
+        message.success(`dry-run 通过：${data.auto} 条可自动判定`
+          + ((data.warnings || 0) > 0 ? `，${data.warnings} 个警告` : ''))
       } else {
-        message.warning((data.problems || []).join('；') || 'dry-run 发现问题')
+        const blocking = data.blocking || 0
+        const warnings = data.warnings || 0
+        const head = blocking > 0 || warnings > 0
+          ? `dry-run 发现 ${blocking} 个阻断项、${warnings} 个警告`
+          : ''
+        message.warning(head || (data.problems || []).join('；') || 'dry-run 发现问题')
       }
     } catch (error) {
       message.error(getErrorMessage(error, 'dry-run 失败'))
@@ -2564,11 +2572,19 @@ export default function Dashboard({
                 valueStyle={{ color: dryRunResult.unresolved ? '#faad14' : undefined }} />
               <Statistic title="HwMismatch" value={dryRunResult.hw_mismatch}
                 valueStyle={{ color: dryRunResult.hw_mismatch ? '#cf1322' : undefined }} />
+              <Statistic title="预检阻断" value={dryRunResult.precheck_failed || 0}
+                valueStyle={{ color: dryRunResult.precheck_failed ? '#cf1322' : undefined }} />
             </Space>
             <Space size={8} wrap>
               <Tag color={dryRunResult.ok ? 'green' : 'orange'}>
                 {dryRunResult.ok ? '判定链跑通' : '存在问题'}
               </Tag>
+              {(dryRunResult.blocking || 0) > 0 && (
+                <Tag color="red">阻断项 {dryRunResult.blocking}</Tag>
+              )}
+              {(dryRunResult.warnings || 0) > 0 && (
+                <Tag color="orange">警告 {dryRunResult.warnings}</Tag>
+              )}
               <Tag>profile: {dryRunResult.profile || 'defaults'}</Tag>
               <Tag>board: {dryRunResult.board || '未配置'}</Tag>
               <Tag>关键字阈值 {dryRunResult.keyword_threshold}</Tag>
@@ -2596,17 +2612,32 @@ export default function Dashboard({
             <Table
               size="small"
               rowKey={(r) => r.case_key || r.case_id}
-              dataSource={dryRunResult.rows || []}
+              dataSource={(dryRunResult.rows || []).filter((r) => {
+                if (!dryRunOnlyProblems) return true
+                return r.blocking || (r.warnings || []).length > 0
+                  || r.bucket === 'unresolved' || r.bucket === 'hw_mismatch'
+              })}
               pagination={{ pageSize: 20, size: 'small' }}
+              title={() => (
+                <Space>
+                  <Switch
+                    size="small"
+                    checked={dryRunOnlyProblems}
+                    onChange={setDryRunOnlyProblems}
+                  />
+                  <Text>仅看问题用例</Text>
+                </Space>
+              )}
               columns={[
                 { title: '用例', dataIndex: 'case_id', width: 120 },
                 {
-                  title: '归类', dataIndex: 'bucket', width: 110,
+                  title: '归类', dataIndex: 'bucket', width: 120,
                   render: (b: string) => {
                     const label: Record<string, [string, string]> = {
                       auto: ['可自动判定', 'blue'],
                       unresolved: ['Unresolved', 'orange'],
                       hw_mismatch: ['HwMismatch', 'red'],
+                      precheck_failed: ['预检阻断', 'red'],
                     }
                     const [text, color] = label[b] || [b, 'default']
                     return <Tag color={color}>{text}</Tag>
@@ -2618,6 +2649,15 @@ export default function Dashboard({
                   render: (s: string) => (s ? <Text code>{s}</Text> : <Text type="secondary">—</Text>),
                 },
                 {
+                  title: '预检', width: 120,
+                  render: (_: unknown, r) => {
+                    if (r.blocking) return <Tag color="red">阻断</Tag>
+                    if ((r.warnings || []).length > 0) return <Tag color="orange">警告</Tag>
+                    if ((r.checks && Object.keys(r.checks).length > 0)) return <Tag color="green">通过</Tag>
+                    return <Text type="secondary">—</Text>
+                  },
+                },
+                {
                   title: '原因', dataIndex: 'reason',
                   render: (s: string) => <Text style={{ fontSize: 12 }}>{s || '—'}</Text>,
                 },
@@ -2625,6 +2665,42 @@ export default function Dashboard({
               expandable={{
                 expandedRowRender: (r) => (
                   <Space direction="vertical" size={4} style={{ width: '100%' }}>
+                    {r.checks && (
+                      <Space direction="vertical" size={2} style={{ width: '100%' }}>
+                        {r.checks.command && (
+                          <div style={{ fontSize: 12 }}>
+                            <Tag color={r.checks.command.level === 'ok' ? 'green'
+                              : r.checks.command.level === 'warning' ? 'orange' : 'red'}>
+                              命令生成
+                            </Tag>
+                            {r.checks.command.message || r.checks.command.command_preview || '—'}
+                          </div>
+                        )}
+                        {r.checks.params && (
+                          <div style={{ fontSize: 12 }}>
+                            <Tag color={r.checks.params.level === 'ok' ? 'green' : 'red'}>
+                              参数占位符
+                            </Tag>
+                            {(r.checks.params.unresolved || []).length > 0
+                              ? (r.checks.params.unresolved || []).map((u) => <Tag key={u}>{u}</Tag>)
+                              : (r.checks.params.message || '全部可解析')}
+                          </div>
+                        )}
+                        {r.checks.board_files && (
+                          <div style={{ fontSize: 12 }}>
+                            <Tag color={r.checks.board_files.level === 'ok' ? 'green'
+                              : r.checks.board_files.level === 'warning' ? 'orange' : 'default'}>
+                              板端文件
+                            </Tag>
+                            {(r.checks.board_files.missing || []).length > 0
+                              && <Text type="danger">缺失：{(r.checks.board_files.missing || []).join('、')}；</Text>}
+                            {(r.checks.board_files.unknown || []).length > 0
+                              && <Text>未确认：{(r.checks.board_files.unknown || []).join('、')}；</Text>}
+                            {r.checks.board_files.message || '已确认'}
+                          </div>
+                        )}
+                      </Space>
+                    )}
                     <div>
                       抽取关键字：
                       {r.keywords.length > 0

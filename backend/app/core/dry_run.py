@@ -12,10 +12,11 @@ from __future__ import annotations
 import re
 from typing import Any, Iterable, Optional
 
-# 契约检查里的三类统计口径
+# 契约检查里的统计口径
 STATE_AUTO = "auto"          # 能自动判定
 STATE_UNRESOLVED = "unresolved"  # 用例内容未完成，执行器不会下发
 STATE_HW_MISMATCH = "hw_mismatch"  # 用例与当前板卡不匹配，结论不算数
+STATE_PRECHECK_FAILED = "precheck_failed"  # 有阻断项（命令无法生成/占位符未解析）
 
 # 判定结果 → 这份报告里的归类
 _STATUS_BUCKET = {
@@ -79,6 +80,215 @@ def synthesize_output(case: dict, keywords: Optional[Iterable[str]] = None) -> s
     return "\n".join(lines)
 
 
+# ---------- 执行前可执行性预检 ----------
+
+# 模板占位符：{name}、${name}、<name>。中文/标识符都算，排除比较符号与重定向。
+_PLACEHOLDER_RES = (
+    re.compile(r"\$\{([A-Za-z_][\w.\-]*)\}"),
+    re.compile(r"(?<!\$)\{\{?([A-Za-z_][\w.\-]*)\}?\}"),
+    re.compile(r"<([A-Za-z_][\w.\-]*|[\u4e00-\u9fff][\w\u4e00-\u9fff\-]*)>"),
+)
+
+# 板端文件路径候选：绝对路径 + 带常见扩展名的文件名
+_PATH_RE = re.compile(r"(?<![\w.\-])(/[A-Za-z0-9_][\w./\-]*)")
+_FILE_NAME_RE = re.compile(
+    r"(?<![\w./\-])([A-Za-z0-9_][\w./\-]*\.(?:sh|py|bin|yuv|raw|jpg|jpeg|png|bmp|json|yaml|yml|cfg|conf|ini|txt|ko|so|log|xml))",
+    re.IGNORECASE,
+)
+# 这些路径是系统伪文件，不参与存在性检查
+_PATH_IGNORE = ("/dev/null", "/dev/zero", "/tmp", "/proc", "/sys")
+
+_FILE_EXT_LIST = ("/", "-", ".")
+
+
+def _normalize_param_table(profile: Any) -> dict:
+    """从 profile / 用例里取占位符参数表（只认映射形式的 params/parameters）。"""
+    if not isinstance(profile, dict):
+        return {}
+    for key in ("params", "parameters", "placeholders"):
+        value = profile.get(key)
+        if isinstance(value, dict):
+            return value
+    return {}
+
+
+def _extract_placeholders(text: str) -> list[str]:
+    found: list[str] = []
+    for pattern in _PLACEHOLDER_RES:
+        for match in pattern.finditer(text or ""):
+            token = match.group(0)
+            if token not in found:
+                found.append(token)
+    return found
+
+
+def check_placeholders(case: dict, profile: Any = None) -> dict:
+    """扫描步骤/预期/前置条件里的模板占位符，检查是否都能被参数表解析。"""
+    case = case or {}
+    params = _normalize_param_table(profile)
+
+    def _resolvable(token: str) -> bool:
+        inner = token[2:-1] if token.startswith("${") else token[1:-1]
+        inner = inner.lstrip("{").rstrip("}")
+        if inner in params:
+            return params[inner] not in (None, "")
+        return False
+
+    unresolved: list[str] = []
+    for field_name in ("test_steps", "expected_result", "prerequisites"):
+        for token in _extract_placeholders(str(case.get(field_name) or "")):
+            if token not in unresolved and not _resolvable(token):
+                unresolved.append(token)
+
+    if unresolved:
+        return {
+            "level": "blocking",
+            "unresolved": unresolved,
+            "message": "存在未解析占位符：" + "、".join(unresolved),
+        }
+    return {"level": "ok", "unresolved": [], "message": ""}
+
+
+def check_command(case: dict, workspace: Any = None, ai_parsed_steps: Optional[dict] = None) -> dict:
+    """检查该用例能否生成非空下发命令（复用执行器同一套命令预览链路）。"""
+    from dataclasses import fields
+    from app.core.executor_adapter import ExecutorAdapter
+    from app.core.test_case import TestCase
+
+    case = case or {}
+    valid_fields = {f.name for f in fields(TestCase)}
+    try:
+        tc = TestCase(**{k: v for k, v in case.items() if k in valid_fields})
+        previewer = ExecutorAdapter(None, None, workspace=workspace)
+        result = previewer.preview_commands(tc, ai_parsed_steps or {})
+    except Exception as exc:
+        return {
+            "level": "blocking",
+            "message": f"命令生成异常：{exc}",
+            "command_preview": "",
+        }
+
+    if result.get("na"):
+        return {"level": "ok", "message": "NA 用例不下发命令", "command_preview": ""}
+    if result.get("error"):
+        return {"level": "blocking", "message": f"命令生成失败：{result['error']}",
+                "command_preview": ""}
+
+    commands = [
+        str(step.get("command") or "")
+        for step in (result.get("steps") or [])
+        if step.get("action") in ("execute", "input") and step.get("command")
+    ]
+    preview = " && ".join(commands)[:400]
+    if not commands:
+        return {
+            "level": "blocking",
+            "message": "测试步骤无法生成任何可执行命令",
+            "command_preview": "",
+        }
+    if result.get("unrecognized_count"):
+        return {
+            "level": "warning",
+            "message": f"有 {result['unrecognized_count']} 个步骤未识别为命令，执行时会被跳过",
+            "command_preview": preview,
+        }
+    return {"level": "ok", "message": "", "command_preview": preview}
+
+
+def _extract_board_paths(text: str) -> list[str]:
+    paths: list[str] = []
+    for match in _PATH_RE.findall(text or ""):
+        path = match.rstrip(".,;:)")
+        if any(path == p or path.startswith(p + "/") for p in _PATH_IGNORE):
+            continue
+        if len(path) > 2 and path not in paths:
+            paths.append(path)
+    for match in _FILE_NAME_RE.findall(text or ""):
+        name = match.rstrip(".,;:)")
+        if name.startswith("/"):
+            continue  # 绝对路径已由 _PATH_RE 处理
+        if name not in paths:
+            paths.append(name)
+    return paths
+
+
+def _collect_known_files(board: Any, project_id: str) -> tuple[set[str], set[str], bool]:
+    """收集离线文件清单：返回 (完整路径, 文件名, board 是否显式给出完整清单)。"""
+    known_paths: set[str] = set()
+    known_names: set[str] = set()
+    declared = False
+
+    b = board if isinstance(board, dict) else {}
+    board_block = b.get("board") if isinstance(b.get("board"), dict) else {}
+    for container in (b, board_block):
+        for key in ("files", "board_files", "file_list"):
+            value = container.get(key)
+            if isinstance(value, (list, tuple)):
+                declared = True
+                for item in value:
+                    name = str(item).strip()
+                    if name:
+                        known_paths.add(name)
+                        known_names.add(name.rsplit("/", 1)[-1])
+
+    if project_id:
+        try:
+            from app.core import engineering_store
+            meta = engineering_store.read_meta(project_id) or {}
+            for path in meta.get("file_tree_sample") or []:
+                name = str(path).strip()
+                if name:
+                    known_paths.add(name)
+                    known_names.add(name.rsplit("/", 1)[-1])
+            caches = engineering_store.list_scan_caches(project_id) or {}
+            for scan in caches.values():
+                for item in (scan or {}).get("files") or []:
+                    name = item if isinstance(item, str) else str(item.get("path") or "")
+                    if name:
+                        known_paths.add(name)
+                        known_names.add(name.rsplit("/", 1)[-1])
+        except Exception:
+            pass
+    return known_paths, known_names, declared
+
+
+def check_board_files(case: dict, board: Any = None, project_id: str = "") -> dict:
+    """从步骤/前置条件提取板端文件路径，按离线数据源判断存在性。"""
+    case = case or {}
+    text = "\n".join(str(case.get(k) or "") for k in ("test_steps", "prerequisites"))
+    paths = _extract_board_paths(text)
+    if not paths:
+        return {"level": "ok", "missing": [], "unknown": [], "message": ""}
+
+    known_paths, known_names, declared = _collect_known_files(board, project_id)
+    missing: list[str] = []
+    unknown: list[str] = []
+    for path in paths:
+        name = path.rsplit("/", 1)[-1]
+        if path in known_paths or name in known_names:
+            continue
+        if declared:
+            missing.append(path)
+        else:
+            unknown.append(path)
+
+    if missing:
+        return {
+            "level": "warning",
+            "missing": missing,
+            "unknown": unknown,
+            "message": "板端文件未确认：" + "、".join(missing),
+        }
+    if unknown:
+        return {
+            "level": "unknown",
+            "missing": [],
+            "unknown": unknown,
+            "message": "缺少离线数据源，无法确认板端文件：" + "、".join(unknown),
+        }
+    return {"level": "ok", "missing": [], "unknown": [], "message": ""}
+
+
 def _cache_key(case: dict) -> str:
     return (case or {}).get("case_key") or (case or {}).get("case_id") or ""
 
@@ -101,20 +311,39 @@ def build_contract_report(
     keywords, simulated_output, hardware_match, hardware_reason}``。
     """
     by_key = {_cache_key(r): r for r in results}
-    auto = unresolved = hw_mismatch = 0
+    auto = unresolved = hw_mismatch = precheck_failed = 0
+    blocking_cases = warning_cases = 0
+    summary = {"command_fail": 0, "placeholder_fail": 0, "missing_files": 0}
     rows: list[dict] = []
 
     for case in cases:
         key = _cache_key(case)
         result = by_key.get(key) or {}
         status = result.get("status") or "NT"
+        checks = result.get("checks") or {}
+        blocking = bool(result.get("blocking"))
+        warnings = list(result.get("warnings") or [])
         bucket = _bucket(status)
+        if bucket == STATE_AUTO and blocking:
+            bucket = STATE_PRECHECK_FAILED
         if bucket == STATE_UNRESOLVED:
             unresolved += 1
         elif bucket == STATE_HW_MISMATCH:
             hw_mismatch += 1
+        elif bucket == STATE_PRECHECK_FAILED:
+            precheck_failed += 1
         else:
             auto += 1
+        if blocking:
+            blocking_cases += 1
+        if warnings:
+            warning_cases += 1
+        if (checks.get("command") or {}).get("level") == "blocking":
+            summary["command_fail"] += 1
+        if (checks.get("params") or {}).get("level") == "blocking":
+            summary["placeholder_fail"] += 1
+        if (checks.get("board_files") or {}).get("missing"):
+            summary["missing_files"] += 1
         rows.append({
             "case_key": key,
             "case_id": (case or {}).get("case_id", ""),
@@ -128,22 +357,37 @@ def build_contract_report(
             # 执行器侧写出的映射结果原样带出，没走到判定的行留空
             "export_status": result.get("export_status", ""),
             "confidence": result.get("confidence", 0.0),
+            "checks": checks,
+            "blocking": blocking,
+            "warnings": warnings,
         })
 
     total = len(cases)
     problems: list[str] = []
+    blocking_problems = False
     if total and not results:
         problems.append("dry-run 没有产出任何结果，判定链路没有跑通")
-    if total and auto == 0:
+        blocking_problems = True
+    if total and auto == 0 and not precheck_failed and not blocking_cases:
         problems.append("没有任何用例能被自动判定，检查判据解析或预期结果写法")
+        blocking_problems = True
+    if blocking_cases:
+        problems.append(f"{blocking_cases} 条用例存在阻断项（命令无法生成/占位符未解析）")
+        blocking_problems = True
+    if warning_cases:
+        problems.append(f"{warning_cases} 条用例有警告（板端文件未确认）")
 
     return {
         "total": total,
         "auto": auto,
         "unresolved": unresolved,
         "hw_mismatch": hw_mismatch,
-        "ok": not problems,
+        "precheck_failed": precheck_failed,
+        "blocking": blocking_cases,
+        "warnings": warning_cases,
+        "ok": not blocking_problems,
         "problems": problems,
+        "summary": summary,
         "profile_layers": list(profile_layers or []),
         "board": board_name,
         "skipped": list(skipped or []),

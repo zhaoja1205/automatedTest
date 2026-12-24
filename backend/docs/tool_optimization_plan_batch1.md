@@ -7,7 +7,7 @@
 | 文档名称 | 工具优化方案第一批（5 项） |
 | 适用工程 | `test_runner_web`（FastAPI 后端 + React/AntD 前端） |
 | 创建日期 | 2026-12-21 |
-| 状态 | 待评审 → 交开发实施 |
+| 状态 | 方案一 P0 已实施（2026-12-23），其余待实施 |
 | 相关代码 | `backend/app/core/dry_run.py`、`backend/app/api/routes.py`、`backend/app/core/history_store.py`、`backend/app/api/casegen_routes.py`、`backend/app/api/aspice_routes.py`、`backend/app/core/req_generator.py`、`backend/app/core/arch_generator*.py`、`frontend/src/pages/Dashboard.tsx`、`frontend/src/pages/RunComparePage.tsx`、`frontend/src/pages/workbench/WorkbenchPage.tsx`、`frontend/src/stores/useStore.ts`、`frontend/src/hooks/useWebSocket.ts`、`frontend/src/components/CleanupDrawer.tsx`、`frontend/src/pages/projects/ProjectWorkspacePage.tsx`、`frontend/src/pages/projects/ProjectListPage.tsx` |
 
 本文档共 5 个独立子方案，可分别排期实施：
