@@ -71,8 +71,10 @@ def test_legacy_project_read_adds_unified_fields_without_writing():
     assert got["scope"]["swe1"]["enabled"] is True
     assert got["scope"]["swe2"]["enabled"] is True
     assert got["scope"]["swe3"]["enabled"] is True
-    assert got["scope"]["swe4"]["enabled"] is False
-    assert got["scope"]["swe6"]["enabled"] is False
+    # 旧项目没有 scope 时默认六阶段全开（含 SWE.4 单元 / SWE.5 集成 / SWE.6 软测）
+    assert got["scope"]["swe4"]["enabled"] is True
+    assert got["scope"]["swe5"]["enabled"] is True
+    assert got["scope"]["swe6"]["enabled"] is True
     assert got["trace_policy"] == "loose"
     assert got["unit"] == {"enabled": False, "test_root": ""}
     assert got["integration"] == {"enabled": False, "test_root": ""}
@@ -90,9 +92,9 @@ def test_list_all_projects_includes_all_types_and_infers_scope():
 
     items = {p["name"]: p for p in creator_store.list_all_projects()}
     assert set(items) == {"A", "T", "U", "C"}
-    # aspice → swe1-3；test → swe6；unified → 六阶段全开
-    assert [s for s, v in items["A"]["scope"].items() if v["enabled"]] == ["swe1", "swe2", "swe3"]
-    assert [s for s, v in items["T"]["scope"].items() if v["enabled"]] == ["swe6"]
+    # 没有显式 scope 的旧项目默认六阶段全开
+    assert [s for s, v in items["A"]["scope"].items() if v["enabled"]] == list(project_schema.STAGES)
+    assert [s for s, v in items["T"]["scope"].items() if v["enabled"]] == list(project_schema.STAGES)
     assert [s for s, v in items["U"]["scope"].items() if v["enabled"]] == list(project_schema.STAGES)
     assert "test" in items["U"]["capabilities"]
     assert "aspice" in items["U"]["capabilities"]

@@ -930,23 +930,11 @@ export default function WorkspaceConfigPage() {
                   ),
                 },
                 {
-                  key: 'output',
-                  label: '输出与单元测试配置',
+                  key: 'unit',
+                  label: '单元测试配置',
                   forceRender: true,
                   children: (
                     <>
-                      <Row gutter={12}>
-                        <Col span={12}>
-                          <Form.Item name="output_dir" initialValue="output" label="执行输出目录" style={{ marginBottom: 8 }}>
-                            <Input placeholder="output" />
-                          </Form.Item>
-                        </Col>
-                        <Col span={12}>
-                          <Form.Item name="auto_save" valuePropName="checked" initialValue={true} style={{ marginBottom: 8 }}>
-                            <Checkbox>执行完成后自动保存结果</Checkbox>
-                          </Form.Item>
-                        </Col>
-                      </Row>
                       <Row gutter={12}>
                         <Col span={12}>
                           <Form.Item name="unit_test_root" label="单元测试默认测试目录" style={{ marginBottom: 8 }}>
@@ -956,6 +944,13 @@ export default function WorkspaceConfigPage() {
                         <Col span={12}>
                           <Form.Item name="unit_test_environment" label="单元测试报告默认「测试环境」" style={{ marginBottom: 8 }}>
                             <Input placeholder="host gtest + stubs" />
+                          </Form.Item>
+                        </Col>
+                      </Row>
+                      <Row gutter={12}>
+                        <Col span={12}>
+                          <Form.Item name="tester_name" label="测试人员" style={{ marginBottom: 8 }}>
+                            <Input placeholder="例如 张三" />
                           </Form.Item>
                         </Col>
                       </Row>

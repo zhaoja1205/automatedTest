@@ -635,20 +635,13 @@ def _has_aspice_data(project: dict) -> bool:
 
 
 def _infer_scope(project: dict) -> dict:
-    """旧项目按已有数据块推断 scope（缺失阶段默认 disabled）。"""
-    flags = {s: False for s in project_schema.STAGES}
-    if _has_aspice_data(project):
-        flags["swe1"] = flags["swe2"] = flags["swe3"] = True
-    unit = project.get("unit") if isinstance(project.get("unit"), dict) else {}
-    integ = project.get("integration") if isinstance(project.get("integration"), dict) else {}
-    if unit.get("enabled") or unit.get("test_root"):
-        flags["swe4"] = True
-    if integ.get("enabled") or integ.get("test_root"):
-        flags["swe5"] = True
-    if project.get("project_type") == "test" or isinstance(project.get("test"), dict):
-        flags["swe6"] = True
-    return project_schema.normalize_scope(
-        {s: {"enabled": v} for s, v in flags.items()}, legacy_infer=True)
+    """旧项目没有 scope 时默认六阶段全部启用（与新建项目一致）。
+
+    此前按已有数据块推断（缺失阶段默认 disabled），会导致老项目工作台里
+    SWE.4 单元 / SWE.5 集成 / SWE.6 软测 一直显示「未启用」且无法进入；
+    改为默认全开，需要收起的项目可在项目设置里自行取消勾选。
+    """
+    return project_schema.default_scope()
 
 
 def _scope_for(project: dict) -> dict:

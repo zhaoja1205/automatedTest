@@ -3,7 +3,7 @@
  *
  * 输入测试目录后解析 test_*.cpp 中的 CASE_BEGIN 注释块，并按源文件分别
  * 生成用例表；实际输出 / 判定结论来自用例 doc/test_results.xml，测试
- * 人员与默认测试环境来自「单元测试配置」。
+ * 人员与默认测试环境来自「工作区配置 → 单元测试配置」。
  */
 import { useEffect, useMemo, useState } from 'react'
 import {
@@ -367,7 +367,7 @@ export default function UnitTestReportPage() {
           <Space wrap>
             <Button
               icon={<SettingOutlined />}
-              onClick={() => navigate('/unittest/config')}
+              onClick={() => navigate('/config/workspace')}
             >
               工作区配置
             </Button>
@@ -446,7 +446,7 @@ export default function UnitTestReportPage() {
         </Row>
         <Space size={[16, 8]} wrap style={{ marginTop: 12 }}>
           <Text type="secondary">
-            测试人员与默认测试环境可在「工作区配置 → 单元测试配置」中设置。
+            测试人员与默认测试环境可在「配置 → 工作区配置 → 单元测试配置」中设置。
           </Text>
           {emptyFileCount > 0 ? (
             <Space size={6}>

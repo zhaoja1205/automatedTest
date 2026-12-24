@@ -84,7 +84,6 @@ async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     os.makedirs("uploads", exist_ok=True)
     os.makedirs("logs", exist_ok=True)
-    os.makedirs("output", exist_ok=True)
     os.makedirs("runtime", exist_ok=True)
     os.makedirs("runtime/creator_projects", exist_ok=True)
     os.makedirs("runtime/classdiag_projects", exist_ok=True)

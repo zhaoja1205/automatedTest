@@ -346,8 +346,6 @@ ws://host:port/ws?session_id=<32位hex>
 | `syslog_capture_clear` | bool | `True` | 采集前清空缓冲 |
 | `syslog_capture_grep` | str | `"nvsipl_camera"` | 采集内容过滤关键字 |
 | `run_prerequisites` | bool | `True` | 是否执行前置条件 |
-| `auto_save` | bool | `True` | 自动保存 |
-| `output_dir` | str | `"output"` | 输出目录 |
 
 **`AIConfig`（Pydantic BaseModel）**
 

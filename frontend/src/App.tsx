@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate, useParams, useSearchParams } fr
 import Layout from './components/Layout'
 import CaseDetailPage from './pages/CaseDetailPage'
 import IntegrationTestReportPage from './pages/integrationtest/IntegrationTestReportPage'
+import UnitTestReportPage from './pages/unittest/UnitTestReportPage'
 import LogViewer from './pages/LogViewer'
 import BoardLogPage from './pages/BoardLogPage'
 import WorkspaceConfigPage from './pages/WorkspaceConfigPage'
@@ -16,7 +17,6 @@ import RunComparePage from './pages/RunComparePage'
 import ReportsPage from './pages/ReportsPage'
 import ReportViewPage from './pages/ReportViewPage'
 import MergeCasesPage from './pages/casegen/MergeCasesPage'
-import UnitTestConfigPage from './pages/unittest/UnitTestConfigPage'
 import FlowchartPage from './pages/flowchart/FlowchartPage'
 import SeqDiagProjectsPage from './pages/seqdiag/SeqDiagProjectsPage'
 import SeqDiagWorkspacePage from './pages/seqdiag/SeqDiagWorkspacePage'
@@ -81,7 +81,8 @@ function App() {
           <Route path="/workbench/logs/board" element={<BoardLogPage />} />
           {/* 单条用例详情（由执行测试页用例表格进入） */}
           <Route path="/cases/:caseKey" element={<CaseDetailPage />} />
-          {/* 集成测试报告 */}
+          {/* 单元测试报告 / 集成测试报告 */}
+          <Route path="/unittest/report" element={<UnitTestReportPage />} />
           <Route path="/integrationtest/report" element={<IntegrationTestReportPage />} />
           <Route path="/logs" element={<LogViewer />} />
           <Route path="/logs/board" element={<Navigate to="/workbench/logs/board" replace />} />
@@ -99,13 +100,12 @@ function App() {
           <Route path="/records/reports" element={<ReportsPage />} />
           <Route path="/records/reports/:reportId" element={<ReportViewPage />} />
           <Route path="/casegen/merge" element={<MergeCasesPage />} />
-          <Route path="/unittest/config" element={<UnitTestConfigPage />} />
           {/* 旧路由重定向（P4 §6.6） */}
           <Route path="/aspice/projects" element={<Navigate to="/projects" replace />} />
           <Route path="/aspice/new" element={<Navigate to="/projects/new" replace />} />
           <Route path="/aspice/edit/:projectId" element={<AspiceEditRedirect />} />
           <Route path="/unittest/run" element={<WorkbenchRedirect to="/workbench/unit" />} />
-          <Route path="/unittest/report" element={<WorkbenchRedirect to="/workbench/unit" />} />
+          <Route path="/unittest/config" element={<Navigate to="/config/workspace" replace />} />
           <Route path="/casegen/unit" element={<ProjectStageRedirect stage="swe4" />} />
           <Route path="/integrationtest/run" element={<WorkbenchRedirect to="/workbench/integration" />} />
           <Route path="/casegen/integration" element={<ProjectStageRedirect stage="swe5" />} />

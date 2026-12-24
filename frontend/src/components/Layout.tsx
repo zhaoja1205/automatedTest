@@ -15,7 +15,6 @@ import {
   InteractionOutlined,
   MergeCellsOutlined,
   CodeOutlined,
-  SettingOutlined,
   BookOutlined,
   PlayCircleOutlined,
   DesktopOutlined,
@@ -41,22 +40,39 @@ const HEADER_TABS = [
   { key: 'config', label: '配置' },
 ]
 
-/** 「执行工作台」模块侧边菜单：测试执行 / 日志 / 记录报告 / 单测配置等 */
+/** 「执行工作台」模块侧边菜单：按软件测试 / 单元测试 / 集成测试 分组 */
 const WORKBENCH_SIDER_MENUS = [
-  { key: '/workbench/execute', icon: <ExperimentOutlined />, label: '软件测试执行' },
-  { key: '/workbench/unit', icon: <CodeOutlined />, label: '单元测试执行' },
-  { key: '/workbench/integration', icon: <ApartmentOutlined />, label: '集成测试执行' },
-  { key: 'divider-log', type: 'divider' as const },
-  { key: '/workbench/logs/board', icon: <DesktopOutlined />, label: '板端实时日志' },
-  { key: '/logs', icon: <FileTextOutlined />, label: '执行日志' },
-  { key: 'divider-report', type: 'divider' as const },
-  { key: '/records/runs', icon: <HistoryOutlined />, label: '执行记录' },
-  { key: '/records/reports', icon: <BarChartOutlined />, label: '测试报告' },
-  { key: 'divider-casegen', type: 'divider' as const },
-  { key: '/casegen/merge', icon: <MergeCellsOutlined />, label: '合并测试用例' },
-  { key: '/integrationtest/report', icon: <FileDoneOutlined />, label: '集成测试报告' },
-  { key: 'divider-unit-config', type: 'divider' as const },
-  { key: '/unittest/config', icon: <SettingOutlined />, label: '单元测试配置' },
+  {
+    key: 'group-swtest',
+    type: 'group' as const,
+    label: '软件测试',
+    children: [
+      { key: '/workbench/execute', icon: <ExperimentOutlined />, label: '软件测试执行' },
+      { key: '/workbench/logs/board', icon: <DesktopOutlined />, label: '板端实时日志' },
+      { key: '/logs', icon: <FileTextOutlined />, label: '执行日志' },
+      { key: '/records/runs', icon: <HistoryOutlined />, label: '执行记录' },
+      { key: '/records/reports', icon: <BarChartOutlined />, label: '测试报告' },
+      { key: '/casegen/merge', icon: <MergeCellsOutlined />, label: '合并测试用例' },
+    ],
+  },
+  {
+    key: 'group-unit',
+    type: 'group' as const,
+    label: '单元测试',
+    children: [
+      { key: '/workbench/unit', icon: <CodeOutlined />, label: '单元测试执行' },
+      { key: '/unittest/report', icon: <FileDoneOutlined />, label: '单元测试报告' },
+    ],
+  },
+  {
+    key: 'group-integration',
+    type: 'group' as const,
+    label: '集成测试',
+    children: [
+      { key: '/workbench/integration', icon: <ApartmentOutlined />, label: '集成测试执行' },
+      { key: '/integrationtest/report', icon: <FileDoneOutlined />, label: '集成测试报告' },
+    ],
+  },
 ]
 
 /** 「代码分析」模块侧边菜单（流程图 + 类图 + 时序图） */
@@ -210,7 +226,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/tools/push')) return '/tools/push'
     if (path.startsWith('/records/reports')) return '/records/reports'
     if (path.startsWith('/records/runs') || path.startsWith('/records/compare')) return '/records/runs'
-    if (path.startsWith('/unittest/config')) return '/unittest/config'
+    if (path.startsWith('/unittest/report')) return '/unittest/report'
     if (path.startsWith('/integrationtest/report')) return '/integrationtest/report'
     if (path.startsWith('/unittest') || path.startsWith('/casegen/unit')) return '/workbench/unit'
     if (path.startsWith('/integrationtest') || path.startsWith('/casegen/integration')) return '/workbench/integration'

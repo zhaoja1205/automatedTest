@@ -2,7 +2,7 @@
  * 说明书条目：工作区配置
  *
  * 说明「软件测试 → 工作区配置」各分组字段的作用、默认值与生效时机，
- * 以及「单元测试 → 单元测试配置」中复用的工作区字段。
+ * 以及单元测试报告复用的工作区字段。
  * 字段与行为以 WorkspaceConfigPage / WorkspaceConfig 为准，配置项调整时同步维护。
  */
 import { Card, Table, Tag, Typography } from 'antd'
@@ -253,9 +253,9 @@ export default function WorkspaceConfigManual() {
     <div>
       <Section id="overview" title="入口与生效方式" extra="软件测试 → 工作区配置">
         <Paragraph style={{ marginBottom: 6 }}>
-          <Text strong>入口：</Text>「软件测试 → 工作区配置」。页面包含基础信息、路径覆盖配置、
-          拍图下载配置、日志备注配置、报告生成配置、AI 判定配置、执行复位配置七个部分；单元测试的专属字段在
-          「单元测试 → 单元测试配置」中维护。
+          <Text strong>入口：</Text>「配置 → 工作区配置」。页面包含基础信息、路径覆盖配置、
+          拍图下载配置、执行复位配置、日志备注配置、报告生成配置、文件清理与推送默认配置、单元测试配置、
+          AI 判定配置九个部分。
         </Paragraph>
         <Paragraph style={{ marginBottom: 6 }}>
           <Text strong>保存：</Text>修改后点击右上角「保存配置」。配置会写入浏览器本地存储并同步到后端会话，

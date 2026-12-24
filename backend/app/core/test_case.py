@@ -254,8 +254,6 @@ class WorkspaceConfig(BaseModel):
     # （步骤解析与执行方式与用例「测试步骤」相同）
     reset_enabled: bool = False
     reset_steps: str = ""
-    auto_save: bool = True
-    output_dir: str = "output"
     # 单元测试模块：默认测试目录与报告中的「测试环境」默认值
     unit_test_root: str = ""
     unit_test_environment: str = "host gtest + stubs"

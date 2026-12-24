@@ -111,8 +111,6 @@ export interface WorkspaceConfig {
   reset_enabled: boolean
   /** 复位步骤文本，写法和解析规则与用例「测试步骤」相同 */
   reset_steps: string
-  auto_save: boolean
-  output_dir: string
   /** 单元测试模块默认测试目录 */
   unit_test_root: string
   /** 单元测试报告默认「测试环境」 */
