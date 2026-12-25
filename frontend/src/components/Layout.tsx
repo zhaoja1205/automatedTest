@@ -15,6 +15,7 @@ import {
   InteractionOutlined,
   MergeCellsOutlined,
   CodeOutlined,
+  FileAddOutlined,
   BookOutlined,
   PlayCircleOutlined,
   DesktopOutlined,
@@ -62,6 +63,7 @@ const WORKBENCH_SIDER_MENUS = [
     children: [
       { key: '/workbench/unit', icon: <CodeOutlined />, label: '单元测试执行' },
       { key: '/unittest/report', icon: <FileDoneOutlined />, label: '单元测试报告' },
+      { key: '/casegen/unit', icon: <FileAddOutlined />, label: '单元测试用例' },
     ],
   },
   {
@@ -71,6 +73,7 @@ const WORKBENCH_SIDER_MENUS = [
     children: [
       { key: '/workbench/integration', icon: <ApartmentOutlined />, label: '集成测试执行' },
       { key: '/integrationtest/report', icon: <FileDoneOutlined />, label: '集成测试报告' },
+      { key: '/casegen/integration', icon: <FileAddOutlined />, label: '集成测试用例' },
     ],
   },
 ]
@@ -228,8 +231,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/records/runs') || path.startsWith('/records/compare')) return '/records/runs'
     if (path.startsWith('/unittest/report')) return '/unittest/report'
     if (path.startsWith('/integrationtest/report')) return '/integrationtest/report'
-    if (path.startsWith('/unittest') || path.startsWith('/casegen/unit')) return '/workbench/unit'
-    if (path.startsWith('/integrationtest') || path.startsWith('/casegen/integration')) return '/workbench/integration'
+    if (path.startsWith('/casegen/unit')) return '/casegen/unit'
+    if (path.startsWith('/casegen/integration')) return '/casegen/integration'
+    if (path.startsWith('/unittest')) return '/workbench/unit'
+    if (path.startsWith('/integrationtest')) return '/workbench/integration'
     if (path.startsWith('/casegen/merge')) return '/casegen/merge'
     if (path.startsWith('/casegen')) return '/workbench/execute'
     if (path.startsWith('/flowchart')) return '/flowchart'

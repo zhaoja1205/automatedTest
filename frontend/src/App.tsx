@@ -3,6 +3,8 @@ import Layout from './components/Layout'
 import CaseDetailPage from './pages/CaseDetailPage'
 import IntegrationTestReportPage from './pages/integrationtest/IntegrationTestReportPage'
 import UnitTestReportPage from './pages/unittest/UnitTestReportPage'
+import UnitTestGenPage from './pages/casegen/UnitTestGenPage'
+import IntegrationTestGenPage from './pages/casegen/IntegrationTestGenPage'
 import LogViewer from './pages/LogViewer'
 import BoardLogPage from './pages/BoardLogPage'
 import WorkspaceConfigPage from './pages/WorkspaceConfigPage'
@@ -84,6 +86,9 @@ function App() {
           {/* 单元测试报告 / 集成测试报告 */}
           <Route path="/unittest/report" element={<UnitTestReportPage />} />
           <Route path="/integrationtest/report" element={<IntegrationTestReportPage />} />
+          {/* 单元测试 / 集成测试用例生成 */}
+          <Route path="/casegen/unit" element={<UnitTestGenPage />} />
+          <Route path="/casegen/integration" element={<IntegrationTestGenPage />} />
           <Route path="/logs" element={<LogViewer />} />
           <Route path="/logs/board" element={<Navigate to="/workbench/logs/board" replace />} />
           <Route path="/config/ssh" element={<Navigate to="/workbench/execute" replace />} />
@@ -106,9 +111,7 @@ function App() {
           <Route path="/aspice/edit/:projectId" element={<AspiceEditRedirect />} />
           <Route path="/unittest/run" element={<WorkbenchRedirect to="/workbench/unit" />} />
           <Route path="/unittest/config" element={<Navigate to="/config/workspace" replace />} />
-          <Route path="/casegen/unit" element={<ProjectStageRedirect stage="swe4" />} />
           <Route path="/integrationtest/run" element={<WorkbenchRedirect to="/workbench/integration" />} />
-          <Route path="/casegen/integration" element={<ProjectStageRedirect stage="swe5" />} />
           <Route path="/casegen" element={<ProjectStageRedirect stage="swe6" tab="casegen" />} />
 
           {/* 函数流程图 / 代码分析 */}
