@@ -45,30 +45,20 @@ V4.0.0  里程碑: ASPICE 全链路 + 配置方案化 + 用例生成全自动化
 
 ## 分支策略
 
-### 实际使用的分支
+### 当前模型（v4.0.0 起）
 
-```
-master (主分支 — V1 规则引擎基线 + hotfix)
-  │
-  ├── phase2-dev (V2 开发分支 — AI 辅助判定版)
-  │     ├─ AI Service + Provider 抽象
-  │     ├─ AI 判定/分析/报告
-  │     ├─ 前端 UI 重构
-  │     └─ cherry-pick hotfix 从 phase3-dev
-  │
-  └── phase3-dev (V3 开发分支 — 全智能版)
-        ├─ 基于 phase2-dev 创建
-        ├─ 多会话隔离 + 故障交错执行
-        ├─ AI 步骤智能识别
-        └─ 当前主开发分支
-```
+| 分支 | 角色 | 说明 |
+|---|---|---|
+| `master` | 发布主线 | 当前代码基线，所有功能最终合并到这里并打 tag |
+| 功能分支（如 `feat/xxx`、`fix/xxx`） | 开发分支 | 从 `master` 切出，开发/自测完成后合并回 `master` |
+| `phase2-dev` ~ `phase5-dev`、`mdev`、`ut-dev`、`feature/*`、`测试用例生成` 等 | 历史分支 | 阶段性开发分支，已完成或归档，仅作历史参照，不再作为活跃开发分支 |
 
-### 分支间同步
+### 分支间同步规则
 
-- `phase3-dev` 是当前主开发分支，所有新功能在此开发
-- 通用修复（SSH、轮询等）通过 `git cherry-pick` 同步到 `phase2-dev`
-- `master` 保持 V1 稳定基线，接收关键 hotfix
-- 开发完成后：`phase3-dev` → 合并回 `master`，打 tag
+- 新功能 / 修复一律从最新的 `master` 切功能分支开发
+- 功能分支完成后 `--no-ff` 合并回 `master`，并在合并提交或 PR 中说明改动
+- 合并后删除功能分支；历史 `phase*-dev` 不再接收新提交
+- 发布前更新 `VERSION` 与 `CHANGELOG.md`，再打 tag
 
 ## Git 操作规范
 
@@ -87,50 +77,55 @@ master (主分支 — V1 规则引擎基线 + hotfix)
 ### 日常工作流
 
 ```bash
-# 在 phase3-dev 上开发
-git checkout phase3-dev
+# 从 master 切功能分支
+git checkout master
+git pull
+git checkout -b feat/xxx
 
-# 修复 Bug
+# 开发并提交
 git add -A
 git commit -m "fix: 修复XXX问题"
 
-# 新增功能
-git add -A
-git commit -m "feat: 新增XXX功能"
-
-# 同步修复到 phase2-dev
-git checkout phase2-dev
-git cherry-pick <commit-hash>
-git checkout phase3-dev
+# 回到 master 合并
+git checkout master
+git merge --no-ff feat/xxx
+git branch -d feat/xxx
 ```
 
 ### 版本发布工作流
 
 ```bash
-# Phase 3 开发完成，合并回 master
+# 1. 合并功能分支
 git checkout master
-git merge phase3-dev --no-ff -m "V3.5.0 - AI 全智能版"
-git tag -a v3.5.0 -m "V3.5.0 - AI 全智能版"
+git merge --no-ff feat/xxx -m "feat: 新增XXX功能"
+
+# 2. 更新 VERSION 与 CHANGELOG.md
+#    VERSION 写入新版本号；CHANGELOG.md 顶部补版本条目
+
+# 3. 发布提交与 tag
+git commit -am "chore(release): v4.0.1"
+git tag -a v4.0.1 -m "v4.0.1 - 修复XXX"
 git push origin master --tags
 ```
 
 ### 推送到 GitHub
 
 ```bash
-# 推送所有分支
+# 推送主分支
 git push origin master
-git push origin phase2-dev
-git push origin phase3-dev
 
 # 推送所有 tag
 git push origin --tags
+
+# 按需推送功能分支（协作时）
+git push origin feat/xxx
 ```
 
 ### 查看版本历史
 
 ```bash
-git log --oneline --graph --all --decorate
+git log --oneline --graph --decorate
 git tag -l                    # 列出所有版本标签
-git show v1.0.0              # 查看某版本详情
-git diff v1.0.0..v3.5.0     # 对比两个版本差异
+git show v4.0.0               # 查看某版本详情
+git diff v3.1.0..v4.0.0       # 对比两个版本差异
 ```

@@ -100,7 +100,7 @@ graph LR
     Layout --> SeqDiagProjects[seqdiag/ProjectsPage]
     Layout --> SeqDiagWorkspace[seqdiag/WorkspacePage]
     Layout --> Flowchart[flowchart/FlowchartPage]
-    Layout --> Creator[creator/...]
+    Layout --> CaseGen[casegen/CaseGenPage.tsx]
     Layout --> ASPICE[aspice/ASPICEWizard]
 
     Dashboard --> Store[useStore.ts]
@@ -132,7 +132,7 @@ graph LR
 ```mermaid
 graph LR
     Main[main.py] --> Routes[routes.py]
-    Main --> CreatorRoutes[creator_routes.py]
+    Main --> CasegenRoutes[casegen_routes.py]
     Main --> ClassDiagRoutes[classdiag_routes.py]
     Main --> SeqDiagRoutes[seqdiag_routes.py]
     Main --> AspiceRoutes[aspice_routes.py]
@@ -202,7 +202,7 @@ sequenceDiagram
     participant FE as Dashboard
     participant API as routes.py
     participant EH as ExcelHandler
-    participant S as app_state
+    participant S as SessionState
 
     U->>FE: 选择 Excel 文件
     FE->>API: POST /api/excel/upload
@@ -224,7 +224,7 @@ sequenceDiagram
     participant API as routes.py
     participant EXEC as ExecutorAdapter
     participant SSH as SSHManager
-    participant WS as ConnectionManager
+    participant WS as SessionWSManager
     participant DEV as 目标设备
 
     U->>FE: 点击开始执行
@@ -254,7 +254,7 @@ sequenceDiagram
 ```mermaid
 sequenceDiagram
     participant EXEC as ExecutorAdapter
-    participant WS as ConnectionManager
+    participant WS as SessionWSManager
     participant FE as Dashboard
     participant U as 用户
 
@@ -273,7 +273,7 @@ sequenceDiagram
     participant EXEC as ExecutorAdapter
     participant API as routes.py
     participant EH as ExcelHandler
-    participant WS as ConnectionManager
+    participant WS as SessionWSManager
     participant FE as Dashboard
 
     EXEC-->>API: 返回 results

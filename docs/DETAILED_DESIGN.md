@@ -16,6 +16,7 @@
 | 版本 | 日期 | 变更说明 |
 |---|---|---|
 | 初版 | 2026-11-26 | 基于 v4.0.0 代码状态编写，覆盖后端/前端全模块详细设计 |
+| 修订 | 2026-12-25 | 清理过期 AI 缓存（`cache.py` / `ai_cache_ttl_hours` 等）描述，补齐 `AIService` 方法与提示词清单 |
 
 ### 0.1 文档定位
 
@@ -358,9 +359,9 @@ ws://host:port/ws?session_id=<32位hex>
 | `ai_base_url` | str | `"https://llm.thundersoft.com"` | 接入地址 |
 | `ai_auto_analyze` | bool | `False` | 自动分析所有 Fail |
 | `ai_auto_parse_steps` | bool | `True` | 上传后自动 AI 识别步骤 |
-| `ai_judge_mode` | str | `"always"` | 判定模式（已弃用，保留兼容） |
-| `ai_cache_ttl_hours` | int | `24` | AI 缓存 TTL |
-| `ai_system_prompts` | Dict[str,str] | `{}` | 各 AI 功能的自定义系统提示词 |
+| `ai_disable_thinking` | bool | `False` | 关闭思考型模型的 reasoning / thinking |
+| `ai_judge_mode` | str | `"always"` | 已弃用，仅兼容旧配置保留；当前结果判定始终由 AI 执行 |
+| `ai_system_prompts` | Dict[str,str] | `{}` | 各 AI 功能的自定义系统提示词（键见 `prompts/registry.py`） |
 
 **`CleanupConfig`（Pydantic BaseModel）**
 
@@ -698,20 +699,28 @@ AI 配置方案管理（多套配置快照）：
 
 | 方法 | 说明 |
 |---|---|
-| `judge(case, actual_output)` | AI 判定用例结果 |
-| `analyze_failure(case, actual_output)` | AI 分析失败原因 |
-| `analyze_failure_stream(case, actual_output)` | SSE 流式分析 |
-| `parse_steps(step_text, context)` | AI 解析测试步骤 |
-| `generate_report(cases)` | 生成测试报告 |
-| `generate_func_briefs(components)` | AI 补全函数简介 |
-| `augment_function_details(functions)` | AI 增强函数详情 |
+| `judge_result(expected_text, actual_output, ...)` | AI 结果判定（Pass / Fail / NEED_REVIEW） |
+| `analyze_failure(case_id, description, ...)` | AI 失败根因分析 |
+| `stream_analyze_failure(...)` | SSE 流式失败分析 |
+| `generate_report(...)` | 生成测试报告 |
+| `parse_steps(step_text, context, ...)` | AI 解析测试步骤 |
+| `rewrite_steps(step_text, ...)` | AI 改写测试步骤 |
+| `parse_requirements(...)` | SWE.1 客户需求解析 |
+| `generate_arch_draft(...)` | SWE.2 架构草稿生成 |
+| `generate_func_briefs(...)` | AI 补全函数简介 |
+| `divide_unit_modules(...)` | 单元测试模块划分 |
+| `generate_bug_description(...)` | Bug 描述生成 |
+| `suggest_threshold_tuning(...)` | 阈值调优建议 |
+| `generate_test_statistics(...)` | 测试统计生成 |
 | `test_connection()` | 测试 AI 连接 |
-| `list_models()` | 查询可用模型 |
+
+> 模型列表查询在 `model_listing.list_models()`（模块级函数），不在 `AIService` 上。
 
 **设计特点**：
 
 - 按协议区分 Provider（anthropic/openai/ollama）
-- AICache 缓存（key = sha1(输入)），避免重复调用
+- 不做结果缓存：每次调用都真实请求模型（`force_refresh` 参数仅为兼容调用方保留）
+- 支持通过 `ai_system_prompts` 为各功能覆盖内置系统提示词
 - 批量处理按 batch_size 切片，防止长回复截断
 - 单批失败不影响其他批
 
@@ -731,24 +740,21 @@ AI 配置方案管理（多套配置快照）：
 | `judge.py` | `judge` | 结果判定提示词 |
 | `analyze.py` | `analyze` | 失败分析提示词 |
 | `report.py` | `report` | 测试报告提示词 |
-| `step_parse.py` | `parse_steps` | 步骤解析提示词 |
+| `step_parse.py` | `step_parse` | 步骤解析提示词 |
+| `step_rewrite.py` | `step_rewrite` | 测试步骤改写提示词 |
 | `func_brief.py` | `func_brief` | 函数简介提示词 |
 | `swe3_augment.py` | `swe3_augment` | SWE.3 增强提示词 |
 | `bug_description.py` | `bug_description` | Bug 描述提示词 |
 | `req_parse.py` | `req_parse` | 需求解析提示词 |
 | `statistics.py` | `statistics` | 统计提示词 |
 | `arch_design.py` | `arch_design` | 架构设计提示词 |
+| `unit_module_division.py` | `unit_module_division` | 单元测试模块划分提示词 |
+| `threshold_tuning.py` | `threshold_tuning` | 阈值调优提示词 |
 | `registry.py` | — | 提示词注册表（元数据管理） |
 
-#### 1.5.4 `cache.py` — AI 缓存
+#### 1.5.4 缓存说明（已移除）
 
-**类：`AICache`**
-
-基于文件系统的 AI 响应缓存：
-
-- key = sha1(输入内容)
-- TTL 可配置（默认 24 小时）
-- 缓存目录：`runtime/ai_cache/`
+当前 AI 调用**不做结果缓存**，每次请求都真实调用模型。`executor_adapter.preview_commands()` 返回的 `ai_cache_used` 仅表示复用了上传时预解析并保存在 session 内的步骤结果，与 LLM 响应缓存无关。
 
 ---
 
@@ -1100,7 +1106,6 @@ test_runner_web/
 │   ├── ai_config.json         # 全局 AI 配置
 │   ├── ai_profiles.json       # AI 配置方案
 │   ├── cleanup_config.json    # 文件清理配置
-│   ├── ai_cache/              # AI 响应缓存
 │   ├── creator_projects/      # 用例创建/ASPICE 项目
 │   │   └── <project_id>/
 │   │       ├── project.json
@@ -1125,7 +1130,6 @@ test_runner_web/
 | ASPICE 项目 | JSON 文件 | 持久化 |
 | 代码分析项目 | JSON 文件 | 持久化 |
 | 列映射模板 | JSON 文件 | 跨项目持久化 |
-| AI 缓存 | 文件缓存 | TTL 过期自动清理 |
 | 上传文件 | 文件系统 | 按配置自动清理 |
 | 执行日志 | 文件系统 | 按配置自动清理 |
 | 归档日志 | 文件系统（工作区配置目录） | 由用户自行维护，系统不自动清理 |

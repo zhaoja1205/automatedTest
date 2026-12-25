@@ -7,27 +7,23 @@
 | 文档名称 | 版本规划路线图 (Roadmap) |
 | 适用工程 | `test_runner_web` |
 | 创建日期 | 2026-08-17 |
-| 最后更新 | 2026-12-23 |
+| 最后更新 | 2026-12-25 |
 | 状态 | v4.0.0 已发布（全自动化里程碑） |
 
 ---
 
 ## 版本总览
 
-```
-V1.0.0                    V2.0.0                      V3.0.0
-规则引擎版                 AI 辅助判定版                 全智能版
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-┌────────────┐      ┌──────────────────┐      ┌──────────────────────┐
-│ 规则解析    │      │ 规则解析(不变)     │      │ AI 智能解析步骤  ✅   │
-│ 规则判定    │  →   │ AI 结果判定  ✅    │  →   │ AI 结果判定      ✅   │
-│ 规则匹配    │      │ AI 失败分析  ✅    │      │ AI 失败分析      ✅   │
-│            │      │ AI 报告生成  ✅    │      │ AI 报告生成      ✅   │
-└────────────┘      └──────────────────┘      │ AI 用例推荐      📋   │
-  ✅ 已完成            ✅ 已完成                │ AI 自适应执行    📋   │
-                                              └──────────────────────┘
-                                                 🔧 开发中
-```
+| 版本 | 主题 | 状态 |
+|---|---|---|
+| V1.0.0 | 规则引擎版 | ✅ 已完成（2026-08-13） |
+| V2.0.0 | AI 辅助判定版 | ✅ 已完成（2026-09-02） |
+| V3.0.0 | 全智能版（AI 步骤解析 / 多会话隔离 / 用例创建） | ✅ 已完成（2026-09 ~ 10） |
+| V4.0.0 | 全自动化里程碑（ASPICE 全链路 / 平台配置方案化 / 用例生成自动化 / 单元与集成测试） | ✅ 已完成（2026-12-23） |
+
+**待评估（尚未排期）**：AI 用例推荐、AI 自适应执行、AI 用例生成（从需求文档生成草稿）、多项目适配。
+
+> 说明：v2 时期「规则引擎 + AI 判定」的三种模式（always / uncertain / off）已被 v4.0.0 取代——规则引擎判定已弃用，**AI 是唯一判定引擎**；`ai_judge_mode` 字段仅为兼容旧配置保留。
 
 ---
 
@@ -99,20 +95,22 @@ V2.0.0 流程:
 ```
 backend/app/ai/
 ├── __init__.py
-├── service.py          # AIService 主入口（判定/分析/报告/步骤解析）
+├── service.py                 # AIService 主入口（判定/分析/报告/步骤解析/改写/函数简介/模块划分…）
+├── model_listing.py           # 模型列表查询
 ├── providers/
 │   ├── __init__.py
-│   ├── base.py         # Provider 抽象接口
-│   ├── claude.py       # Claude API + 中智网关兼容
-│   ├── openai_compat.py# OpenAI 兼容 API
-│   └── ollama.py       # 本地模型 (Ollama)
-├── prompts/
-│   ├── judge_result.py    # 结果判定 prompt
-│   ├── analyze_failure.py # 失败分析 prompt
-│   ├── generate_report.py # 报告生成 prompt
-│   └── parse_steps.py     # 步骤解析 prompt (Phase 3)
-└── cache.py            # 磁盘缓存（MD5 哈希 key，可配 TTL）
+│   ├── base.py                # Provider 抽象接口
+│   ├── anthropic_provider.py  # Anthropic Messages 协议（含中智网关兼容）
+│   ├── openai_provider.py     # OpenAI Chat Completions 兼容
+│   └── ollama_provider.py     # 本地模型 (Ollama)
+└── prompts/
+    ├── registry.py            # 提示词功能注册表（支持 ai_system_prompts 覆盖）
+    ├── judge.py / analyze.py / report.py
+    ├── step_parse.py / step_rewrite.py
+    └── req_parse.py / arch_design.py / func_brief.py / swe3_augment.py / …
 ```
+
+> 当前 AI 调用不做结果缓存，每次请求都真实调用模型。
 
 ### AI 判定模式
 
@@ -122,19 +120,22 @@ backend/app/ai/
 | 仅不确定时 | `uncertain` | 规则引擎置信度低时才调用 AI |
 | 关闭 | `off` | 仅用规则引擎判定 |
 
+> 历史设计：v4.0.0 起规则引擎判定已弃用，AI 是唯一判定引擎；AI 未启用、调用失败或返回 `NEED_REVIEW` 时统一转人工确认（Review）。
+
 ### AI 配置
 
 ```python
 class AIConfig(BaseModel):
     ai_enabled: bool = True
-    ai_provider: str = "claude"          # claude / openai / ollama
+    ai_protocol: str = "anthropic"       # anthropic / openai / ollama（旧字段 ai_provider 自动迁移）
     ai_api_key: str = ""
     ai_model: str = "ts-pri-auto"        # 默认中智网关自动路由
     ai_base_url: str = "https://llm.thundersoft.com"
     ai_auto_analyze: bool = False
-    ai_auto_parse_steps: bool = True     # Phase 3 新增
-    ai_judge_mode: str = "always"        # off / uncertain / always
-    ai_cache_ttl_hours: int = 24
+    ai_auto_parse_steps: bool = True
+    ai_disable_thinking: bool = False
+    ai_judge_mode: str = "always"        # 已弃用，仅兼容旧配置
+    ai_system_prompts: Dict[str, str] = {}
 ```
 
 ### 里程碑
@@ -158,7 +159,7 @@ class AIConfig(BaseModel):
 
 ---
 
-## V3.0.0 — 全智能版 🔧 开发中
+## V3.0.0 — 全智能版 ✅ 已完成
 
 ### 定位
 
@@ -201,7 +202,7 @@ AI 输出 (结构化):
 **实现特性**：
 - 上传 Excel 后自动触发异步批量解析（`asyncio.create_task` 不阻塞响应）
 - 识别 5 种操作类型：`command` / `cd` / `nvsipl_input` / `manual` / `skip`
-- 解析结果缓存，相同步骤文本不重复调用 AI
+- 同批相同步骤文本去重后只调用一次 AI，结果存入 session 供命令预览与执行复用（不做跨请求 LLM 缓存）
 - WebSocket 实时推送解析进度
 - 前端 🤖 标记标识已解析用例
 - 可通过 AI 配置面板开关控制（`ai_auto_parse_steps`）
@@ -235,86 +236,77 @@ V3.0.0 全链路:
 | v3.7.0 | 2026-09-08 | Claude API ThinkingBlock 兼容 + 中英文关键字过滤 + 帧率/metadata 误判修复 |
 | v3.8.0 | 2026-09-11 | 创建用例向导 A1→A5 问答规范重构 + 拓扑驱动矩阵与 -m mask + 执行记录批量管理 |
 | v3.9.0 | 2026-10-09 | 代码分析导航整合（三合一 analysis tab）+ 函数时序图工程化（项目管理 + C++ 解析 + PlantUML 生成） |
-| v4.0.0 | 2026-12-23 | 全自动化里程碑：平台模板向导/工作区配置方案化、用例生成自动化、ASPICE SWE.1/2/3 全链路、PlantUML 本地后端、六阶段联动重构 |
+| v4.0.0 | 2026-12-23 | 全自动化里程碑：平台模板向导/工作区配置方案化、用例生成自动化、ASPICE SWE.1/2/3 全链路、单元/集成测试、PlantUML 本地后端、六阶段联动重构 |
 
 ### 风险控制
 
 | 风险 | 对策 |
 |---|---|
 | AI 解析出错误命令 | 解析结果前端可视化 + 🤖 标记 + 置信度展示 |
-| 幻觉命令 | 解析结果仅供参考，不直接替换规则引擎执行 |
+| 幻觉命令 | 规则优先，未识别步骤才用 AI 结果兜底；命令预览可视化，需人工确认后执行 |
 | API 延迟 | 异步解析不阻塞上传，解析与执行互不干扰 |
-| 成本 | 缓存机制（相同步骤不重复调用） + 可配关闭开关 |
+| 成本 | 上传后批量解析按文本去重 + AI 功能可配开关 + 执行启动时中断未完成解析 |
 | 执行冲突 | 执行启动时自动中断批量解析 |
+
+---
+
+## V4.0.0 — 全自动化里程碑 ✅ 已完成（2026-12-23）
+
+### 定位
+
+在 V3 的 AI 全链路基础上，把「用例生成 → 测试执行 → 单元/集成测试 → ASPICE 文档」打通为完整的自动化工作台。
+
+### 主要能力
+
+| 能力 | 说明 |
+|---|---|
+| **ASPICE SWE.1/2/3 全链路** | 需求回灌向导、列映射模板、V01–V19 校验、架构/详细设计 docx 导出、需求→组件→类→详设 ID 贯穿追溯 |
+| **平台配置方案化** | 分层 profile（defaults → boards → projects）+ 校验 / 合并预览 / 板卡 mask 探测 / 草稿导入导出，配套 `.claude/skills/test-platform` |
+| **用例生成自动化** | 平台配置驱动的功能 / 压力 / 稳定性 / 故障测试生成，模板编辑 + mask 列表，导出 `case.xlsx` 格式 |
+| **单元测试 / 集成测试** | 源码扫描、AI 模块划分、测试目录脚手架、运行与测试报告查看 |
+| **PlantUML 本地渲染后端** | 内网 Jetty server，start.sh 默认 `local`，前端可切换 cloud/local |
+| **工作区与执行增强** | 执行后复位、syslog 采集、日志归档、日志备注图片/文字渲染、推送文件增强 |
+
+### 相关文档
+
+- [README.md](../README.md) — 功能模块与使用入口
+- [ARCHITECTURE.md](ARCHITECTURE.md) / [DETAILED_DESIGN.md](DETAILED_DESIGN.md)
 
 ---
 
 ## 版本对比
 
-| 维度 | V1.0.0 | V2.0.0 | V3.0.0 |
-|---|---|---|---|
-| 命令解析 | 规则 | 规则 | **规则 + AI** |
-| 执行引擎 | 规则编排 | 规则编排 | 规则编排 + 会话隔离 |
-| 结果判定 | 规则 | **规则 + AI** | 规则 + AI |
-| 失败分析 | 无 | **AI** | AI |
-| 报告生成 | Excel 回写 | **AI 报告** | AI 报告 |
-| 步骤识别 | 26 条正则 | 26 条正则 | **AI 智能识别** |
-| 用例创建 | 手工编写 | 手工编写 | **A1→A5 问答向导 + 矩阵生成** |
-| 多会话 | 无 | 无 | **session 隔离** |
-| SSH 模式 | 直连/跳板机 | 直连/跳板机 | 直连/跳板机 + **sshpass 回退** |
-| 外部依赖 | 无 | LLM API | LLM API |
-| 适配新项目 | 改代码 | 改代码/规则 | **AI 辅助 + 规则** |
-| 用例格式要求 | 严格规范 | 严格规范 | **任意格式** |
-| 离线可用 | ✅ 完全 | ⚠️ 降级到规则 | ⚠️ 降级到规则 |
+| 维度 | V1.0.0 | V2.0.0 | V3.0.0 | V4.0.0 |
+|---|---|---|---|---|
+| 命令解析 | 规则 | 规则 | 规则 + AI | 规则 + AI |
+| 执行引擎 | 规则编排 | 规则编排 | 规则编排 + 会话隔离 | + 工作区配置方案化 / 六阶段联动 |
+| 结果判定 | 规则 | 规则 + AI | 规则 + AI | **AI 唯一判定引擎**（规则判定弃用） |
+| 失败分析 | 无 | AI | AI | AI |
+| 报告生成 | Excel 回写 | AI 报告 | AI 报告 | AI 报告 + 单元/集成测试报告 |
+| 步骤识别 | 26 条正则 | 26 条正则 | **AI 智能识别** | AI 智能识别 |
+| 用例创建 | 手工编写 | 手工编写 | A1→A5 问答向导 + 矩阵生成 | **平台配置驱动生成（功能/压力/稳定性/故障）** |
+| 多会话 | 无 | 无 | **session 隔离** | session 隔离 |
+| SSH 模式 | 直连/跳板机 | 直连/跳板机 | 直连/跳板机 + **sshpass 回退** | + 执行后复位 / syslog 采集 |
+| ASPICE 文档 | 无 | 无 | 无 | **SWE.1/2/3 全链路** |
+| 单元/集成测试 | 无 | 无 | 无 | **支持** |
+| 外部依赖 | 无 | LLM API | LLM API | LLM API + PlantUML 本地后端 |
+| 离线可用 | ✅ 完全 | ⚠️ 降级到规则 | ⚠️ 降级到规则 | ⚠️ AI 不可用时转人工确认 |
 
 ---
 
 ## 里程碑时间线
 
 ```
-2026 Q3                                                   2026 Q4
-──────────────────────────────────────────────────────────────────────
-
-V1.0.0         V2.0.0            V3.0.0                   V3.x
-  │              │                 │                        │
-  ├─ 规则引擎    ├─ AI Service     ├─ 多会话隔离     ✅      ├─ AI 用例推荐
-  ├─ PTY 交互    ├─ AI 判定        ├─ 故障测试交错   ✅      ├─ AI 自适应执行
-  ├─ 跳板机      ├─ AI 分析        ├─ UI 重构        ✅      ├─ 多项目适配
-  └─ 完成 ✅     ├─ AI 报告        ├─ 报告管理       ✅      └─ 待评估
-                 ├─ 中智网关适配    ├─ 跳板机 SSH 增强✅
-                 └─ 完成 ✅        ├─ AI 步骤识别    ✅
-                                   ├─ 用例创建向导   ✅
-                                   ├─ PTY 引擎强化   ✅
-                                   ├─ 执行记录批量   ✅
-                                   └─ 继续开发中
-
-  08-13~08-23     08-28~09-02       09-01~09-11             待定
+2026 Q3：V1.0.0 规则引擎版 → V2.0.0 AI 辅助判定版 → V3.0.0 全智能版（多会话隔离 / AI 步骤解析 / 用例创建）
+2026 Q4：V4.0.0 全自动化里程碑（ASPICE SWE.1/2/3、平台配置方案化、用例生成自动化、六阶段联动）
+待  定：AI 用例推荐 / AI 自适应执行 / 多项目适配（规划中，待评估）
 ```
 
 ---
 
-## 分支策略（实际执行）
+## 分支策略
 
-```
-master (主分支 — V1 稳定版基线)
-  │
-  ├── phase2-dev (V2 开发分支 — AI 辅助判定版)
-  │     ├─ AI Service 框架 + Provider 抽象
-  │     ├─ AI 判定/分析/报告全链路
-  │     ├─ 前端 UI 重构 + 历史报告模块
-  │     ├─ cherry-pick: SSH 配置页轮询修复
-  │     └─ cherry-pick: 跳板机 sshpass 回退
-  │
-  └── phase3-dev (V3 开发分支 — 全智能版，基于 phase2-dev)
-        ├─ 多会话隔离架构
-        ├─ 故障测试交错执行
-        ├─ AI 步骤智能识别
-        ├─ AI 自动解析配置开关
-        ├─ 跳板机 SSH sshpass 回退
-        ├─ 测试用例创建模块（feature/case-creator 分支合入）
-        │   ├─ A1→A5 分批问答式创建向导
-        │   ├─ 硬件拓扑驱动覆盖矩阵 + -m mask 精确计算
-        │   ├─ 规则模板生成可判定用例骨架
-        │   └─ 执行记录批量管理
-        └─ 继续开发中
-```
+当前以 `master` 为发布主线：功能分支开发完成后合并回 `master` 并打 tag。日常 Git 操作规范、版本号规则与 Commit 前缀见 [GIT_WORKFLOW.md](GIT_WORKFLOW.md)。
+
+- `master`：当前发布主线（v4.0.0，2026-12-23）
+- 历史分支：`phase2-dev` ~ `phase5-dev`、`mdev`、`ut-dev`、`feature/*` 等已完成阶段使命，仅作历史参照

@@ -19,6 +19,7 @@
 | v3.8.0 | 2026-09-11 | 新增用例创建模块（A1→A5 问答、拓扑驱动矩阵、用例生成器）、执行记录批量管理 |
 | v3.9.0 | 2026-10-09 | 代码分析导航整合（三合一 analysis tab）+ 函数时序图工程化（seqdiag 项目管理、C++ 解析、PlantUML 生成） |
 | v4.0.0 | 2026-11-26 | ASPICE 文档生成全链路（SWE.1/SWE.2/SWE.3）、多会话隔离、PlantUML 代理、AI 函数简介补全、SWE.1 需求回灌重构 |
+| v4.0.0 | 2026-12-25 | 文档清理：移除已失效的 AI 缓存 / 旧用例创建层 / 全局 app_state / WebSocket 硬编码等描述，同步当前目录结构与会话架构 |
 
 ### 0.1 文档目标
 
@@ -169,7 +170,7 @@ test_runner_web/
 │   │   │   ├── cpp_seq_parser.py    # C++ 函数/调用链解析器
 │   │   │   ├── seq_uml_emit.py      # PlantUML 时序图生成器
 │   │   │   ├── zip_utils.py         # 安全 zip 解压工具
-│   │   │   ├── case_generator.py    # 矩阵驱动的用例骨架生成器
+│   │   │   ├── unit_modules.py      # 单元测试模块划分
 │   │   │   ├── arch_generator.py    # SWE.2 架构文档生成器（docx 渲染上下文构建）
 │   │   │   ├── arch_sections.py     # SWE.2 规则预置层（术语/假设/集成原则/组件模板）
 │   │   │   ├── aspice_adapter.py    # ASPICE ↔ skill project.json 适配器
@@ -178,30 +179,25 @@ test_runner_web/
 │   │   │   ├── swe1_ingest.py       # SWE.1 需求回灌解析器（Excel/Word → ParsedRow）
 │   │   │   └── mapping_template_store.py  # SWE.1 列映射模板跨项目存盘
 │   │   ├── ai/                      # AI 能力层（判定/分析/报告/步骤解析/函数简介）
-│   │   │   ├── service.py
+│   │   │   ├── service.py           # AIService 统一入口
+│   │   │   ├── model_listing.py     # 模型列表查询
 │   │   │   ├── providers/           # anthropic / openai / ollama（按协议区分）
-│   │   │   ├── prompts/             # judge / analyze / report / parse_steps / func_brief
-│   │   │   └── cache.py
+│   │   │   └── prompts/             # judge / analyze / report / step_parse / step_rewrite / func_brief …
 │   │   ├── schemas/aspice/          # ASPICE Pydantic 模型（单一来源）
 │   │   │   ├── swe1_schema.py       # SWE.1 需求/源文件/列映射/回灌 API 模型
 │   │   │   ├── swe2_schema.py       # SWE.2 架构文档渲染上下文模型
 │   │   │   └── swe3_schema.py       # SWE.3 详细设计数据模型
 │   │   ├── templates/aspice/        # docx 模板文件
-│   │   │   └── swe2_arch.docx       # SWE.2 架构&概要设计书模板
+│   │   │   ├── swe2_arch.docx       # SWE.2 架构&概要设计书模板
+│   │   │   └── swe3_detail.docx     # SWE.3 详细设计书模板
 │   │   └── websocket/
 │   │       └── session_ws_manager.py  # per-session WebSocket 管理器
-│   ├── scripts/
-│   │   ├── gen_cases.py             # cases.json → xlsx 导出脚本
-│   │   ├── build_swe2_template.py   # SWE.2 模板构建/验证脚本
-│   │   └── templates/模板_测试用例.xlsx
-│   ├── tests/                       # 后端单元测试
-│   │   ├── test_swe2_docx_render.py # SWE.2 文档渲染测试
-│   │   └── test_swe2_ai_func_briefs.py  # AI 函数简介补全测试
-│   ├── docs/                        # 设计文档
-│   │   ├── swe1_refactor_plan.md    # SWE.1 回灌重构设计
-│   │   └── swe2_working_set.md      # SWE.2 工作集说明
+│   ├── scripts/                     # test_platform_cli.py 等运维/构建脚本
+│   ├── tests/                       # 后端 pytest 测试（100+ 用例文件）
+│   ├── docs/                        # 方案与阶段设计文档
 │   ├── uploads/  logs/  output/
-│   └── runtime/
+│   └── runtime/                     # 运行时数据（gitignored）
+│       ├── profiles/                # 平台配置（defaults / boards / projects / _drafts）
 │       ├── creator_projects/        # ASPICE 项目持久化目录
 │       ├── classdiag_projects/      # 类图项目持久化
 │       ├── seqdiag_projects/        # 时序图项目持久化
@@ -209,10 +205,7 @@ test_runner_web/
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx                  # 路由
-│   │   ├── api/                     # axios.ts + 各业务 API 封装
-│   │   │   ├── aspiceApi.ts         # ASPICE 文档 API
-│   │   │   ├── classDiagApi.ts      # 类图分析 API
-│   │   │   └── seqDiagApi.ts        # 时序图 API
+│   │   ├── api/                     # axios.ts + 各业务 API 封装（aspice / casegen / profile / unit / integration …）
 │   │   ├── components/
 │   │   │   ├── Layout.tsx           # 顶部 Tab + 左侧 Sider 导航布局
 │   │   │   ├── aspice/              # ASPICE 文档向导组件
@@ -276,21 +269,21 @@ test_runner_web/
 - 初始化运行目录
 - 注册 REST 路由
 - 注册 WebSocket 端点
-- 维护应用级全局状态 `app_state`
-- 将 `app_state` 和 `ConnectionManager` 注入请求上下文
+- 通过 session 中间件按 `X-Session-ID` 注入 `request.state.session`（`SessionStore` 维护多会话注册表）
+- 每个 session 拥有独立的 WebSocket 管理与执行状态
 
-当前全局状态主要包括：
+当前每个 session 的状态主要包括：
 
 - `test_cases`：当前加载的测试用例列表
-- `ssh_config`：SSH 连接配置
-- `workspace`：工作区配置
+- `ssh_config`：SSH 连接配置（JSON 持久化到 `backend/runtime/`）
+- `workspace`：工作区配置（JSON 持久化到 `backend/runtime/`）
 - `executor`：当前执行器实例
 - `is_running`：当前是否有执行任务进行中
 
 #### 设计特点
 
-- 使用**单进程内存态**保存业务上下文
-- 结构简单，适合单用户/内部工具使用
+- 使用**单进程、per-session 内存态**保存业务上下文，标签页之间互不干扰
+- 结构简单，适合内网测试场景；重启后会话运行态丢失，配置保留
 - 不依赖数据库，便于快速交付
 
 #### 局限性
@@ -422,56 +415,40 @@ test_runner_web/
 
 这是后端的**异步交互中心**。
 
-### 4.8 用例创建层：`backend/app/api/creator_routes.py` + `backend/app/core/creator_store.py` + `backend/app/core/case_generator.py`
+### 4.8 用例生成层：`casegen_routes.py` + `utils/casegen/` + `creator_store.py`
 
 职责：
 
-- **creator_routes.py**：用例创建 REST API（项目 CRUD、生成用例、导出 xlsx）
-- **creator_store.py**：基于文件系统的用例创建项目存储（`runtime/creator_projects/<id>/project.json`），组装 `cases.json` 并调用 `scripts/gen_cases.py` 导出内部版/客户版 xlsx
-- **case_generator.py**：矩阵驱动的用例骨架生成器（规则模板），消费 A2-A5 问答配置生成符合执行侧规范的 `DesignCase` 骨架
+- **`frontend/src/pages/casegen/CaseGenPage.tsx`**：用例生成向导（基本信息 → 平台配置 → Sensors 配置 → 功能测试 → 压力测试 → 稳定性测试 → 故障测试 → 生成与预览 → 导出）
+- **`frontend/src/utils/casegen/`**：前端按平台配置与勾选结果生成功能 / 压力 / 稳定性 / 故障测试用例，包含 mask 计算、模板编辑与用例 ID 编排
+- **`backend/app/api/casegen_routes.py`**（前缀 `/api/casegen`）：
+  - `POST /platform-config/parse`、`POST /sensor-config/parse`：解析平台 JSON / Sensor 配置文件
+  - `POST /export-cases`：把生成的用例写入 xlsx 模板并生成下载文件
+  - `POST /unit-test/source-scan`、`/unit-test/divide-modules`、`/unit-test/generate-scaffold`：单元测试源码扫描、AI 模块划分、测试目录脚手架
+  - `GET /download/{filename}`：下载导出文件
+- **`backend/app/core/creator_store.py`**：用例项目 / ASPICE 项目共用存储（`runtime/creator_projects/<id>/project.json`），另有 `project_schema.py`、`platform_store.py` 统一项目与平台配置结构
+- **`backend/app/api/unit_run_routes.py` / `unit_report_routes.py` / `integration_routes.py` / `integration_report_routes.py`**：单元测试与集成测试的扫描、运行、报告
 
-#### A1→A5 分批问答架构
-
-用例创建向导按「创建用例 skill」的 A1→A5 顺序分批收集信息，核心原则是**不编造项目特定值**：
-
-| 批次 | 收集内容 | 影响生成 |
-|---|---|---|
-| A1 | 文档元信息（标题、编号、版本、参考资料） | 封面与修改控制页 |
-| A2 | 被测对象维度（程序名、配置名、帧率、路径、跳板机、故障变体） | 命令、步骤、预期结果、-m mask |
-| A3 | 公共前置条件（驱动部署目录、测试工具路径、异常处理） | 前置条件列 |
-| A4 | 分类与优先级规则（测试类型、设计方法、优先级、ID 编号） | C/D/I 列取值 |
-| A5 | 输出要求（生成范围、输出格式、截图列、领域约束） | 导出行为 |
-
-#### 三级取值机制
+#### 平台配置驱动
 
 ```
-用户在 A2-A5 问答中填写 → 缺失时记入 defaults_used 提示确认 → 关键值缺失保留 <待补充:xxx> 占位符
+平台配置文件（predev_mixgroup_platform.json 等）
+  │ POST /api/casegen/platform-config/parse
+  ▼
+PlatformConfig（camera / 模组 / 通道 / 配置项）
+  │ 前端表单选择功能测试 / 压力测试 / 稳定性测试 / 故障测试项
+  ▼
+utils/casegen/*.ts 生成 GeneratedCase[]（含 -m mask、起流命令、预期结果）
+  │ POST /api/casegen/export-cases
+  ▼
+按模板写入「功能测试 / 压力测试 / 稳定性测试」等 Sheet → xlsx 下载
 ```
 
-`case_generator._meta_value(meta, key, placeholder)` 实现：用户填了用用户的，没填不编造，输出 `<待补充:xxx>` 占位符并记入 `defaults_used`，复用导出侧「默认值请确认」链路。
-
-#### 硬件拓扑 → 覆盖矩阵 → -m mask 链路
-
-```
-拓扑表（Group/Link/模组型号/sensor-id/I2C地址/mask位）
-  │
-  ├─ topologyModules() → 覆盖矩阵 modules（行）由拓扑自动生成
-  │
-  └─ topology_mask(module, topology) → 按模组型号匹配拓扑多行，OR 聚合为 -m 四段 mask
-       例：IMX728 出现在 GroupA LinkA → "0x1 0 0 0"
-           IMX623 出现在 GroupA LinkB → "0x10 0 0 0"
-```
-
-有拓扑时禁用 AI 生成（路由层 `if req.use_ai and topology` 降级为规则模板），以保证 mask 精确。
+> 用例骨架生成已从后端 `case_generator.py` 迁移为前端 `utils/casegen/` 生成 + 后端模板导出；旧版 A1→A5 问答 / 覆盖矩阵向导已不再使用。
 
 #### 与执行侧规范对齐
 
-生成的用例必须能被 `ExpectedResultParser` 提取出非空判定要素，否则判定退化为只看 exit_code（置信度上限 0.7）。`case_generator` 的 8 项功能模板均包含可判定观测点：
-
-- 产物后缀（`.raw`/`.yuv`）→ `file_check`
-- 帧率数值（`30fps`）→ 帧率检查（±20% 容差）
-- 「无报错/无异常」→ `exit_code` 检查
-- 引号关键字 / 十六进制值 → 精确关键字
+生成的用例需要能被执行侧解析出明确判定要素：产物后缀（`.raw`/`.yuv`）、帧率数值、日志关键字、无报错声明等；执行时结果判定统一走 AI（规则引擎判定已弃用）。
 
 ---
 
@@ -549,7 +526,7 @@ ASPICE 文档模块是 v4.0.0 新增的核心功能，覆盖 Automotive SPICE SW
 
 - 按 batch_size 切片，防止长回复截断
 - 单批失败不影响其他批
-- 走 AICache（key = sha1(function + returns + params)），避免重复调用
+- 不做结果缓存：每次调用都真实请求模型
 - 新增 `func_brief` prompt 模板
 
 ---
@@ -644,7 +621,7 @@ ASPICE 文档模块是 v4.0.0 新增的核心功能，覆盖 Automotive SPICE SW
 1. 前端上传 Excel 文件
 2. 后端保存文件到 `uploads/`
 3. `ExcelHandler.load()` 解析工作簿
-4. 生成 `TestCase` 列表并存入 `app_state`
+4. 生成 `TestCase` 列表并存入当前 session（`request.state.session.test_cases`）
 5. 前端调用 `/cases` 获取用例并展示
 
 ### 6.2 测试执行流程
@@ -668,29 +645,26 @@ ASPICE 文档模块是 v4.0.0 新增的核心功能，覆盖 Automotive SPICE SW
 5. 前端通过 WebSocket 发送确认结果
 6. 后端唤醒等待事件并继续执行
 
-### 6.4 用例创建与生成流程
+### 6.4 用例生成流程
 
 ```
-A1-A5 问答填写 → 硬件拓扑表 → 覆盖矩阵自动生成 → 按矩阵生成用例 → 编辑校验 → 导出 xlsx
-     │              │              │                  │              │            │
-     ▼              ▼              ▼                  ▼              ▼            ▼
-  ProjectInfo   CoverageMatrix  topologyModules   case_generator  caseRules   gen_cases.py
-  Step          Step            → modules         .generate_cases  校验       → xlsx
-                                → matrix
+基本信息 → 平台配置 → Sensors → 功能/压力/稳定性/故障测试配置 → 生成与预览 → 导出 xlsx
+   │           │          │                 │                       │            │
+   ▼           ▼          ▼                 ▼                       ▼            ▼
+BasicInfo   Platform    Sensor        FunctionalGenStep       CasePreview   POST /api/casegen/export-cases
+Step        Step        Step          StressGenStep          Step          → download/{filename}
+                                      StabilityGenStep
+                                      FaultGenStep
 ```
 
-1. 用户在步骤 1（ProjectInfoStep）按 A1→A5 分批填写项目信息，存入 `project.meta`
-2. 用户在步骤 2（CoverageMatrixStep）填写硬件拓扑表（Group/Link/模组型号/I2C地址/mask位），矩阵模组行由拓扑自动生成，勾选功能
-3. 前端调用 `POST /projects/{id}/generate-cases`，后端读取 `coverage_matrix` 与 `meta`
-4. `case_generator.generate_cases()` 按拓扑计算 `-m` mask，用 A2-A5 配置生成用例骨架（起流命令、前置条件、预期结果）
-5. `use_ai=True` 且无拓扑时经 AI 增强，失败整批回退规则版
-6. 用户在步骤 3（CaseEditorStep）编辑用例，`caseRules.ts` 实时校验预期结果是否含可判定观测点
-7. 步骤 5 导出：`creator_store.export_project()` 组装 `cases.json` → 调用 `gen_cases.py` → 生成内部版/客户版 xlsx
-8. 导出的 xlsx 可直接上传到执行侧，经 `ExcelHandler.load()` 解析，`expected_keywords` 非空，可被引擎判定
+1. 用户在 `CaseGenPage` 填写基本信息，选择平台配置文件与 Sensor 配置文件（后端 `/api/casegen/platform-config/parse`、`/sensor-config/parse` 解析）
+2. 在功能 / 压力 / 稳定性 / 故障测试各步骤中勾选测试项；前端 `utils/casegen/*.ts` 根据平台配置计算 `-m` mask 并生成用例骨架
+3. 用户在「生成与预览」步骤检查、编辑生成结果
+4. 点击导出，前端调用 `POST /api/casegen/export-cases`，后端按模板写入对应 Sheet 并返回下载文件名
+5. 用户也可使用「用例合并」（`/api/merge`）把另一个 `case.xlsx` 的勾选行追加到主用例末尾
+6. 导出的 xlsx 可直接上传到执行侧，经 `ExcelHandler.load()` 解析后执行
 
 ---
-
-
 
 ## 7. 模块关系图
 
@@ -755,7 +729,7 @@ graph TD
 ```mermaid
 graph LR
     Main[main.py] --> Routes[routes.py]
-    Main --> CreatorRoutes[creator_routes.py]
+    Main --> CasegenRoutes[casegen_routes.py]
     Main --> ClassDiagRoutes[classdiag_routes.py]
     Main --> SeqDiagRoutes[seqdiag_routes.py]
     Main --> AspiceRoutes[aspice_routes.py]
@@ -810,7 +784,7 @@ graph LR
     Layout --> SeqDiagProjects[seqdiag/ProjectsPage]
     Layout --> SeqDiagWorkspace[seqdiag/WorkspacePage]
     Layout --> Flowchart[flowchart/FlowchartPage]
-    Layout --> Creator[creator/...]
+    Layout --> CaseGen[casegen/CaseGenPage.tsx]
     Layout --> ASPICE[aspice/ASPICEWizard]
 
     Dashboard --> Store[useStore.ts]
@@ -849,7 +823,7 @@ sequenceDiagram
     participant FE as 前端 Dashboard
     participant API as FastAPI Routes
     participant EH as ExcelHandler
-    participant STATE as app_state
+    participant STATE as SessionState
 
     User->>FE: 选择并上传 Excel
     FE->>API: POST /api/excel/upload
@@ -870,7 +844,7 @@ sequenceDiagram
     participant User as 用户
     participant FE as 前端 Dashboard
     participant API as FastAPI Routes
-    participant STATE as app_state
+    participant STATE as SessionState
     participant EXEC as ExecutorAdapter
     participant SSH as SSHManager
     participant WS as ConnectionManager
@@ -980,7 +954,7 @@ sequenceDiagram
     User->>FE: 点击"AI 补全函数简介"
     FE->>API: POST /api/aspice/swe2/func-briefs
     API->>AI: generate_func_briefs(components)
-    AI->>AI: 按 batch_size 切片 + AICache 去重
+    AI->>AI: 按 batch_size 切片调用
     AI-->>API: 函数简介结果
     API-->>FE: 返回补全后的组件数据
 
@@ -1119,15 +1093,14 @@ sequenceDiagram
 
 现状：
 
-- 前端通过表单采集配置
-- 后端通过 REST 接收配置
-- 配置主要驻留在后端内存中
+- 前端通过表单采集配置，后端通过 REST 接收
+- 配置由 `config_store.py` 以 JSON 文件持久化到 `backend/runtime/`（SSH / 工作区配置按 session 存放，AI 配置全局存放），重启后不会丢失
+- 多会话之间由 `SessionStore` 按 session 隔离
 
 影响：
 
-- 配置重启后丢失
 - 前后端字段需要强约束同步
-- 不利于多用户、多环境隔离
+- 运行时数据目录（`backend/runtime/`）已加入 `.gitignore`，包含密码类配置，不能提交到仓库
 
 ### 10.2 日志与可观测性
 
@@ -1168,7 +1141,7 @@ v4.0.0 引入多会话隔离机制：
 
 - **SessionStore**：每个浏览器标签页通过 `X-Session-ID` 请求头标识，拥有独立的 SSH 配置、用例列表、执行状态
 - **SessionWSManager**：每个 session 拥有独立的 WebSocket 连接管理器，事件广播按 session 隔离
-- **per-session 状态**：`app_state` 升级为 session-aware，不同标签页的执行任务互不干扰
+- **per-session 状态**：每个 session 持有独立的 `SessionState`，不同标签页的执行任务互不干扰
 
 当前限制：
 
@@ -1190,7 +1163,7 @@ v4.0.0 引入多会话隔离机制：
 
 ## 12. 当前设计风险与改进方向
 
-### 11.1 前后端模型不一致
+### 12.1 前后端模型不一致
 
 当前前后端在 `SSHConfig`、`WorkspaceConfig` 字段上存在不一致，属于接口契约漂移问题，可能导致：
 
@@ -1198,15 +1171,14 @@ v4.0.0 引入多会话隔离机制：
 - 运行时属性缺失
 - 配置含义不统一
 
-### 11.2 全局状态驻留内存
+### 12.2 运行态无数据库
 
-当前采用 `app_state` 保存运行态，简单但存在明显限制：
+多会话隔离已由 `SessionStore` 解决，但运行态仍以「内存 + JSON 文件」为主，存在限制：
 
-- 无持久化
-- 不支持多用户隔离
-- 不适合横向扩展
+- 用例列表等会话运行态只保存在内存中，重启即丢失（配置已持久化到 `backend/runtime/`）
+- 未引入数据库，横向扩展（多实例部署）需要共享状态方案
 
-### 11.3 执行状态命名不统一
+### 12.3 执行状态命名不统一
 
 状态值存在 `PASS/FAIL`、`Pass/Fail`、`NT` 混用现象，会影响：
 
@@ -1214,7 +1186,7 @@ v4.0.0 引入多会话隔离机制：
 - 标签展示
 - Excel 着色
 
-### 11.4 前端页面职责过重
+### 12.4 前端页面职责过重
 
 `Dashboard.tsx` 集中了过多职责，建议后续拆分为：
 
@@ -1225,13 +1197,7 @@ v4.0.0 引入多会话隔离机制：
 - ConfirmPanel
 - ConfigModal
 
-### 11.5 WebSocket 地址硬编码
-
-当前前端 WebSocket 固定连接 `ws://localhost:8000/ws`，不利于部署到：
-
-- 非本机环境
-- HTTPS 环境
-- 反向代理环境
+> 已解决的历史问题：WebSocket 地址已改为跟随 `window.location`（自动适配 HTTPS / wss / 反向代理）；全局 `app_state` 已由 per-session `SessionStore` 取代。
 
 ---
 
@@ -1263,11 +1229,11 @@ v4.0.0 引入多会话隔离机制：
 - **原因**：逻辑简单、易控、与人工确认模式兼容
 - **代价**：吞吐受限，不适合大规模并发执行
 
-### ADR-005：运行态暂存于内存而非持久化存储
+### ADR-005：运行态按 session 暂存于内存，配置落 JSON 文件
 
-- **决策**：使用 `app_state` 作为轻量状态容器
-- **原因**：快速实现、降低外部依赖、适合 MVP/内部工具
-- **代价**：重启即失效，不适合多实例和多用户并发
+- **决策**：使用 `SessionStore` 的 `SessionState` 作为 per-session 状态容器；SSH / 工作区 / AI 配置以 JSON 文件持久化到 `backend/runtime/`
+- **原因**：快速实现、降低外部依赖、适合内网多标签页并行测试
+- **代价**：用例列表等运行态重启即失效；无数据库，不适合多实例横向扩展
 
 ---
 
@@ -1351,7 +1317,7 @@ v4.0.0 引入多会话隔离机制：
 | ExecutorAdapter | 用例执行编排器 |
 | ExcelHandler | Excel 读取、解析与结果回写组件 |
 | ConnectionManager | WebSocket 连接与实时事件管理器（已升级为 per-session） |
-| app_state | 当前后端进程中的全局运行态容器 |
+| SessionState | 单个 session 的完整状态容器（用例/配置/执行器/WebSocket 管理） |
 | SessionStore | 多会话注册表，管理各标签页独立的 SSH/用例/配置状态 |
 | SessionWSManager | 按 session 隔离的 WebSocket 管理器 |
 | ASPICE | Automotive SPICE，汽车软件过程改进及能力评定标准 |

@@ -14,86 +14,62 @@ test_runner_web/
 ├── backend/
 │   ├── app/
 │   │   ├── main.py                   # FastAPI 入口 + session 中间件
-│   │   ├── api/
-│   │   │   ├── routes.py             # 执行管理 REST API
-│   │   │   ├── casegen_routes.py     # 生成测试用例 API（平台配置解析）
-│   │   │   ├── aspice_routes.py      # ASPICE 文档生成 REST API
-│   │   │   ├── classdiag_routes.py   # 类图分析 REST API
-│   │   │   ├── seqdiag_routes.py     # 函数时序图 REST API
-│   │   │   └── plantuml_routes.py    # PlantUML 代理 API
-│   │   ├── core/
-│   │   │   ├── test_case.py          # 用例数据模型
-│   │   │   ├── ssh_manager.py        # SSH 连接管理（直连/跳板机/sshpass 回退）
-│   │   │   ├── executor_adapter.py   # 执行器适配（PTY 交互/故障测试/AI 判定）
-│   │   │   ├── excel_handler.py      # Excel 读写
-│   │   │   ├── expected_parser.py    # 预期结果解析（关键字/fps/file_check）
-│   │   │   ├── session_store.py      # 多会话 session 注册表
-│   │   │   ├── config_store.py       # 配置持久化（JSON）
-│   │   │   ├── creator_store.py      # 用例创建项目存储
-│   │   │   ├── classdiag_store.py    # 类图项目存储（runtime/classdiag_projects/）
-│   │   │   ├── seqdiag_store.py      # 时序图项目存储（runtime/seqdiag_projects/）
-│   │   │   ├── cpp_class_parser.py   # C++ 类结构解析器
-│   │   │   ├── cpp_seq_parser.py     # C++ 函数/调用链解析器
-│   │   │   ├── seq_uml_emit.py       # PlantUML 时序图生成器
-│   │   │   ├── zip_utils.py          # 安全 zip 解压工具
-│   │   │   ├── arch_generator.py     # SWE.2 架构文档生成器（docx 渲染上下文构建）
-│   │   │   ├── arch_sections.py      # SWE.2 规则预置层（术语/假设/集成原则/组件模板）
-│   │   │   ├── aspice_adapter.py     # ASPICE ↔ skill project.json 适配器
-│   │   │   ├── aspice_validate.py    # SWE.1 校验引擎（V01-V19 规则）
-│   │   │   ├── template_engine.py    # docxtpl 模板引擎（PlantUML 嵌入/图片降采样）
-│   │   │   ├── swe1_ingest.py        # SWE.1 需求回灌解析器（Excel/Word → ParsedRow）
-│   │   │   └── mapping_template_store.py  # SWE.1 列映射模板跨项目存盘
-│   │   ├── schemas/aspice/           # ASPICE Pydantic 模型（单一来源）
-│   │   │   ├── swe1_schema.py        # SWE.1 需求/源文件/列映射/回灌 API 模型
-│   │   │   ├── swe2_schema.py        # SWE.2 架构文档渲染上下文模型
-│   │   │   └── swe3_schema.py        # SWE.3 详细设计数据模型
-│   │   ├── templates/aspice/         # docx 模板文件
-│   │   │   ├── swe2_arch.docx        # SWE.2 架构&概要设计书模板
-│   │   │   └── swe3_detail.docx      # SWE.3 详细设计书模板
+│   │   ├── api/                      # REST API 路由
+│   │   │   ├── routes.py             # 执行管理主路由（用例/执行/日志/AI/SSH/文件推送…）
+│   │   │   ├── aspice_routes.py      # ASPICE SWE.1/SWE.2/SWE.3 文档 API
+│   │   │   ├── casegen_routes.py     # 用例生成 API（平台配置解析）
+│   │   │   ├── platform_routes.py    # 平台配置模板 / profile 管理
+│   │   │   ├── project_stage_routes.py / project_trace_routes.py / stage_version_routes.py
+│   │   │   ├── unit_run_routes.py / unit_report_routes.py           # 单元测试运行与报告
+│   │   │   ├── integration_routes.py / integration_report_routes.py # 集成测试
+│   │   │   ├── classdiag_routes.py / seqdiag_routes.py / plantuml_routes.py
+│   │   │   └── merge_routes.py       # 用例合并
+│   │   ├── core/                     # 业务核心（70+ 模块，按职责分组）
+│   │   │   ├── executor_adapter.py / command_parser.py / expected_parser.py   # 解析与执行
+│   │   │   ├── ssh_manager.py / terminal_session.py / terminal_log.py        # SSH 与终端
+│   │   │   ├── test_case.py / excel_handler.py / session_store.py / config_store.py
+│   │   │   ├── profile_schema.py / profile_diff.py / profile_gen.py / platform_store.py  # 平台配置
+│   │   │   ├── arch_generator*.py / swe1_ingest.py / aspice_validate.py / template_engine.py  # ASPICE
+│   │   │   ├── cpp_class_parser.py / cpp_seq_parser.py / cpp_flow_to_plantuml.py / seq_uml_emit.py  # 代码分析
+│   │   │   ├── engineering_store.py / stage_version_store.py / project_schema.py / link_store.py
+│   │   │   └── unit_modules.py / case_oracle_check.py / dry_run.py / history_store.py
 │   │   ├── ai/                       # AI 能力层（判定/分析/报告/步骤解析/函数简介）
-│   │   │   ├── service.py
+│   │   │   ├── service.py            # AIService 统一入口
+│   │   │   ├── model_listing.py      # 模型列表查询
 │   │   │   ├── providers/            # anthropic / openai / ollama（按协议区分）
-│   │   │   ├── prompts/              # judge / analyze / report / parse_steps / func_brief / swe3_augment
-│   │   │   └── cache.py
-│   │   └── websocket/
-│   │       └── session_ws_manager.py  # per-session WebSocket 管理器
+│   │   │   └── prompts/              # judge / analyze / report / step_parse / step_rewrite / func_brief …
+│   │   ├── schemas/aspice/           # ASPICE Pydantic 模型（SWE.1/2/3）
+│   │   ├── templates/aspice/         # docx 模板（swe2_arch / swe3_detail）
+│   │   └── websocket/                # per-session WebSocket 管理器
+│   ├── scripts/                      # test_platform_cli.py 等运维 / 构建脚本
+│   ├── docs/                         # 方案与阶段设计文档
+│   ├── tests/                        # pytest 测试（100+ 用例文件）
 │   └── requirements.txt
 ├── frontend/
 │   ├── src/
 │   │   ├── App.tsx                   # 路由
 │   │   ├── api/                      # axios.ts + 各业务 API 封装
-│   │   │   ├── aspiceApi.ts          # ASPICE 文档 API
-│   │   │   ├── classDiagApi.ts       # 类图分析 API
-│   │   │   └── seqDiagApi.ts         # 时序图 API
-│   │   ├── components/
-│   │   │   ├── Layout.tsx            # 顶部 Tab + 左侧 Sider 导航布局
-│   │   │   ├── aspice/               # ASPICE 文档向导组件
-│   │   │   │   ├── Swe1Step.tsx      # SWE.1 需求分析（源管理/回灌/台账）
-│   │   │   │   ├── Swe2Step.tsx      # SWE.2 架构设计（9 组件/文档元信息/集成原则）
-│   │   │   │   ├── Swe3Step.tsx      # SWE.3 详细设计（工程扫描/函数详情/模块组合）
-│   │   │   │   ├── swe1/             # SWE.1 子组件（SourcesPanel/IngestWizard/RequirementsTable/TemplatesPanel）
-│   │   │   │   ├── swe2/             # SWE.2 子组件（OverviewEditor/ModuleEditor/SoftwareDesignEditor 等 8 组件）
-│   │   │   │   └── swe3/             # SWE.3 子组件（EngineeringScanner/FunctionDetailEditor/ModuleCompositionEditor 等 12 组件）
-│   │   │   ├── casegen/              # 生成测试用例向导组件
-│   │   │   ├── classdiag/            # 类图分析组件
-│   │   │   ├── seqdiag/              # 时序图组件
-│   │   │   └── flowchart/            # 流程图组件
-│   │   ├── hooks/useWebSocket.ts
-│   │   ├── pages/                    # Dashboard / Reports / History / 代码分析等
-│   │   ├── stores/                   # useStore.ts + useAspiceStore.ts
-│   │   └── types/                    # index.ts + aspice.ts + casegen.ts + classDiag.ts + seqDiag.ts
+│   │   ├── components/               # Layout / AI* / aspice / casegen / unittest / integration / manual …
+│   │   ├── pages/                    # 工作台 / ASPICE / 平台配置 / 单元测试 / 集成测试 / 历史报告 …
+│   │   ├── hooks/                    # useWebSocket / useWaitCountdown / useCaseImageAvailability
+│   │   ├── stores/                   # useStore / useAspiceStore / downloadProgressStore
+│   │   ├── types/                    # 各业务类型定义
+│   │   └── utils/                    # 用例展示 / 终端日志 / 流程图 / 上传缓存等工具
 │   ├── package.json
 │   └── vite.config.ts
-├── docs/                             # 架构/图示/版本路线/使用说明
+├── scripts/                          # 使用说明 docx 生成脚本
+├── docs/                             # 当前文档（历史文档归档到 docs/archive/）
 ├── start.sh                          # 一键启动脚本（含依赖检测）
 ├── stop.sh
+├── CHANGELOG.md                      # 变更日志
 └── VERSION                           # 当前版本号
 ```
+
+> 完整模块职责见 [docs/DETAILED_DESIGN.md](docs/DETAILED_DESIGN.md) 与 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
 
 ## 快速启动
 
 ```bash
-cd test_runner_web
 chmod +x start.sh
 ./start.sh
 ```
@@ -126,7 +102,7 @@ npm run dev
 3. **执行测试**: 通过 SSH 在目标设备上执行测试，支持 PTY 交互式命令和故障测试交错执行
 4. **实时日志**: WebSocket 推送执行日志，每个标签页 session 隔离互不干扰；「板端实时日志」页（`/logs/board`）按终端并列实时展示板端原始输出，并展示当前用例信息，执行完成后可按终端回看已保存日志
 5. **人工确认**: 需要人工判断的步骤弹窗确认
-6. **AI 判定**: 规则引擎 + AI 语义判定（始终/不确定时/关闭三种模式）；AI 返回明确判定时**优先采用 AI 结果**，AI 不可用时回退规则引擎
+6. **AI 判定**: 结果判定由 AI 语义判定（Pass / Fail / 需人工复核）；AI 未启用、调用失败或返回 `NEED_REVIEW` 时转人工确认（Review）。规则引擎判定已弃用
 7. **结果下载**: 下载测试结果 Excel + AI 报告；「备注」列的执行日志按终端分别渲染为图片（每个终端一张，纵向堆叠并标注终端名）
 8. **历史记录**: 执行历史 + 报告管理 + 对比分析（支持批量选中/批量删除）
 
@@ -212,7 +188,7 @@ SWE.3  {SWE.2}-D{序号:03d}         例 PREDEV_001-R001-A001-D001
 
 | 选项 | 说明 |
 |---|---|
-| 默认（跟随服务端） | 由环境变量 `PLANTUML_BACKEND` 决定，默认 `cloud` |
+| 默认（跟随服务端） | 由环境变量 `PLANTUML_BACKEND` 决定：`start.sh` 默认设为 `local`；直接启动后端且未设置时为 `cloud` |
 | 本地内网 server | 自建服务，实测中位延迟 0.2s；URL 由 `PLANTUML_LOCAL_URL` 配置 |
 | plantuml.com | 公网兜底 |
 
@@ -230,7 +206,7 @@ AI 功能通过侧边导航的「AI 配置」页面统一管理：
 | API Key | — | Anthropic、OpenAI 兼容协议需要；Ollama 不需要 |
 | 模型 | ts-pri-auto | 默认中智网关自动路由 |
 | 接入地址 | llm.thundersoft.com | 与协议、模型共同决定实际供应商；留空用协议默认地址 |
-| AI 判定模式 | always | off / uncertain / always（AI 有结果时优先采用） |
+| AI 判定模式（已弃用） | always | 仅兼容旧配置保留；当前版本判定始终由 AI 执行，AI 不可用时转人工确认 |
 | AI 自动解析步骤 | 开 | 上传 Excel 后自动触发 |
 | AI 自动分析失败 | 关 | 失败用例自动根因分析 |
 
@@ -245,5 +221,10 @@ AI 功能通过侧边导航的「AI 配置」页面统一管理：
 ## 设计文档
 
 - [架构说明文档](docs/ARCHITECTURE.md)
+- [详细设计说明](docs/DETAILED_DESIGN.md)
 - [模块关系图与时序图说明](docs/DIAGRAMS.md)
 - [版本规划路线图](docs/VERSION_ROADMAP.md)
+- [测试用例编写规则](docs/TEST_CASE_WRITING_RULES.md)
+- [版本管理规范](docs/GIT_WORKFLOW.md)
+- [使用说明（docx）](docs/测试执行管理系统_使用说明.docx)
+- [历史文档归档](docs/archive/README.md)（不再维护，仅供追溯）
