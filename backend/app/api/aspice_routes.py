@@ -1742,7 +1742,7 @@ def _ensure_focus_key(push_d: dict, component_id: str, key: str) -> bool:
 _AUTO_AUGMENT_FLOW_BODY_LIMIT = 0
 
 
-async def _auto_augment_focus_functions(project_id: str, project: dict) -> dict:
+async def _auto_augment_focus_functions(project_id: str, project: dict, include_flow: bool = True) -> dict:
     """为所有**非 NV 原始函数**补齐 ai_intro（§流程图的生成仍只盯关注函数）。
 
     口径（用户确认）：覆盖「关注函数 + 全部非 NV 函数」；NV 原始接口（is_sdk=True）不做。

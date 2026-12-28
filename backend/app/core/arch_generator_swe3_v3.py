@@ -1742,7 +1742,7 @@ def _cell_text(tc) -> str:
     return "".join((t.text or "") for t in tc.iter(qn("w:t"))).strip()
 
 
-def _is_path_row(tr) -> bool:
+def _is_path_row_tr(tr) -> bool:
     tcs = _row_cells(tr)
     return bool(tcs) and _cell_text(tcs[0]) == "路径"
 
@@ -1814,7 +1814,7 @@ def _fill_body_table(tbl, rows: list[list[str]], sources) -> None:
     if not trs:
         return
     header = trs[0]
-    path_tr = trs[-1] if len(trs) > 1 and _is_path_row(trs[-1]) else None
+    path_tr = trs[-1] if len(trs) > 1 and _is_path_row_tr(trs[-1]) else None
     data_tpl = None
     for tr in trs[1:]:
         if path_tr is not None and tr is path_tr:
@@ -1861,7 +1861,7 @@ def _fill_struct_table(tbl, struct: dict) -> None:
         return
     decl_row, intro_row, field_hdr = trs[0], trs[1], trs[2]
     # 末行如果不是路径行（老逻辑），也不要做成路径行
-    path_row = trs[-1] if _is_path_row(trs[-1]) else None
+    path_row = trs[-1] if _is_path_row_tr(trs[-1]) else None
     field_tpl = None
     for tr in trs[3:]:
         if path_row is not None and tr is path_row:

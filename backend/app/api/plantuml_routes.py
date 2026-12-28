@@ -143,16 +143,27 @@ async def render(
         原样透传上游响应体和 content-type。
     """
     active = _resolve_backend(backend)
-    url = _build_url(active, fmt, encoded)
     tag = "本地 PlantUML server" if active == "local" else "plantuml.com"
     try:
         async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
-            resp = await client.get(url)
-    except httpx.TimeoutException as e:
-        raise HTTPException(status_code=504, detail=f"{tag} 请求超时：{e}")
-    except httpx.HTTPError as e:
-        # 网络/DNS/TLS 类错误一律 502，用户看得懂
-        raise HTTPException(status_code=502, detail=f"{tag} 连接失败：{e}")
+            resp = await client.get(_build_url(active, fmt, encoded))
+    except (httpx.TimeoutException, httpx.HTTPError) as e:
+        # 本地 server 不可达时自动回退云端（PLANTUML_FALLBACK_CLOUD=0 可关闭）
+        if active == "local" and os.getenv("PLANTUML_FALLBACK_CLOUD", "1") != "0":
+            logger.warning("本地 PlantUML server 渲染失败，回退 plantuml.com：%s", e)
+            active, tag = "cloud", "plantuml.com"
+            try:
+                async with httpx.AsyncClient(timeout=_TIMEOUT, follow_redirects=True) as client:
+                    resp = await client.get(_build_url("cloud", fmt, encoded))
+            except httpx.TimeoutException as e2:
+                raise HTTPException(status_code=504, detail=f"{tag} 请求超时：{e2}")
+            except httpx.HTTPError as e2:
+                raise HTTPException(status_code=502, detail=f"{tag} 连接失败：{e2}")
+        elif isinstance(e, httpx.TimeoutException):
+            raise HTTPException(status_code=504, detail=f"{tag} 请求超时：{e}")
+        else:
+            # 网络/DNS/TLS 类错误一律 502，用户看得懂
+            raise HTTPException(status_code=502, detail=f"{tag} 连接失败：{e}")
 
     if resp.status_code >= 400:
         # 4xx 通常是 UML 语法问题（plantuml 会把错误图作为 200 返回，很少走这里）

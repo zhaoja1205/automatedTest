@@ -61,16 +61,31 @@ def _plantuml_png_url(encoded: str) -> str:
     return f"{base}/png/{encoded}"
 
 
-def fetch_plantuml_png(encoded: str, *, timeout: float = 20.0) -> bytes:
-    """
-    用已部署的 PlantUML 服务把编码串渲染成 PNG bytes。
-    失败不吃异常 —— 让上层决定是写占位图还是重跑。
-    """
-    url = _plantuml_png_url(encoded)
+def _fetch_plantuml_png_from(base: str, encoded: str, *, timeout: float) -> bytes:
+    url = f"{base}/png/{encoded}"
     with httpx.Client(timeout=timeout, follow_redirects=True) as client:
         r = client.get(url)
         r.raise_for_status()
         return r.content
+
+
+def fetch_plantuml_png(encoded: str, *, timeout: float = 20.0) -> bytes:
+    """
+    用已部署的 PlantUML 服务把编码串渲染成 PNG bytes。
+    默认 local 模式失败时自动回退到 plantuml.com（设 PLANTUML_FALLBACK_CLOUD=0 可关闭）。
+    全部失败不吃异常 —— 让上层决定是写占位图还是重跑。
+    """
+    url = _plantuml_png_url(encoded)
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+            r = client.get(url)
+            r.raise_for_status()
+            return r.content
+    except Exception as e:  # noqa: BLE001
+        if _PLANTUML_BACKEND != "local" or os.getenv("PLANTUML_FALLBACK_CLOUD", "1") == "0":
+            raise
+        logger.warning("本地 PlantUML 渲染失败，回退云端：%s", e)
+        return _fetch_plantuml_png_from(_PLANTUML_CLOUD, encoded, timeout=timeout)
 
 
 def plantuml_encode(source: str) -> str:
