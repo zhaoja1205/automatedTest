@@ -25,6 +25,9 @@ class SessionState:
         self.session_id = session_id
         self.created_at = time.time()
         self.last_active = time.time()
+        # 前端 IP（由 HTTP/WS 入口写入）：后端据此把该前端生成的图片
+        # 存到独立的图片目录（runtime/case_images/<client_ip>/<测试用例名>/）
+        self.client_ip: str = ""
 
         # --- 用例 & 配置（per-session） ---
         self.test_cases: list = []

@@ -345,6 +345,8 @@ export default function CaseDetailPage() {
           source_sheet: testCase.source_sheet || '',
         }]
       : [],
+    '',
+    sourceFileName || '',
   )
 
   const updateField = useCallback((patch: Partial<TestCase>) => {
@@ -1003,6 +1005,7 @@ export default function CaseDetailPage() {
         open={imageModalOpen}
         caseId={testCase.case_id}
         sourceSheet={testCase.source_sheet || ''}
+        workbook={sourceFileName || ''}
         onClose={() => setImageModalOpen(false)}
       />
     </div>

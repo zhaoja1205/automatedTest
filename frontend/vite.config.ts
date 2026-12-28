@@ -26,10 +26,13 @@ export default defineConfig({
         target: 'http://localhost:8000',
         changeOrigin: true,
         secure: false,
+        // 透传 X-Forwarded-For，后端据此按前端 IP 隔离图片存放目录
+        xfwd: true,
       },
       '/ws': {
         target: 'ws://localhost:8000',
         ws: true,
+        xfwd: true,
       },
     },
   },

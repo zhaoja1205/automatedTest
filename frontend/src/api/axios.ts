@@ -135,7 +135,7 @@ export const getExecutionLogContent = (params: { path?: string; run_id?: string 
 export const getCaseRemark = (params: { path?: string; run_id?: string; case_key?: string }) =>
   api.get<{ content: string }>('/cases/remark', { params })
 
-/** 用例从板端下载到本机的 PNG 图片 */
+/** 用例从板端下载到后端服务器的 PNG 图片 */
 export interface CaseImageInfo {
   name: string
   size: number
@@ -150,10 +150,17 @@ export interface CaseImagesResponse {
   message?: string
 }
 
-/** 列出某条用例已下载的 PNG（YUV 出图结果） */
-export const getCaseImages = (caseId: string, sourceSheet = '') =>
+// 图片目录由后端按「前端 IP + 测试用例文件名 + Sheet + case_id」自动定位。
+// workbook 非空时显式指定测试用例文件名（执行记录详情页用）；空则取当前会话上传的用例文件。
+const caseImageParams = (sourceSheet: string, workbook: string) => ({
+  sheet: sourceSheet,
+  ...(workbook ? { workbook } : {}),
+})
+
+/** 列出某条用例在后端保存的 PNG（YUV 出图结果） */
+export const getCaseImages = (caseId: string, sourceSheet = '', workbook = '') =>
   api.get<CaseImagesResponse>('/cases/images', {
-    params: { case_id: caseId, sheet: sourceSheet },
+    params: { case_id: caseId, ...caseImageParams(sourceSheet, workbook) },
   })
 
 /** 批量查询图片可用性的一条用例引用（case_key 唯一，避免跨 Sheet 同 case_id 冲突） */
@@ -164,15 +171,49 @@ export interface CaseImageAvailabilityItem {
 }
 
 /** 批量查询用例目录下是否已生成 PNG（不区分 PASS/FAIL） */
-export const getCaseImageAvailability = (cases: CaseImageAvailabilityItem[]) =>
-  api.post<{ cases: Record<string, boolean> }>('/cases/images/availability', cases)
+export const getCaseImageAvailability = (
+  cases: CaseImageAvailabilityItem[],
+  workbook = '',
+) =>
+  api.post<{ cases: Record<string, boolean> }>('/cases/images/availability', cases, {
+    params: workbook ? { workbook } : undefined,
+  })
 
 /** 读取单张用例图片（带 session，返回 blob） */
-export const getCaseImageBlob = (caseId: string, filename: string, sourceSheet = '') =>
+export const getCaseImageBlob = (
+  caseId: string,
+  filename: string,
+  sourceSheet = '',
+  workbook = '',
+) =>
   api.get<Blob>(
     `/cases/images/${encodeURIComponent(caseId)}/${encodeURIComponent(filename)}`,
-    { params: { sheet: sourceSheet }, responseType: 'blob' },
+    { params: caseImageParams(sourceSheet, workbook), responseType: 'blob' },
   )
+
+/** 下载某条用例的全部 PNG 图片（后端打包为 zip 返回） */
+export const downloadCaseImagesZip = (
+  caseId: string,
+  sourceSheet = '',
+  workbook = '',
+) =>
+  api.get<Blob>(
+    `/cases/images/${encodeURIComponent(caseId)}/download`,
+    { params: caseImageParams(sourceSheet, workbook), responseType: 'blob' },
+  )
+
+/**
+ * 一键下载全部图片：后端把当前前端在该用例下的所有 png / yuv / raw 打包为 zip。
+ * workbook 为空时取当前会话上传的用例文件；scope='client' 时打包当前前端 IP 下的全部文件。
+ */
+export const downloadAllCaseImagesZip = (workbook = '', scope = '') =>
+  api.get<Blob>('/cases/images/download-all', {
+    params: {
+      ...(workbook ? { workbook } : {}),
+      ...(scope ? { scope } : {}),
+    },
+    responseType: 'blob',
+  })
 
 export const selectCases = (caseKeys: string[], selected: boolean) =>
   api.post<ApiMessageResponse>('/cases/select', caseKeys, { params: { selected } })

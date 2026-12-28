@@ -17,6 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.session_store import SessionStore, is_valid_session_id
+from app.core.image_store import resolve_client_ip
 from app.core.config_store import ConfigStore
 from app.core.test_case import CleanupConfig
 from app.core.file_cleanup import cleanup_old_uploads
@@ -153,6 +154,9 @@ async def websocket_endpoint(websocket: WebSocket):
         return
 
     session = await session_store.get_or_create(session_id)
+    ws_client_ip = resolve_client_ip(websocket)
+    if ws_client_ip and not session.client_ip:
+        session.client_ip = ws_client_ip
 
     await websocket.accept()
     session.ws_connections.append(websocket)
@@ -238,6 +242,10 @@ async def inject_session_state(request, call_next):
                 content={"detail": "Missing or invalid X-Session-ID header"},
             )
         session = await session_store.get_or_create(session_id)
+        # 每次请求刷新前端 IP：图片目录按「前端 IP + 测试用例名称」隔离
+        client_ip = resolve_client_ip(request)
+        if client_ip:
+            session.client_ip = client_ip
         request.state.session = session
     response = await call_next(request)
     return response

@@ -106,8 +106,9 @@ export default function YuvCaptureManual() {
         <Paragraph style={{ marginBottom: 6 }}>
           <Text strong>① 打开下载开关。</Text>
           进入「工作区配置 → 拍图下载配置」，勾选
-          <Text code>执行后下载图片到 PC（并清理板端）</Text>
-          ，并填写 PC 本地保存路径。不开启时不会下载，也不会转 PNG。
+          <Text code>执行后下载图片到后端服务器（并清理板端）</Text>
+          ，无需填写路径：后端会按「前端 IP + 测试用例文件名」自动创建图片目录。
+          不开启时不会下载，也不会转 PNG。
         </Paragraph>
         <Paragraph style={{ marginBottom: 6 }}>
           <Text strong>② 预期结果写清尺寸与格式（常见尺寸可自动识别）</Text>
@@ -141,13 +142,13 @@ cam1：（1920x1536, nv12）可正常查看`}</Code>
         </Paragraph>
         <Paragraph style={{ marginBottom: 2 }}>
           · <Text strong>「测试执行」页 / 「执行记录详情」页的实际结果栏</Text>：
-          预期结果提到 yuv 且本机已有 PNG 时，该行出现图片按钮（弹窗标题
+          预期结果提到 yuv 且后端已有 PNG 时，该行出现图片按钮（弹窗标题
           <Text code>YUV 出图 - 用例ID</Text>），与 PASS/FAIL 无关。
         </Paragraph>
         <Paragraph style={{ marginBottom: 0 }}>
-          · <Text strong>工作区配置里设定的本地路径</Text>：PNG 与原 .yuv 同名，放在
-          <Text code>本地路径/Sheet/case_id/</Text>
-          下，可直接用系统看图工具浏览；导出结果 Excel 时 PNG 也会内嵌到对应行的实际结果格。
+          · <Text strong>后端服务器图片目录</Text>：PNG 与原 .yuv 同名，放在
+          <Text code>backend/runtime/case_images/&lt;前端IP&gt;/&lt;测试用例名&gt;/&lt;Sheet&gt;/&lt;case_id&gt;/</Text>
+          下；前端图片弹窗里可单张下载或「下载全部图片」（zip），导出结果 Excel 时 PNG 也会内嵌到对应行的实际结果格。
         </Paragraph>
       </Section>
 
@@ -175,7 +176,7 @@ cam1：（1920x1536, nv12）可正常查看`}</Code>
           此时出图可能是错的。
         </Paragraph>
         <Paragraph style={{ marginBottom: 0 }}>
-          6. 不同项目使用同一个图片下载路径时可能发生冲突，建议不同项目切换不同图片下载路径。
+          6. 图片目录由后端按「前端 IP + 测试用例文件名」自动隔离，不同前端/不同用例互不冲突，无需手工配置路径。
         </Paragraph>
       </Section>
     </div>

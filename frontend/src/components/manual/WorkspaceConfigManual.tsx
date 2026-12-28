@@ -296,18 +296,18 @@ export default function WorkspaceConfigManual() {
         />
       </Section>
 
-      <Section id="download" title="拍图下载配置" extra="执行后下载图片到 PC 并清理板端">
+      <Section id="download" title="拍图下载配置" extra="执行后下载图片到后端服务器并清理板端">
         <Paragraph style={{ marginBottom: 8 }}>
-          展开「拍图下载配置」，勾选 <Text code>执行后下载图片到 PC（并清理板端）</Text>，
-          并填写 PC 本地保存路径。启用后，当预期结果涉及文件检查（如 <Text code>.yuv</Text> /{' '}
+          展开「拍图下载配置」，勾选 <Text code>执行后下载图片到后端服务器（并清理板端）</Text>。
+          前端无需填写保存路径：后端会根据「前端 IP + 测试用例文件名 + Sheet + case_id」自动创建目录并保存。
+          启用后，当预期结果涉及文件检查（如 <Text code>.yuv</Text> /{' '}
           <Text code>.raw</Text> / <Text code>.png</Text> 等）且板端检测到本次生成的产物时：
         </Paragraph>
         <ol style={{ margin: '0 0 8px', paddingLeft: 22, lineHeight: 1.9 }}>
           <li>
-            通过 SFTP（必要时回退 scp）把产物下载到 PC 的{' '}
-            <Text code>&lt;保存路径&gt;/&lt;Sheet&gt;/&lt;case_id&gt;/</Text> 目录
-            （Sheet 为空时回退为 <Text code>&lt;保存路径&gt;/&lt;case_id&gt;/</Text>，路径支持{' '}
-            <Text code>~</Text>）。
+            通过 SFTP（必要时回退 scp）把产物下载到后端服务器的图片目录
+            （默认位于 <Text code>backend/runtime/case_images/&lt;前端IP&gt;/&lt;测试用例名&gt;/&lt;Sheet&gt;/&lt;case_id&gt;/</Text>，
+            Sheet 为空时回退为 <Text code>&lt;前端IP&gt;/&lt;测试用例名&gt;/&lt;case_id&gt;/</Text>）。
           </li>
           <li>
             <Text code>.yuv</Text> 会按预期结果里的标注自动转出同名 <Text code>.png</Text> 首帧，
@@ -318,7 +318,8 @@ export default function WorkspaceConfigManual() {
           </li>
         </ol>
         <Paragraph style={{ marginBottom: 0 }}>
-          导出结果 Excel 时，PC 上对应用例目录里的 PNG 也会内嵌到该行的「实际结果」格。
+          前端可通过图片弹窗查看、单张下载或打包下载该用例的图片；
+          导出结果 Excel 时，后端对应用例目录里的 PNG 也会内嵌到该行的「实际结果」格。
           不开启该开关时不会下载，也不会转 PNG。
         </Paragraph>
       </Section>
@@ -497,7 +498,8 @@ export default function WorkspaceConfigManual() {
           上限 / 行数填 0 表示不限制，留白 / 间距填 0 表示不留白、不分隔。
         </Paragraph>
         <Paragraph style={{ marginBottom: 6 }}>
-          4. 各开关（路径覆盖、拍图下载、日志归档、执行复位）开启但对应路径 / 步骤留空时不生效，请同时填写。
+          4. 各开关（路径覆盖、日志归档、执行复位）开启但对应路径 / 步骤留空时不生效，请同时填写；
+          拍图下载只需勾选开关，图片目录由后端自动创建。
         </Paragraph>
         <Paragraph style={{ marginBottom: 0 }}>
           5. 配置同时保存在浏览器本地与后端会话中，以浏览器本地保存的值为准并自动同步到后端；

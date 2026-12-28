@@ -654,15 +654,12 @@ export default function WorkspaceConfigPage() {
                   children: (
                     <>
                       <Form.Item name="image_download_enabled" valuePropName="checked" style={{ marginBottom: 4 }}>
-                        <Checkbox>执行后下载图片到 PC（并清理板端）</Checkbox>
+                        <Checkbox>执行后下载图片到后端服务器（并清理板端）</Checkbox>
                       </Form.Item>
-                      <Form.Item noStyle shouldUpdate={(prev, cur) => prev.image_download_enabled !== cur.image_download_enabled}>
-                        {({ getFieldValue }) => getFieldValue('image_download_enabled') ? (
-                          <Form.Item name="image_download_path" style={{ marginBottom: 8 }}>
-                            <Input placeholder="PC 本地保存路径" />
-                          </Form.Item>
-                        ) : null}
-                      </Form.Item>
+                      <div style={{ color: '#888', fontSize: 12, marginBottom: 8 }}>
+                        图片保存在后端服务器，目录由后端按「前端 IP / 测试用例文件名 / 用例表 / 用例编号」自动创建，无需填写路径；
+                        执行后可在结果表格中查看并下载图片。
+                      </div>
                     </>
                   ),
                 },

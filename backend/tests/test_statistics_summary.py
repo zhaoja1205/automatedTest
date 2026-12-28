@@ -305,7 +305,7 @@ def test_download_results_fills_statistics_with_ai(tmp_path):
     session = SimpleNamespace(
         excel_path=str(path),
         test_cases=cases,
-        workspace=WorkspaceConfig(tester_name="张三", test_version="V1.0", image_download_path=""),
+        workspace=WorkspaceConfig(tester_name="张三", test_version="V1.0"),
         current_task=ExecutionTask(
             started_at="2026-10-29T10:00:00", ended_at="2026-10-29T10:05:00",
         ),
@@ -347,7 +347,7 @@ def test_download_results_survives_ai_failure(tmp_path):
         test_cases=[
             {"case_id": "FT_001", "source_sheet": "功能测试", "status": "Pass"},
         ],
-        workspace=WorkspaceConfig(image_download_path=""),
+        workspace=WorkspaceConfig(),
         current_task=ExecutionTask(),
         ssh_config=SSHConfig(),
     )
@@ -381,7 +381,7 @@ def test_download_results_keeps_statistics_when_not_regenerating(tmp_path):
         test_cases=[
             {"case_id": "FT_001", "source_sheet": "功能测试", "status": "Pass"},
         ],
-        workspace=WorkspaceConfig(image_download_path=""),
+        workspace=WorkspaceConfig(),
         current_task=ExecutionTask(),
         ssh_config=SSHConfig(),
     )

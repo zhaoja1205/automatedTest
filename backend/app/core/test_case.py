@@ -220,7 +220,8 @@ class WorkspaceConfig(BaseModel):
     nito_override_enabled: bool = False
     image_storage_path: str = ""
     image_storage_enabled: bool = False
-    image_download_path: str = ""
+    # 执行后是否把板端生成的图片下载到后端服务器（目录由后端按前端 IP +
+    # 测试用例名称自动创建，前端不再配置路径）
     image_download_enabled: bool = False
     # 下载结果时「备注」列的日志呈现方式：image=终端图片 / text=日志文字
     log_remark_mode: str = "image"           # image / text

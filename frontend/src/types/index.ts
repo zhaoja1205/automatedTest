@@ -82,7 +82,6 @@ export interface WorkspaceConfig {
   nito_override_enabled: boolean
   image_storage_path: string
   image_storage_enabled: boolean
-  image_download_path: string
   image_download_enabled: boolean
   log_remark_mode: 'image' | 'text'
   log_image_render_width: number

@@ -217,7 +217,6 @@ def test_download_respects_generate_bug_list_switch(tmp_path):
                 tester_name="李四",
                 test_version="V2.0",
                 generate_bug_list=enabled,
-                image_download_path="",
             ),
             current_task=ExecutionTask(),
             ssh_config=SSHConfig(),

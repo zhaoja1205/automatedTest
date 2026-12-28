@@ -326,8 +326,7 @@ ws://host:port/ws?session_id=<32位hex>
 | `nito_override_enabled` | bool | `False` | NITO 覆盖开关 |
 | `image_storage_path` | str | `""` | 图片存储路径 |
 | `image_storage_enabled` | bool | `False` | 图片存储开关 |
-| `image_download_path` | str | `""` | 图片下载路径 |
-| `image_download_enabled` | bool | `False` | 图片下载开关 |
+| `image_download_enabled` | bool | `False` | 图片下载开关（图片存后端 `runtime/case_images/<前端IP>/<测试用例名>/<Sheet>/<case_id>/`，无需配置路径） |
 | `log_remark_mode` | str | `"image"` | 备注列日志呈现方式：`image` / `text` |
 | `log_image_render_width` | int | `400` | 图片渲染分辨率宽度 |
 | `log_image_display_width` | int | `320` | 图片在 Excel 中的显示宽度 |

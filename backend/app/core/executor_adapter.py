@@ -346,11 +346,15 @@ def _select_yuv_annotation(
 
 class ExecutorAdapter:
     def __init__(self, ssh_manager, ws_manager, workspace=None, log_dir="logs",
-                 ai_service=None, ai_parsed_steps=None, profile="", board=""):
+                 ai_service=None, ai_parsed_steps=None, profile="", board="",
+                 image_base=""):
         self.ssh = ssh_manager
         self.ws = ws_manager
         self.workspace = workspace
         self.log_dir = log_dir
+        # 图片在后端服务器上的基目录（<根>/<前端IP>/<测试用例名称>），
+        # 由路由层按请求上下文计算后传入；为空则跳过图片下载
+        self.image_base = image_base or ""
         self._stop = False
         self.profile_path = profile
         self.profile = {}
@@ -3357,7 +3361,7 @@ class ExecutorAdapter:
                 f"[{case_id}] 检测到生成文件 ({len(files)} 个): {files[:5]}", "info")
             lines.append(f"[文件检查] 结果: 找到 {len(files)} 个文件:")
             lines.extend(files)
-            # 下载到 PC + 删除板端文件（细节只推 WS，不写入用例日志）
+            # 下载到后端服务器 + 删除板端文件（细节只推 WS，不写入用例日志）
             await self._download_and_cleanup_files(
                 case_id, files, search_dir, expected_text,
                 source_sheet=source_sheet)
@@ -3372,25 +3376,25 @@ class ExecutorAdapter:
                                           work_dir: str,
                                           expected_text: str = "",
                                           source_sheet: str = "") -> str:
-        """将板端生成的图片文件 SCP 下载到 PC，然后删除板端文件。
+        """将板端生成的图片文件 SCP 下载到后端服务器，然后删除板端文件。
 
         下载回来的 .yuv 会自动转换出同名 .png（首帧），方便直接查看。
         下载/删除/转换的细节只通过 WebSocket 实时日志反馈，不再写入用例日志。
         返回说明文本供调用方按需使用（当前调用方不写入日志）。
 
         ``source_sheet`` 非空时下载目录带 Sheet 维度
-        （``<下载路径>/<Sheet>/<case_id>/``），避免不同 Sheet 里重复的
+        （``<后端图片基目录>/<Sheet>/<case_id>/``），避免不同 Sheet 里重复的
         case_id 共享同一目录、导致结果 Excel 的图片串台。
         """
         if not self.workspace:
             return ""
         if not getattr(self.workspace, "image_download_enabled", False):
             return ""
-        download_path = getattr(self.workspace, "image_download_path", "")
+        download_path = self.image_base
         if not download_path:
             return ""
 
-        await self._send_progress(f"正在下载图片到本机 ({len(remote_files)} 个文件)")
+        await self._send_progress(f"正在下载图片到后端服务器 ({len(remote_files)} 个文件)")
 
         import shlex
 
@@ -3423,9 +3427,9 @@ class ExecutorAdapter:
 
         if downloaded > 0:
             await self.ws.send_log(
-                f"[{case_id}] 已下载 {downloaded} 个文件到 PC: {local_dir}", "info")
+                f"[{case_id}] 已下载 {downloaded} 个文件到后端服务器: {local_dir}", "info")
 
-            # .yuv 自动转 PNG（首帧），方便直接在 PC 上查看
+            # .yuv 自动转 PNG（首帧），方便前端直接查看
             png_notes = await self._convert_yuv_to_png(
                 case_id, downloaded_files, expected_text)
 
@@ -3436,7 +3440,7 @@ class ExecutorAdapter:
             await self.ws.send_log(
                 f"[{case_id}] 已清理板端文件 ({len(remote_files)} 个)", "info")
             note = (
-                f"[文件检查] 已下载 {downloaded} 个文件到 PC: {local_dir}\n"
+                f"[文件检查] 已下载 {downloaded} 个文件到后端服务器: {local_dir}\n"
                 f"[文件检查] 已删除板端文件 {len(remote_files)} 个"
             )
             if png_notes:

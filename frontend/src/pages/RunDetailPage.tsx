@@ -175,6 +175,7 @@ export default function RunDetailPage() {
         source_sheet: r.source_sheet || '',
       })),
     runId,
+    run?.excel_filename || '',
   )
 
   const columns = [
@@ -476,6 +477,7 @@ export default function RunDetailPage() {
         open={!!imageResult}
         caseId={imageResult?.case_id || null}
         sourceSheet={imageResult?.source_sheet || ''}
+        workbook={run?.excel_filename || ''}
         onClose={() => setImageResult(null)}
       />
     </div>

@@ -1130,24 +1130,90 @@ class CaseImageRef(BaseModel):
     source_sheet: str = ""
 
 
+def _session_workbook_name(session, workbook: str = "") -> str:
+    """当前测试用例名称（用于后端图片目录分层）。
+
+    优先取请求显式传入的文件名（历史记录页用执行记录里的 ``excel_filename``），
+    其次取当前会话上传的 Excel 文件名，最后退回项目 ID / 未命名用例。
+    """
+    provided = workbook.strip() if isinstance(workbook, str) else ""
+    if provided:
+        return os.path.basename(provided.replace("\\", "/"))
+    excel_path = getattr(session, "excel_path", "") or ""
+    if excel_path:
+        return os.path.basename(str(excel_path).replace("\\", "/"))
+    project_id = getattr(session, "project_id", "") or ""
+    if project_id:
+        return str(project_id)
+    return "未命名用例"
+
+
+def _session_image_base(session, request=None, workbook: str = "") -> str:
+    """当前请求对应的图片基目录：后端根目录 / 前端 IP / 测试用例名称。
+
+    不再读取前端配置的本地路径；前端 IP 由中间件写入 ``session.client_ip``，
+    直接调用接口时从 request 头 / client 兜底解析。
+    """
+    from app.core.image_store import image_base_dir, resolve_client_ip
+
+    client_ip = resolve_client_ip(request) if request is not None else ""
+    if not client_ip:
+        client_ip = str(getattr(session, "client_ip", "") or "")
+    if request is not None and client_ip:
+        try:
+            session.client_ip = client_ip
+        except Exception:
+            pass
+    return image_base_dir(client_ip, _session_workbook_name(session, workbook))
+
+
+def _case_image_dir(base: str, case_id: str, source_sheet: str = "") -> tuple[str, str]:
+    """返回 ``(图片目录绝对路径, 布局)``；基目录为空时返回 ``("", "none")``。
+
+    目录按 Sheet 维度解析（见 ``app.core.image_store``）：新布局为
+    ``<前端IP>/<测试用例名称>/<Sheet>/<case_id>``，旧布局
+    ``<前端IP>/<测试用例名称>/<case_id>`` 仅在对应 Sheet 目录不存在时作为历史数据兜底。
+    布局为 ``"sheet"`` / ``"legacy"`` / ``"none"``。
+    """
+    base = (base or "").strip()
+    if not base:
+        return "", "none"
+    case_id = (case_id or "").strip()
+    if not case_id or case_id in (".", "..") or "/" in case_id or "\\" in case_id:
+        raise HTTPException(status_code=400, detail="非法的用例 ID")
+    from app.core.image_store import resolve_case_image_dir
+
+    return resolve_case_image_dir(base, case_id, source_sheet)
+
+
+def _resolve_case_image_dir(
+    session, request, case_id: str, source_sheet: str, workbook: str = ""
+) -> tuple[str, str]:
+    """按当前请求解析出某条用例在后端服务器上的图片目录。"""
+    base = _session_image_base(session, request, workbook)
+    return _case_image_dir(base, case_id, source_sheet)
+
+
 @router.get("/cases/images")
 async def list_case_images(
     request: Request,
     case_id: str = Query("", description="用例 ID"),
     sheet: Annotated[str, Query(description="用例所在 Sheet（同一 case_id 可能出现在多个 Sheet）")] = "",
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
 ):
-    """列出该用例从板端下载到本机的 PNG 图片（供实际结果栏查看 YUV 出图）。"""
+    """列出该用例在后端服务器上生成的 PNG 图片（供前端查看 YUV 出图）。"""
     session = request.state.session
     case_id = (case_id or "").strip()
     if not case_id:
         raise HTTPException(status_code=400, detail="请提供 case_id")
 
-    local_dir, layout = _case_image_dir(session.workspace, case_id, sheet)
+    local_dir, layout = _resolve_case_image_dir(
+        session, request, case_id, sheet, workbook)
     if not local_dir:
         return {
             "case_id": case_id,
             "images": [],
-            "message": "未配置图片下载路径，无法查看生成的图片",
+            "message": "未找到该用例的图片目录",
         }
     if layout == "legacy" and not _legacy_images_match_sheet(session, case_id, sheet):
         return {
@@ -1189,8 +1255,12 @@ async def list_case_images(
 
 
 @router.post("/cases/images/availability")
-async def case_images_availability(request: Request, cases: List[CaseImageRef]):
-    """批量查询这些用例在本机是否已生成 PNG 图片（只查目录，不读取图片内容）。
+async def case_images_availability(
+    request: Request,
+    cases: List[CaseImageRef],
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+):
+    """批量查询这些用例在后端是否已生成 PNG 图片（只查目录，不读取图片内容）。
 
     前端据此决定是否展示「查看 YUV 出图」入口：只要用例目录下存在 PNG 即可，
     与用例 PASS/FAIL 状态无关。返回键为 ``case_key``（同一 case_id 在
@@ -1204,8 +1274,8 @@ async def case_images_availability(request: Request, cases: List[CaseImageRef]):
         if not case_id:
             continue
         try:
-            local_dir, layout = _case_image_dir(
-                session.workspace, case_id, item.source_sheet or "")
+            local_dir, layout = _resolve_case_image_dir(
+                session, request, case_id, item.source_sheet or "", workbook)
         except HTTPException:
             available[key] = False
             continue
@@ -1227,14 +1297,130 @@ async def case_images_availability(request: Request, cases: List[CaseImageRef]):
     return {"cases": available}
 
 
+_IMAGE_ARCHIVE_EXTS = (".png", ".yuv", ".raw")
+
+
+def _collect_archive_files(root: str) -> list[tuple[str, str]]:
+    """递归收集 root 下所有 png / yuv / raw 文件，返回 ``[(绝对路径, zip 内相对路径)]``。"""
+    collected: list[tuple[str, str]] = []
+    root_abs = os.path.abspath(root)
+    for dirpath, _dirnames, filenames in os.walk(root_abs):
+        for name in sorted(filenames):
+            if not name.lower().endswith(_IMAGE_ARCHIVE_EXTS):
+                continue
+            full = os.path.join(dirpath, name)
+            if not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, root_abs).replace(os.sep, "/")
+            collected.append((full, rel))
+    return collected
+
+
+@router.get("/cases/images/download-all")
+async def download_all_case_images(
+    request: Request,
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    scope: Annotated[str, Query(description="范围：留空=当前测试用例；client=当前前端 IP 下全部文件")] = "",
+):
+    """一键下载：把当前前端在后端保存的所有 png / yuv / raw 图片打包为 zip。
+
+    默认按「前端 IP + 当前测试用例名称（``workbook``，缺省取当前会话上传的
+    Excel 文件名）」查找目录；传 ``scope=client`` 时打包该前端 IP 下全部文件。
+    zip 内保留相对目录结构（``<Sheet>/<case_id>/<文件名>``）。
+    """
+    import io
+    import zipfile
+    from urllib.parse import quote
+
+    session = request.state.session
+    scope = (scope or "").strip().lower()
+    if scope == "client":
+        from app.core.image_store import client_ip_dir_name, image_storage_root, resolve_client_ip
+        ip = resolve_client_ip(request) or str(getattr(session, "client_ip", "") or "")
+        base_dir = os.path.join(image_storage_root(), client_ip_dir_name(ip))
+        zip_stem = f"{client_ip_dir_name(ip)}_all_images"
+    else:
+        base_dir = _session_image_base(session, request, workbook)
+        zip_stem = f"{image_zip_prefix(workbook, session)}_all_images"
+
+    base_abs = os.path.abspath(base_dir)
+    files = _collect_archive_files(base_abs) if os.path.isdir(base_abs) else []
+    if not files:
+        raise HTTPException(status_code=404, detail="后端没有可下载的 png / yuv / raw 图片（可能尚未执行或已被清理）")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for full, rel in files:
+            zf.write(full, arcname=rel)
+    zip_name = f"{zip_stem}.zip"
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(zip_name)}",
+        "Cache-Control": "no-store",
+    }
+    return Response(content=buf.getvalue(), media_type="application/zip", headers=headers)
+
+
+def image_zip_prefix(workbook: str, session) -> str:
+    """zip 文件名前缀：取测试用例文件名（去扩展名），缺失时退回项目 ID / 未命名。"""
+    name = _session_workbook_name(session, workbook)
+    base = os.path.splitext(os.path.basename(name))[0] or name
+    return base or "case"
+
+
+@router.get("/cases/images/{case_id}/download")
+async def download_case_images(
+    request: Request,
+    case_id: str,
+    sheet: Annotated[str, Query(description="用例所在 Sheet（同一 case_id 可能出现在多个 Sheet）")] = "",
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+):
+    """把某条用例在后端生成的 PNG 图片打包为 zip 下载（供前端保存到本机）。"""
+    import io
+    import zipfile
+    from urllib.parse import quote
+
+    session = request.state.session
+    case_id = (case_id or "").strip()
+    if not case_id:
+        raise HTTPException(status_code=400, detail="请提供 case_id")
+
+    local_dir, layout = _resolve_case_image_dir(
+        session, request, case_id, sheet, workbook)
+    if layout == "legacy" and not _legacy_images_match_sheet(session, case_id, sheet):
+        raise HTTPException(
+            status_code=404,
+            detail="该 Sheet 未生成图片（同名 case_id 的图片属于其他 Sheet）",
+        )
+    if not local_dir or not os.path.isdir(local_dir):
+        raise HTTPException(status_code=404, detail="未找到该用例的图片（可能尚未执行或已被清理）")
+    names = sorted(
+        name for name in os.listdir(local_dir)
+        if name.lower().endswith(".png") and os.path.isfile(os.path.join(local_dir, name))
+    )
+    if not names:
+        raise HTTPException(status_code=404, detail="该用例下没有可下载的 PNG 图片")
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name in names:
+            zf.write(os.path.join(local_dir, name), arcname=name)
+    zip_name = f"{case_id}_images.zip"
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(zip_name)}",
+        "Cache-Control": "no-store",
+    }
+    return Response(content=buf.getvalue(), media_type="application/zip", headers=headers)
+
+
 @router.get("/cases/images/{case_id}/{filename}")
 async def get_case_image(
     request: Request,
     case_id: str,
     filename: str,
     sheet: Annotated[str, Query(description="用例所在 Sheet（同一 case_id 可能出现在多个 Sheet）")] = "",
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
 ):
-    """读取单张已下载到本机的用例图片（仅允许 PNG）。
+    """读取单张保存在后端服务器上的用例图片（仅允许 PNG）。
 
     同名 PNG 会被下一轮执行覆盖，因此统一下发 ``Cache-Control: no-store``：
     浏览器不保留任何副本，每次打开弹窗都直接读取磁盘上的最新文件，
@@ -1249,9 +1435,10 @@ async def get_case_image(
     if not filename.lower().endswith(".png"):
         raise HTTPException(status_code=400, detail="仅支持查看 PNG 图片")
 
-    local_dir, layout = _case_image_dir(session.workspace, case_id, sheet)
+    local_dir, layout = _resolve_case_image_dir(
+        session, request, case_id, sheet, workbook)
     if not local_dir:
-        raise HTTPException(status_code=404, detail="未配置图片下载路径")
+        raise HTTPException(status_code=404, detail="未找到该用例的图片目录")
     if layout == "legacy" and not _legacy_images_match_sheet(session, case_id, sheet):
         raise HTTPException(
             status_code=404,
@@ -1275,25 +1462,6 @@ async def get_case_image(
         stat_result=stat_result,
         headers={"Cache-Control": "no-store"},
     )
-
-
-def _case_image_dir(workspace, case_id: str, source_sheet: str = "") -> tuple[str, str]:
-    """返回 ``(图片目录绝对路径, 布局)``；未配置下载路径时返回 ``("", "none")``。
-
-    目录按 Sheet 维度解析（见 ``app.core.image_store``）：新布局为
-    ``<image_download_path>/<Sheet>/<case_id>``，旧布局 ``<image_download_path>/<case_id>``
-    仅在对应 Sheet 目录不存在时作为历史数据兜底。
-    布局为 ``"sheet"`` / ``"legacy"`` / ``"none"``。
-    """
-    base = (getattr(workspace, "image_download_path", "") or "").strip()
-    if not base:
-        return "", "none"
-    case_id = (case_id or "").strip()
-    if not case_id or case_id in (".", "..") or "/" in case_id or "\\" in case_id:
-        raise HTTPException(status_code=400, detail="非法的用例 ID")
-    from app.core.image_store import resolve_case_image_dir
-
-    return resolve_case_image_dir(base, case_id, source_sheet)
 
 
 def _legacy_images_match_sheet(session, case_id: str, source_sheet: str) -> bool:
@@ -2194,12 +2362,15 @@ async def _run_execution(session):
             except Exception:
                 profile_ref = ""
                 board_path = ""
+        # 图片下载目录由后端按前端 IP + 测试用例名称自动生成，无需前端配置路径
+        image_base = _session_image_base(session)
         executor = ExecutorAdapter(
             ssh, manager, workspace=workspace, log_dir=log_dir,
             ai_service=ai_svc,
             ai_parsed_steps=getattr(session, 'ai_parsed_steps', None),
             profile=profile_ref,
             board=board_path,
+            image_base=image_base,
         )
         session.executor = executor
 
@@ -2952,7 +3123,8 @@ async def download_results(
                 # BugList 只是报告的一部分，生成失败不影响结果文件下载
                 print(f"[WARN] 下载报告登记 BugList 失败: {bug_err}")
 
-        image_base = (getattr(session.workspace, "image_download_path", "") or "").strip()
+        # 图片统一保存在后端：按前端 IP + 当前测试用例名称定位
+        image_base = _session_image_base(session)
 
         log_offsets: dict = {}
         workspace = session.workspace

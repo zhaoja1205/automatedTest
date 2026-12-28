@@ -37,6 +37,7 @@ import SSHConfigPanel from '../components/SSHConfigPanel'
 import TesterInput from '../components/TesterInput'
 import WorkspaceProfileSelect from '../components/WorkspaceProfileSelect'
 import {
+  downloadAllCaseImagesZip,
   downloadResults,
   getCases,
   getBugList,
@@ -324,6 +325,7 @@ export default function Dashboard({
   const [downloadToken, setDownloadToken] = useState('')
   // 下载测试用例（只含定义信息）请求中
   const [exportingCases, setExportingCases] = useState(false)
+  const [downloadingAllImages, setDownloadingAllImages] = useState(false)
 
   const handleAIAnalyze = useCallback((record: TestCase) => {
     setAIDrawerCase(record)
@@ -965,6 +967,29 @@ export default function Dashboard({
     }
   }, [store.testCases.length, exportingCases])
 
+  /** 一键下载当前用例在后端保存的全部 png / yuv / raw 图片（zip） */
+  const handleDownloadAllImages = useCallback(async () => {
+    if (downloadingAllImages) return
+    setDownloadingAllImages(true)
+    try {
+      const res = await downloadAllCaseImagesZip(useStore.getState().sourceFileName || '')
+      const url = URL.createObjectURL(res.data)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = getFilenameFromDisposition(
+        res.headers?.['content-disposition'],
+        '全部图片.zip',
+      )
+      a.click()
+      URL.revokeObjectURL(url)
+      message.success('已开始下载全部图片')
+    } catch (error) {
+      message.error(await getDownloadErrorMessage(error, '下载全部图片失败'))
+    } finally {
+      setDownloadingAllImages(false)
+    }
+  }, [downloadingAllImages])
+
   /** blob 响应出错时，后端返回的 JSON detail 藏在 Blob 里，需要先解析 */
   const getDownloadErrorMessage = async (error: unknown, fallback: string) => {
     if (isAxiosError(error) && error.response?.data instanceof Blob) {
@@ -1339,6 +1364,7 @@ export default function Dashboard({
         source_sheet: c.source_sheet || '',
       })),
     pageCases.map((c) => `${c.case_key}:${c.status}`).join('|'),
+    store.sourceFileName || '',
   )
 
   const handleSelectPage = async (selected: boolean) => {
@@ -1953,6 +1979,7 @@ export default function Dashboard({
   const handleResultMenuClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'download-report') openDownloadDialog()
     else if (key === 'summary-report') void handleGenerateSummaryReport()
+    else if (key === 'download-all-images') void handleDownloadAllImages()
   }
   const handleAiMenuClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'batch-analyze') void handleBatchAnalyze()
@@ -2002,6 +2029,15 @@ export default function Dashboard({
       label: (
         <Tooltip placement="left" title="基于当前选中的测试用例生成摘要报告（无需等待执行完成）">
           <span>{generatingSummaryReport ? '生成摘要报告中…' : '生成摘要报告'}</span>
+        </Tooltip>
+      ),
+    },
+    {
+      key: 'download-all-images',
+      icon: downloadingAllImages ? <LoadingOutlined /> : <DownloadOutlined />,
+      label: (
+        <Tooltip placement="left" title="一键下载当前测试用例在后端保存的全部 png / yuv / raw 图片（zip 压缩包，保留 Sheet/用例编号 目录结构）">
+          <span>{downloadingAllImages ? '打包图片中…' : '下载全部图片'}</span>
         </Tooltip>
       ),
     },
@@ -2771,6 +2807,7 @@ export default function Dashboard({
         open={!!imageModalCase}
         caseId={imageModalCase?.case_id || null}
         sourceSheet={imageModalCase?.source_sheet || ''}
+        workbook={store.sourceFileName || ''}
         onClose={() => setImageModalCase(null)}
       />
 

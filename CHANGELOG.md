@@ -7,6 +7,23 @@
 
 ---
 
+## [未发布] — 2026-12-28 — 图片下载目录改由后端按前端 IP + 测试用例名管理
+
+### 变更 — 前端只保留图片下载开关，后端自动创建图片目录并提供下载接口
+
+- **`backend/app/core/image_store.py`** — 新增后端图片目录约定：`<backend>/runtime/case_images/<前端IP>/<测试用例文件名(去扩展名)>/<Sheet>/<case_id>/*.png`（支持 `CASE_IMAGE_STORAGE_ROOT` 覆盖根目录）；新增 `image_storage_root()`、`client_ip_dir_name()`、`test_case_dir_name()`、`image_base_dir()`、`resolve_client_ip()`（优先 `X-Forwarded-For` / `X-Real-IP`），清理 IP / 用例名中的非法路径字符；保留原 Sheet 布局与旧布局兜底
+- **`backend/app/core/session_store.py` / `backend/app/main.py`** — `SessionState` 增加 `client_ip`；HTTP 中间件与 WebSocket 入口记录前端 IP
+- **`backend/app/api/routes.py`** — 图片列表、可用性查询、单图读取接口改按「前端 IP + 测试用例名称（请求参数 `workbook`，缺省取当前会话上传的 Excel 文件名）+ Sheet + case_id」定位后端目录；新增 `GET /api/cases/images/{case_id}/download` 将某用例 PNG 打包为 zip 下载；新增 `GET /api/cases/images/download-all` 一键下载（把当前前端+当前测试用例下所有 png / yuv / raw 打包为 zip，保留 `<Sheet>/<case_id>/<文件名>` 目录结构，`scope=client` 时打包该前端 IP 下全部用例文件）；结果 Excel 导出改从该后端目录嵌入用例截图
+- **`backend/app/core/executor_adapter.py`** — `ExecutorAdapter` 新增 `image_base` 参数，板端图片下载与 YUV→PNG 转换改为写入后端自动生成的目录，日志文案由“下载到 PC/本机”改为“下载到后端服务器”
+- **`backend/app/core/test_case.py`** — `WorkspaceConfig` 移除 `image_download_path`（旧配置 JSON 里的该字段加载时忽略），仅保留 `image_download_enabled`
+- **`frontend/src/pages/WorkspaceConfigPage.tsx` / `frontend/src/types/index.ts`** — 移除「PC 本地保存路径」输入框及 `image_download_path` 类型，只保留下载开关并说明后端自动建目录规则
+- **`frontend/src/api/axios.ts` / `frontend/src/hooks/useCaseImageAvailability.ts` / `frontend/src/components/CaseImagesModal.tsx`** — 图片查询/读取/打包下载接口支持 `workbook` 参数；图片弹窗支持单张下载与「下载全部图片」（zip）；执行页工具栏「结果」菜单新增「下载全部图片」一键打包 png / yuv / raw；执行页、用例详情页、执行记录详情页传入对应的测试用例文件名
+- **`frontend/vite.config.ts`（及生成的 `vite.config.js`）** — `/api`、`/ws` 代理开启 `xfwd: true`，透传 `X-Forwarded-For` 供后端识别真实前端 IP
+- **`backend/tests/test_case_image_cache.py`** — 更新缓存语义用例并新增：按 IP / 测试用例名隔离目录、不同前端读不到彼此的图片、打包下载 zip 内容校验；同步清理 `test_buglist_parser.py`、`test_statistics_summary.py` 中的旧字段引用
+- **`frontend/src/components/manual/WorkspaceConfigManual.tsx` / `YuvCaptureManual.tsx` / `docs/DETAILED_DESIGN.md`** — 同步说明书与设计文档中的图片目录说明
+
+---
+
 ## [未发布] — 2026-12-22 — SWE.2 预设值在前端输入框回显
 
 ### 变更 — 架构设计文档的规则层默认值直接落进项目数据，前端输入框可见

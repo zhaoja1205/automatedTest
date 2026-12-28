@@ -1,13 +1,14 @@
 /**
- * 用例图片弹窗：展示从板端下载到本机的 YUV 出图 PNG。
+ * 用例图片弹窗：展示从板端下载到后端服务器的 YUV 出图 PNG，支持下载到本机。
  *
  * 图片通过 axios（带 X-Session-ID）以 blob 方式读取，
  * 避免 <img src> 无法携带自定义请求头导致 session 校验失败。
  */
 import { useEffect, useState } from 'react'
-import { Empty, Image, Modal, Space, Spin, Typography, message } from 'antd'
+import { Button, Empty, Image, Modal, Space, Spin, Typography, message } from 'antd'
+import { DownloadOutlined } from '@ant-design/icons'
 import { isAxiosError } from 'axios'
-import { getCaseImageBlob, getCaseImages } from '../api/axios'
+import { downloadCaseImagesZip, getCaseImageBlob, getCaseImages } from '../api/axios'
 
 const { Text } = Typography
 
@@ -15,6 +16,8 @@ interface Props {
   caseId: string | null
   /** 用例所在 Sheet：同一 case_id 可能同时出现在功能/故障测试表，图片按 Sheet 分开存放 */
   sourceSheet?: string
+  /** 测试用例文件名：后端按「前端 IP + 测试用例名」定位图片目录；空则取当前会话上传文件 */
+  workbook?: string
   open: boolean
   onClose: () => void
 }
@@ -26,8 +29,9 @@ interface LoadedImage {
   url: string
 }
 
-export default function CaseImagesModal({ caseId, sourceSheet = '', open, onClose }: Props) {
+export default function CaseImagesModal({ caseId, sourceSheet = '', workbook = '', open, onClose }: Props) {
   const [loading, setLoading] = useState(false)
+  const [downloading, setDownloading] = useState(false)
   const [images, setImages] = useState<LoadedImage[]>([])
   const [note, setNote] = useState('')
 
@@ -42,7 +46,7 @@ export default function CaseImagesModal({ caseId, sourceSheet = '', open, onClos
 
     void (async () => {
       try {
-        const res = await getCaseImages(caseId, sourceSheet)
+        const res = await getCaseImages(caseId, sourceSheet, workbook)
         const list = res.data.images || []
         if (list.length === 0) {
           if (!cancelled) setNote(res.data.message || '未找到生成的 PNG 图片')
@@ -50,7 +54,7 @@ export default function CaseImagesModal({ caseId, sourceSheet = '', open, onClos
         }
         const loaded = await Promise.all(
           list.map(async (item) => {
-            const blobRes = await getCaseImageBlob(caseId, item.name, sourceSheet)
+            const blobRes = await getCaseImageBlob(caseId, item.name, sourceSheet, workbook)
             const url = URL.createObjectURL(blobRes.data)
             objectUrls.push(url)
             return { name: item.name, sourceName: item.source_name || '', url }
@@ -73,7 +77,30 @@ export default function CaseImagesModal({ caseId, sourceSheet = '', open, onClos
       cancelled = true
       objectUrls.forEach((url) => URL.revokeObjectURL(url))
     }
-  }, [open, caseId, sourceSheet])
+  }, [open, caseId, sourceSheet, workbook])
+
+  const handleDownloadAll = async () => {
+    if (!caseId || downloading) return
+    setDownloading(true)
+    try {
+      const res = await downloadCaseImagesZip(caseId, sourceSheet, workbook)
+      const url = URL.createObjectURL(res.data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${caseId}_images.zip`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) {
+      const detail = isAxiosError<{ detail?: string }>(error)
+        ? error.response?.data?.detail || error.message
+        : (error as Error)?.message
+      message.error(detail || '下载图片失败')
+    } finally {
+      setDownloading(false)
+    }
+  }
 
   return (
     <Modal
@@ -92,7 +119,18 @@ export default function CaseImagesModal({ caseId, sourceSheet = '', open, onClos
       ) : images.length === 0 ? (
         <Empty description={note || '未找到生成的 PNG 图片'} style={{ padding: '32px 0' }} />
       ) : (
-        <Image.PreviewGroup
+        <>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 12 }}>
+            <Button
+              size="small"
+              icon={<DownloadOutlined />}
+              loading={downloading}
+              onClick={handleDownloadAll}
+            >
+              下载全部图片
+            </Button>
+          </div>
+          <Image.PreviewGroup
           preview={{
             // 大图预览时在底部标注当前图片的文件名，便于对照源文件
             countRender: (current, total) => {
@@ -132,7 +170,10 @@ export default function CaseImagesModal({ caseId, sourceSheet = '', open, onClos
                 <div>
                   <Text type="secondary" style={{ fontSize: 12 }} copyable>
                     {item.name}
-                  </Text>
+                  </Text>{' '}
+                  <a href={item.url} download={item.name} style={{ fontSize: 12 }}>
+                    下载
+                  </a>
                 </div>
                 {item.sourceName && (
                   <div>
@@ -147,7 +188,8 @@ export default function CaseImagesModal({ caseId, sourceSheet = '', open, onClos
               </div>
             ))}
           </Space>
-        </Image.PreviewGroup>
+          </Image.PreviewGroup>
+        </>
       )}
     </Modal>
   )
