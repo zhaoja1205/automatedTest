@@ -440,6 +440,15 @@ def _default_aspice() -> dict:
             "components": components,
             "overview": arch_sections.default_overview(),       # 概述 (1.1 ~ 1.5)
             "integration": arch_sections.default_integration(), # 系统集成 (7.x)
+            # 预设值直接落进数据，前端输入框可回显（导出与规则层默认保持一致）
+            "software_design": _default_swe2_software_design(),
+            "resources": arch_sections.default_resources(),
+            "alternative_arch": arch_sections.DEFAULT_ALTERNATIVE_ARCH,
+            "doc_meta": {
+                "version": "V1.0",
+                "company": "中科创达软件股份有限公司",
+                "modifier": "",
+            },
             "current_step": 0,
         },
         # SWE.3 软件详细设计（14 章骨架 + 9 模块默认结构）
@@ -447,10 +456,124 @@ def _default_aspice() -> dict:
     }
 
 
-def _migrate_swe2(swe2: dict) -> dict:
+def _default_swe2_software_design() -> dict:
+    """SWE.2 §3 软件设计的预设值（模块图源码留空：空值表示沿用模板自带原图）。"""
+    from app.core import arch_sections
+    sd = arch_sections.default_software_design()
+    sd["module_diagram_plantuml"] = ""
+    return sd
+
+
+def _is_blank(v) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip()) or (
+        isinstance(v, (list, dict)) and len(v) == 0
+    )
+
+
+def _fill_swe2_presets(swe2: dict, project: Optional[dict] = None) -> None:
+    """把有预设值的 SWE.2 字段补成规则层默认值，供前端输入框回显。
+
+    只填空缺 / 空串 / 空列表的字段，已有数据不覆盖。导出时
+    arch_generator._build_swe2_context 对空值也是回落到同一份默认值，
+    因此回显不改变导出结果（§3.2 模块图源码除外：保持空以沿用模板原图）。
+    """
+    from app.core import arch_sections
+
+    project = project or {}
+    aspice = project.get("aspice") or {}
+    project_code = aspice.get("project_code") or project.get("name") or ""
+    meta = project.get("meta") or {}
+
+    ov = swe2.get("overview")
+    if not isinstance(ov, dict):
+        ov = arch_sections.default_overview()
+        swe2["overview"] = ov
+    default_ov = arch_sections.default_overview()
+    if _is_blank(ov.get("purpose")):
+        ov["purpose"] = arch_sections.default_overview_purpose(project_code)
+    if _is_blank(ov.get("scope")):
+        ov["scope"] = arch_sections.DEFAULT_OVERVIEW_SCOPE
+    if _is_blank(ov.get("ref_docs")):
+        ov["ref_docs"] = arch_sections.build_ref_docs_from_project(project)
+    for k in ("terms", "assumptions", "project_assumptions"):
+        if _is_blank(ov.get(k)):
+            ov[k] = default_ov[k]
+
+    ig = swe2.get("integration")
+    if not isinstance(ig, dict):
+        ig = arch_sections.default_integration()
+        swe2["integration"] = ig
+    default_ig = arch_sections.default_integration()
+    if _is_blank(ig.get("order")):
+        ig["order"] = default_ig["order"]
+    if _is_blank(ig.get("principles")):
+        ig["principles"] = [dict(p) for p in default_ig["principles"]]
+    else:
+        default_desc = {p["key"]: p["description"] for p in default_ig["principles"]}
+        for p in ig["principles"]:
+            if isinstance(p, dict) and _is_blank(p.get("description")):
+                p["description"] = default_desc.get(p.get("key") or "", "")
+
+    sd_defaults = arch_sections.default_software_design()
+    sd = swe2.get("software_design")
+    if not isinstance(sd, dict):
+        sd = _default_swe2_software_design()
+        swe2["software_design"] = sd
+    else:
+        for k, v in sd_defaults.items():
+            if k == "config_files":
+                cf = sd.get("config_files")
+                default_cf = sd_defaults["config_files"]
+                if not isinstance(cf, dict):
+                    cf = dict(default_cf)
+                    sd["config_files"] = cf
+                else:
+                    for ck, cv in default_cf.items():
+                        if ck not in cf or (isinstance(cv, str) and _is_blank(cf.get(ck))):
+                            cf[ck] = cv
+                continue
+            if k == "module_diagram_plantuml":
+                # 保持空值：空表示沿用模板自带架构图，不能被默认源码覆盖
+                sd.setdefault(k, "")
+                continue
+            if isinstance(v, str):
+                if _is_blank(sd.get(k)):
+                    sd[k] = v
+            elif k not in sd or sd.get(k) is None:
+                sd[k] = v
+        sd.setdefault("module_diagram_plantuml", "")
+
+    res_defaults = arch_sections.default_resources()
+    res = swe2.get("resources")
+    if not isinstance(res, dict):
+        res = dict(res_defaults)
+        swe2["resources"] = res
+    else:
+        for k, v in res_defaults.items():
+            if _is_blank(res.get(k)) and not _is_blank(v):
+                res[k] = v
+
+    if _is_blank(swe2.get("alternative_arch")):
+        swe2["alternative_arch"] = arch_sections.DEFAULT_ALTERNATIVE_ARCH
+
+    dm = swe2.get("doc_meta")
+    if not isinstance(dm, dict):
+        dm = {}
+        swe2["doc_meta"] = dm
+    if _is_blank(dm.get("version")):
+        dm["version"] = (meta.get("doc_version") or "").strip() or "V1.0"
+    if _is_blank(dm.get("company")):
+        dm["company"] = (meta.get("company") or "").strip() or "中科创达软件股份有限公司"
+    if "modifier" not in dm or dm.get("modifier") is None:
+        dm["modifier"] = (meta.get("modifier") or "").strip()
+
+
+def _migrate_swe2(swe2: dict, project: Optional[dict] = None) -> dict:
     """老项目兼容：读时补齐缺失字段，不改写盘上文件。
 
     下次用户主动保存 SWE.2 时才落盘，避免打开列表就全量重写项目。
+    有预设值的字段补成规则层默认值（见 _fill_swe2_presets），
+    使前端输入框能直接回显导出时会用的文案。
     """
     from app.core import arch_sections
 
@@ -504,6 +627,7 @@ def _migrate_swe2(swe2: dict) -> dict:
             if k not in comp:
                 comp[k] = v
 
+    _fill_swe2_presets(swe2, project)
     return swe2
 
 
@@ -567,7 +691,7 @@ def _migrate_project_inplace(project: dict) -> dict:
     if isinstance(aspice, dict):
         swe2 = aspice.get("swe2")
         if isinstance(swe2, dict):
-            _migrate_swe2(swe2)
+            _migrate_swe2(swe2, project)
         # SWE.3：缺失时整段默认，存在时逐字段补齐
         if "swe3" not in aspice or not isinstance(aspice.get("swe3"), dict):
             from app.core import arch_sections_swe3
