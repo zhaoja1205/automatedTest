@@ -157,6 +157,16 @@ def test_project_capabilities():
     assert ps.project_capabilities({}) == set()
 
 
+def test_project_capabilities_scope_swe6_enables_test():
+    """无 test 块但 scope 启用 SWE.6 的旧项目，具备 test 能力。"""
+    scope_on = {"swe6": {"enabled": True}}
+    assert "test" in ps.project_capabilities(
+        {"project_type": "aspice", "aspice": {}, "scope": scope_on})
+    scope_off = {"swe6": {"enabled": False}}
+    assert "test" not in ps.project_capabilities(
+        {"project_type": "aspice", "aspice": {}, "scope": scope_off})
+
+
 def test_default_project_fields_helper():
     fields = ps.default_unified_fields()
     assert fields["trace_policy"] == "loose"

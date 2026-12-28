@@ -7,6 +7,17 @@
 
 ---
 
+## [未发布] — 2026-12-28 — 修复旧 ASPICE 项目在 SWE.6 上传 Excel 提示「项目不是测试类型」
+
+### 修复 — 能力判定与项目工作台展示的 SWE.6 入口保持一致
+
+- **`backend/app/core/project_schema.py`** — `project_capabilities()` 的 `test` 能力条件新增「`scope.swe6.enabled` 为真」。旧 aspice 项目没有 `test` 块，但自 `33283c2` 起读时 scope 默认六阶段全开、工作台可进入 SWE.6 并显示上传 Excel 入口；此前能力判定只看 `test` 块 / `project_type == "test"`，导致上传、设置 profile、读写判据、加载项目用例等操作统一返回 400「项目不是测试类型」。新增 `_scope_enables()` 解析显式 scope（缺失按未启用处理）
+- **`backend/app/core/creator_store.py`** — `list_all_projects()` 的能力摘要改用解析后的 scope 参与判定，与前端看到的阶段启用状态一致（旧项目文件未写 scope 时也正确返回 `test` 能力）
+- **`backend/docs/swe1_6_contracts.md`** — §6 能力判定表更新 `test` 条件
+- **`backend/tests/test_project_schema.py` / `test_unified_project.py` / `test_case_version_management.py` / `test_project_cases.py` / `test_case_oracle_check.py` / `test_swe6_standalone.py`** — 更新「非测试项目拒绝」用例：显式关闭 `scope.swe6` 且无 `test` 块的项目仍被拒绝；新增旧 aspice 项目具备 `test` 能力、可上传/加载用例的回归测试
+
+---
+
 ## [未发布] — 2026-12-28 — 修复工作区配置页展开日志备注配置后布局被撑开
 
 ### 修复 — 右侧配置卡片不再因长路径/长说明文字换行到下一行

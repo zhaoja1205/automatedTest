@@ -229,8 +229,17 @@ def _has_aspice_content(aspice: dict) -> bool:
     )
 
 
+def _scope_enables(project: dict, stage: str) -> bool:
+    """显式 scope 中该阶段是否启用；没有 scope 或该阶段缺失按未启用处理。"""
+    raw = project.get("scope")
+    if not isinstance(raw, dict) or not raw:
+        return False
+    scope = normalize_scope(raw, legacy_infer=True)
+    return bool((scope.get(stage) or {}).get("enabled"))
+
+
 def project_capabilities(project: dict) -> set[str]:
-    """按数据块判断项目具备哪些模块能力（不依赖 project_type 过滤）。"""
+    """按数据块与阶段启用范围判断项目具备哪些模块能力（不依赖 project_type 过滤）。"""
     caps: set[str] = set()
     if not isinstance(project, dict):
         return caps
@@ -239,7 +248,10 @@ def project_capabilities(project: dict) -> set[str]:
     if isinstance(aspice, dict):
         if ptype in ("aspice", "unified") or _has_aspice_content(aspice):
             caps.add("aspice")
-    if isinstance(project.get("test"), dict) or ptype == "test":
+    # 旧项目可能没有 test 块：只要 scope 启用了 SWE.6 阶段，就具备 test 能力
+    # （工作台按 scope 展示 SWE.6 入口，能力判定需与之一致）
+    if (isinstance(project.get("test"), dict) or ptype == "test"
+            or _scope_enables(project, "swe6")):
         caps.add("test")
     if isinstance(project.get("unit"), dict):
         caps.add("unit")

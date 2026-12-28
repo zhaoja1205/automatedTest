@@ -49,9 +49,18 @@ def test_delete_missing_version_raises(project):
         creator_store.delete_case_version(pid, "v9")
 
 
+def _disable_swe6(pid: str) -> None:
+    from app.core import project_schema as ps
+    project = creator_store.get_project(pid)
+    project["scope"] = ps.normalize_scope(
+        {"swe1": {"enabled": True}, "swe6": {"enabled": False}}, legacy_infer=True)
+    creator_store.save_project(project)
+
+
 def test_delete_version_on_non_test_project_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(creator_store, "BASE_DIR", str(tmp_path))
     proj = creator_store.create_project("aspice-x", project_type="aspice")
+    _disable_swe6(proj["project_id"])
     with pytest.raises(ValueError):
         creator_store.delete_case_version(proj["project_id"], "v1")
 
@@ -112,6 +121,7 @@ def test_set_active_case_version_missing_raises(project):
 def test_set_active_case_version_on_non_test_project_rejected(tmp_path, monkeypatch):
     monkeypatch.setattr(creator_store, "BASE_DIR", str(tmp_path))
     proj = creator_store.create_project("aspice-y", project_type="aspice")
+    _disable_swe6(proj["project_id"])
     with pytest.raises(ValueError):
         creator_store.set_active_case_version(proj["project_id"], "v1")
 

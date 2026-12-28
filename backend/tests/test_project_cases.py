@@ -111,9 +111,13 @@ def test_load_missing_version_returns_empty(tmp_base):
 
 
 def test_cases_not_saved_on_non_test_project(tmp_base):
-    """非 test 项目也允许存用例目录（供 creator 类型使用），但不应影响 aspice。"""
+    """scope 未启用 SWE.6 且无 test 块的项目，save_test_cases 拒绝。"""
+    from app.core import project_schema as ps
     project = _project("aspice")
     pid = project["project_id"]
-    # aspice 项目无 test 块，save_test_cases 应拒绝或返回错误
+    got = creator_store.get_project(pid)
+    got["scope"] = ps.normalize_scope(
+        {"swe1": {"enabled": True}, "swe6": {"enabled": False}}, legacy_infer=True)
+    creator_store.save_project(got)
     with pytest.raises(ValueError):
         creator_store.save_test_cases(pid, CASES, version="v1")

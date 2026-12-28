@@ -111,7 +111,13 @@ def test_generated_cases_saved_to_project(tmp_base):
 
 
 def test_save_generated_cases_rejects_non_test_project(tmp_base):
+    """scope 未启用 SWE.6 且无 test 块的项目，生成用例入库拒绝。"""
+    from app.core import project_schema as ps
     pid = _project("aspice")["project_id"]
+    got = creator_store.get_project(pid)
+    got["scope"] = ps.normalize_scope(
+        {"swe1": {"enabled": True}, "swe6": {"enabled": False}}, legacy_infer=True)
+    creator_store.save_project(got)
     with pytest.raises(ValueError):
         creator_store.save_generated_cases(pid, GENERATED, version="v1")
 

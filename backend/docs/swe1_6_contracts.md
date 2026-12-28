@@ -76,7 +76,7 @@
 | 能力 | 条件 |
 |---|---|
 | `aspice` | `aspice` 块为 dict，且 `project_type ∈ {aspice, unified}` 或有 aspice 内容（project_code / swe1 数据 / swe2 mappings） |
-| `test` | `test` 块为 dict 或 `project_type == "test"` |
+| `test` | `test` 块为 dict，或 `project_type == "test"`，或 `scope.swe6.enabled` 为真（旧 aspice 项目默认六阶段全开，工作台可进入 SWE.6，能力判定需与之一致） |
 | `unit` | `unit` 块为 dict |
 | `integration` | `integration` 块为 dict |
 

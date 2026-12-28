@@ -59,3 +59,16 @@ def test_swe6_project_listed_in_old_test_projects(client):
     r = client.get("/api/projects")
     assert r.status_code == 200
     assert pid in [p["project_id"] for p in r.json()]
+
+
+def test_legacy_aspice_project_swe6_upload_accepts_cases(client):
+    """回归：老 aspice 项目（无 test 块、scope 全开）在 SWE.6 上传用例不应报「不是测试类型」。"""
+    p = creator_store.create_project("老 ASPICE", project_type="aspice")
+    pid = p["project_id"]
+    assert "test" in ps.project_capabilities(creator_store.get_project(pid))
+    r = client.put(f"/api/projects/{pid}/profile", json={"profile": "", "board": ""})
+    assert r.status_code == 200, r.text
+    r = client.get(f"/api/projects/{pid}/criteria")
+    assert r.status_code == 200, r.text
+    r = client.post("/api/cases/load-from-project", params={"project_id": pid})
+    assert r.status_code == 404  # 尚无版本 → 404，而不是 400「不是测试类型」

@@ -123,9 +123,27 @@ def test_unified_project_accepts_test_operations():
 
 
 def test_non_test_project_still_rejected_for_test_operations():
+    """scope 未启用 SWE.6 且无 test 块的项目，仍然拒绝测试操作。"""
     p = creator_store.create_project("A", project_type="aspice")
+    pid = p["project_id"]
+    project = creator_store.get_project(pid)
+    scope = project_schema.normalize_scope(
+        {"swe1": {"enabled": True}, "swe6": {"enabled": False}}, legacy_infer=True)
+    project["scope"] = scope
+    creator_store.save_project(project)
     with pytest.raises(ValueError):
-        creator_store.save_test_cases(p["project_id"], [], version="v1")
+        creator_store.save_test_cases(pid, [], version="v1")
+
+
+def test_legacy_aspice_project_with_swe6_enabled_accepts_test_operations():
+    """旧 aspice 项目（无 test 块）默认六阶段全开：SWE.6 上传用例不应报「不是测试类型」。"""
+    p = creator_store.create_project("A2", project_type="aspice")
+    pid = p["project_id"]
+    assert "test" in project_schema.project_capabilities(creator_store.get_project(pid))
+    info = creator_store.save_test_cases(pid, [{"case_id": "C001"}], version="v1")
+    assert info["version"] == "v1"
+    got = creator_store.get_project(pid)
+    assert got["test"]["active_case_version"] == "v1"
 
 
 def test_save_project_is_atomic_and_lockable():

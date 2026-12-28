@@ -107,7 +107,9 @@ def list_all_projects() -> list[dict]:
                 "platform": data.get("platform", ""),
                 "trace_policy": project_schema.normalize_trace_policy(data.get("trace_policy")),
                 "scope": scope,
-                "capabilities": sorted(project_schema.project_capabilities(data)),
+                # 旧项目文件里可能没有 scope：能力判定用解析后的 scope（与前端展示一致）
+                "capabilities": sorted(project_schema.project_capabilities(
+                    {**data, "scope": scope})),
             })
         except Exception:
             continue
