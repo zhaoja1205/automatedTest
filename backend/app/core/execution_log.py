@@ -1,10 +1,15 @@
 """执行日志（非板端原始输出）的落盘与检索。
 
 执行过程中通过 WebSocket 推送的 ``type=log`` 消息会同步写入
-``logs/execution/<时间>_<run_id>.log``，并在旁边维护一个同名
-``.json`` 元数据文件。板端终端原始输出仍由 ``terminal_log`` 按用例
-单独保存，两者互不影响。
+``<目录>/<时间>_<run_id>.log``，并在旁边维护一个同名 ``.json`` 元数据文件。
+目录选取规则：
 
+- 工作区开启「日志归档」并配置了归档目录 → ``<归档目录>/执行日志/``，
+  与板端原始日志（``<归档目录>/<Sheet>/<用例编号>/<时间戳>/<时间戳>.term.log``）
+  放在同一归档根下；
+- 未配置归档时回退到 ``logs/execution/``。
+
+板端终端原始输出仍由 ``terminal_log`` 按用例单独保存，两者互不影响。
 这样即使浏览器刷新、WebSocket 断开或后端重启，也能在执行日志页
 回看之前每次执行的过程日志。
 """
@@ -19,8 +24,35 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 EXECUTION_LOG_DIR = os.path.join("logs", "execution")
+# 归档根目录下存放执行过程日志的子目录（与 <归档根>/<Sheet>/<用例编号>/<时间戳>/ 的板端原始日志并列）
+ARCHIVE_EXECUTION_SUBDIR = "执行日志"
 _META_SUFFIX = ".json"
 _SAFE_RUN_ID = re.compile(r"^[0-9a-fA-F]{32}$")
+
+
+def archive_execution_log_dir(workspace) -> str:
+    """执行过程日志的落盘目录：配置了日志归档时为 ``<归档根>/执行日志``，
+    否则回退 ``logs/execution``。
+    """
+    try:
+        from app.core.log_archive import archive_base_dir
+
+        base = archive_base_dir(workspace) if workspace is not None else ""
+    except Exception:
+        base = ""
+    if not base:
+        return EXECUTION_LOG_DIR
+    return os.path.join(base, ARCHIVE_EXECUTION_SUBDIR)
+
+
+def execution_log_roots(workspace=None) -> List[str]:
+    """读取执行日志时要查的根目录列表（归档目录在前，兼容旧的 ``logs/execution``）。"""
+    roots = [EXECUTION_LOG_DIR]
+    if workspace is not None:
+        archive_dir = archive_execution_log_dir(workspace)
+        if os.path.abspath(archive_dir) != os.path.abspath(EXECUTION_LOG_DIR):
+            roots.insert(0, archive_dir)
+    return roots
 
 
 def _safe_run_id(run_id: str) -> str:
@@ -149,10 +181,9 @@ class ExecutionLogRecorder:
             self._write_meta()
 
 
-def list_execution_logs(limit: int = 100,
-                        root_dir: str = EXECUTION_LOG_DIR) -> List[dict]:
-    """列出历史执行日志（按开始时间倒序）。"""
-    if not os.path.isdir(root_dir):
+def _list_root_execution_logs(root_dir: str) -> List[dict]:
+    """列出单个根目录下的历史执行日志。"""
+    if not root_dir or not os.path.isdir(root_dir):
         return []
     items: List[dict] = []
     for name in os.listdir(root_dir):
@@ -195,16 +226,37 @@ def list_execution_logs(limit: int = 100,
             "size": size,
             "mtime": mtime,
         })
+    return items
 
+
+def list_execution_logs(limit: int = 100,
+                        root_dir: str = EXECUTION_LOG_DIR,
+                        root_dirs: Optional[List[str]] = None) -> List[dict]:
+    """列出历史执行日志（按开始时间倒序）。
+
+    ``root_dirs`` 非空时合并多个目录（归档目录 + ``logs/execution``）一起列出；
+    否则只列出 ``root_dir``。
+    """
+    roots = list(root_dirs) if root_dirs is not None else [root_dir]
+    seen_paths = set()
+    items: List[dict] = []
+    for root in roots:
+        for item in _list_root_execution_logs(root):
+            path = str(item.get("path") or "")
+            if path in seen_paths:
+                continue
+            seen_paths.add(path)
+            items.append(item)
     items.sort(key=lambda item: (item.get("started_at") or ""), reverse=True)
     return items[:max(1, int(limit))]
 
 
 def find_execution_log(run_id: str,
-                       root_dir: str = EXECUTION_LOG_DIR) -> str:
+                       root_dir: str = EXECUTION_LOG_DIR,
+                       root_dirs: Optional[List[str]] = None) -> str:
     """按 run_id 找到执行日志路径；找不到返回空串。"""
     target = _safe_run_id(run_id)
-    for item in list_execution_logs(limit=100000, root_dir=root_dir):
+    for item in list_execution_logs(limit=100000, root_dir=root_dir, root_dirs=root_dirs):
         if item.get("run_id") == target:
             return str(item.get("path") or "")
     return ""

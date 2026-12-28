@@ -151,7 +151,9 @@ const LOG_ROWS: FieldRow[] = [
     desc: (
       <>
         默认关闭。开启后，每次执行时把每条用例的<Text strong>完整日志</Text>
-        （不受「执行日志上限」截断）另存一份到归档目录，实时日志中会提示「完整日志已归档到 …」。
+        （不受「执行日志上限」截断）另存一份到归档目录，实时日志中会提示「完整日志已归档到 …」；
+        本次执行的过程日志（「执行日志」页的内容）也会写入归档目录的{' '}
+        <Text code>执行日志/</Text> 子目录，与板端原始日志放在同一归档根下。
       </>
     ),
   },
@@ -161,10 +163,13 @@ const LOG_ROWS: FieldRow[] = [
     desc: (
       <>
         PC 本地目录，支持 <Text code>~</Text> 与相对路径，目录不存在会自动创建。归档结构为{' '}
-        <Text code>&lt;归档目录&gt;/&lt;Sheet&gt;/&lt;用例编号&gt;/</Text>：每次执行写出{' '}
+        <Text code>&lt;归档目录&gt;/&lt;Sheet&gt;/&lt;用例编号&gt;/&lt;执行时间 YYYYMMDD_HHMMSS&gt;/</Text>：
+        每次执行在单条用例文件夹内部再建一个时间子文件夹，里面写出{' '}
         <Text code>&lt;时间戳&gt;.log</Text>，并复制多终端日志（
         <Text code>&lt;时间戳&gt;.&lt;终端&gt;.term.log</Text>）与终端清单（
-        <Text code>&lt;时间戳&gt;.terminals.json</Text>）；同秒重名自动追加序号，重复执行不会覆盖历史日志。
+        <Text code>&lt;时间戳&gt;.terminals.json</Text>）；本次执行的过程日志写入{' '}
+        <Text code>&lt;归档目录&gt;/执行日志/&lt;时间戳&gt;_&lt;run_id&gt;.log</Text>（同名{' '}
+        <Text code>.json</Text> 元数据），与板端原始日志在同一归档根下；同秒重名自动追加序号，重复执行不会覆盖历史日志。
         Sheet 为空时不加 Sheet 层；目录名中的非法字符会替换为 <Text code>_</Text>，超长截断为 60 字符，
         用例编号为空时回退为「未命名用例」。点击「检查目录」会尝试创建目录并写入探针文件验证可写，
         提示 <Text code>~</Text> 展开后的实际绝对路径。归档失败只打印预警信息，不影响执行与判定。

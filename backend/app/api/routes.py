@@ -1037,35 +1037,48 @@ async def get_terminal_logs(request: Request, path: str = "", run_id: str = "",
 
 @router.get("/logs/execution")
 async def list_execution_logs_endpoint(
+    request: Request,
     limit: int = Query(100, ge=1, le=500),
 ):
     """列出历史执行日志（非板端原始输出）。
 
-    每次执行开始时后端会把 WebSocket 推送的执行过程日志落盘到
-    ``logs/execution/``，浏览器刷新或重连后仍可从该接口回看。
+    工作区配置了日志归档时执行过程日志落盘到 ``<归档目录>/执行日志/``
+    （与板端原始日志同一归档根），否则落在 ``logs/execution/``；两处都会列出，
+    浏览器刷新或重连后仍可从该接口回看。
     """
-    from app.core.execution_log import list_execution_logs
+    from app.core.execution_log import execution_log_roots, list_execution_logs
 
-    items = list_execution_logs(limit=limit)
+    session = request.state.session
+    roots = execution_log_roots(getattr(session, "workspace", None))
+    items = list_execution_logs(limit=limit, root_dirs=roots)
     return {"logs": items, "total": len(items)}
 
 
 @router.get("/logs/execution/content")
-async def get_execution_log_content(path: str = "", run_id: str = ""):
+async def get_execution_log_content(
+    request: Request,
+    path: str = "",
+    run_id: str = "",
+):
     """读取一次执行的执行日志全文（按 path 或 run_id 定位）。"""
     from app.core.execution_log import (
-        EXECUTION_LOG_DIR,
+        execution_log_roots,
         find_execution_log,
         read_execution_log,
     )
 
-    log_path = (path or "").strip() or find_execution_log(run_id)
+    session = request.state.session
+    roots = execution_log_roots(getattr(session, "workspace", None))
+    log_path = (path or "").strip() or find_execution_log(run_id, root_dirs=roots)
     if not log_path:
         raise HTTPException(status_code=404, detail="未找到对应的执行日志")
 
-    root = os.path.abspath(EXECUTION_LOG_DIR)
     resolved = os.path.abspath(log_path)
-    if not (resolved == root or resolved.startswith(root + os.sep)):
+    allowed = []
+    for root in roots:
+        root_abs = os.path.abspath(root)
+        allowed.append(root_abs)
+    if not any(resolved == r or resolved.startswith(r + os.sep) for r in allowed):
         raise HTTPException(status_code=400, detail="非法的执行日志路径")
     if not os.path.isfile(resolved):
         raise HTTPException(status_code=404, detail="执行日志文件不存在（可能已被清理）")
@@ -2276,6 +2289,8 @@ async def _run_execution(session):
     # 执行日志（非板端日志）：从任务开始起记录所有 send_log 消息，
     # 执行结束后可在「执行日志」页回看，不再依赖浏览器实时缓冲区。
     try:
+        from app.core.execution_log import archive_execution_log_dir
+
         manager.start_execution_log(
             run_id=current_task.task_id,
             session_id=session.session_id,
@@ -2285,6 +2300,8 @@ async def _run_execution(session):
                 "tester_name": getattr(session.workspace, "tester_name", "") if session.workspace else "",
                 "test_version": getattr(session.workspace, "test_version", "") if session.workspace else "",
             },
+            # 工作区开启日志归档时，执行过程日志与板端原始日志放在同一归档根下
+            root_dir=archive_execution_log_dir(session.workspace),
         )
     except Exception as log_err:
         print(f"[WARN] 初始化执行日志失败: {log_err}")

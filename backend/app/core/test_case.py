@@ -248,7 +248,7 @@ class WorkspaceConfig(BaseModel):
     # 用例执行日志上限（KB）：保存日志超过该大小时从末尾截取（保留最近输出）；0 表示不限制
     case_log_max_kb: int = 2048
     # 测试日志归档：执行时把本次用例的完整日志（不受上面上限截断）
-    # 另外保存一份到指定目录，目录结构为 <归档路径>/<Sheet>/<用例编号>/
+    # 另外保存一份到指定目录，目录结构为 <归档路径>/<Sheet>/<用例编号>/<执行时间>/
     log_archive_enabled: bool = False
     log_archive_path: str = ""
     # 执行复位：开启后每执行完一条用例，按 reset_steps 执行一次复位

@@ -7,6 +7,29 @@
 
 ---
 
+## [未发布] — 2026-12-28 — 日志归档在单条用例文件夹内增加时间子文件夹
+
+### 变更 — 单条用例归档目录内部按执行时间建子目录
+
+- **`backend/app/core/log_archive.py`** — `archive_case_dir()` 保持 `<归档根>/<Sheet>/<用例编号>`；`archive_case_logs()` 在用例文件夹内部按执行时间建子文件夹 `<归档根>/<Sheet>/<用例编号>/<YYYYMMDD_HHMMSS>/`，该次执行的 `.log` / `.term.log` / `.terminals.json` 都放在时间文件夹内；同秒重名追加序号，`reuse_stem` 复用同一时间文件夹
+- **`backend/app/core/execution_log.py`** — `archive_execution_log_dir()` 保持 `<归档根>/执行日志`（过程日志与板端原始日志同一归档根，不再按日期分层）
+- **`backend/tests/test_log_archive.py` / `backend/tests/test_execution_log.py`** — 更新归档路径断言，覆盖用例文件夹内时间子目录、同秒重名、重跑各占一个时间文件夹
+- **配置页 / 说明书 / 设计文档 / 注释** — 同步归档结构说明为 `<归档目录>/<Sheet>/<用例编号>/<执行时间>/`
+
+---
+
+## [未发布] — 2026-12-28 — 执行过程日志写入配置的日志归档路径
+
+### 变更 — 日志归档开启时，每次执行的过程日志与板端原始日志放在同一归档根下
+
+- **`backend/app/core/execution_log.py`** — 新增 `archive_execution_log_dir(workspace)`（工作区开启日志归档且配置了 `log_archive_path` 时返回 `<归档目录>/执行日志`，否则回退 `logs/execution`）与 `execution_log_roots(workspace)`（归档目录 + `logs/execution`，兼容历史日志）；`list_execution_logs` / `find_execution_log` 支持 `root_dirs` 合并多目录检索
+- **`backend/app/websocket/session_ws_manager.py`** — `start_execution_log` 增加可选 `root_dir` 参数并透传给 `ExecutionLogRecorder`
+- **`backend/app/api/routes.py`** — `_run_execution` 启动执行日志时传入 `archive_execution_log_dir(session.workspace)`；`GET /logs/execution` 与 `GET /logs/execution/content` 改为按会话工作区的 `execution_log_roots` 列出/校验日志路径，归档目录与旧 `logs/execution` 中的日志都能查看
+- **`backend/tests/test_execution_log.py`** — 新增用例：归档目录/回退目录解析、归档目录与旧目录合并列出及按 run_id 查找
+- **`frontend/src/pages/WorkspaceConfigPage.tsx` / `WorkspaceConfigManual.tsx` / `docs/DETAILED_DESIGN.md` / `backend/app/core/log_archive.py`** — 补充说明过程日志写入 `<归档目录>/执行日志/` 及归档目录结构
+
+---
+
 ## [未发布] — 2026-12-28 — 图片下载目录改由后端按前端 IP + 测试用例名管理
 
 ### 变更 — 前端只保留图片下载开关，后端自动创建图片目录并提供下载接口

@@ -98,14 +98,23 @@ class SessionWSManager:
         })
 
     def start_execution_log(self, run_id: str, session_id: str = "",
-                            metadata: Optional[dict] = None):
-        """开始记录一次执行的执行日志（非板端日志）。"""
+                            metadata: Optional[dict] = None,
+                            root_dir: Optional[str] = None):
+        """开始记录一次执行的执行日志（非板端日志）。
+
+        ``root_dir`` 为空时回退 ``logs/execution``；工作区配置了日志归档时
+        由调用方传入 ``<归档目录>/执行日志``。
+        """
         self.end_execution_log(status="interrupted", message="上一条执行日志未正常结束")
         try:
+            kwargs = {}
+            if root_dir:
+                kwargs["root_dir"] = root_dir
             self._execution_log = ExecutionLogRecorder(
                 run_id=run_id,
                 session_id=session_id,
                 metadata=metadata or {},
+                **kwargs,
             )
         except Exception as exc:
             self._execution_log = None

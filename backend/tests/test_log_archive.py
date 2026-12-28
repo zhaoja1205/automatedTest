@@ -1,7 +1,8 @@
-"""日志归档单测：完整日志按 ``<归档路径>/<Sheet>/<用例编号>/`` 另存一份。"""
+"""日志归档单测：完整日志按 ``<归档路径>/<Sheet>/<用例编号>/<时间>/`` 另存一份。"""
 import json
 import os
 import sys
+from datetime import datetime
 from types import SimpleNamespace
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -93,7 +94,8 @@ def test_archive_case_logs_writes_full_content(tmp_path):
         _workspace(tmp_path), case, log_content=content)
 
     assert status == "ok" and stem
-    target = os.path.join(str(tmp_path), "功能测试", "TC1", f"{stem}.log")
+    # 单条用例文件夹内部按执行时间建子文件夹
+    target = os.path.join(str(tmp_path), "功能测试", "TC1", stem, f"{stem}.log")
     assert os.path.isfile(target)
     with open(target, encoding="utf-8") as f:
         saved = f.read()
@@ -120,10 +122,12 @@ def test_archive_case_logs_same_second_gets_unique_stem(tmp_path):
     assert first[0] == second[0] == "ok"
     stem1, stem2 = first[2], second[2]
     assert stem1 != stem2
-    target = os.path.join(str(tmp_path), "功能测试", "TC1")
-    with open(os.path.join(target, f"{stem1}.log"), encoding="utf-8") as f:
+    case_dir = os.path.join(str(tmp_path), "功能测试", "TC1")
+    assert os.path.isdir(os.path.join(case_dir, stem1))
+    assert os.path.isdir(os.path.join(case_dir, stem2))
+    with open(os.path.join(case_dir, stem1, f"{stem1}.log"), encoding="utf-8") as f:
         assert f.read() == "FIRST"
-    with open(os.path.join(target, f"{stem2}.log"), encoding="utf-8") as f:
+    with open(os.path.join(case_dir, stem2, f"{stem2}.log"), encoding="utf-8") as f:
         assert f.read() == "SECOND"
 
 
@@ -136,7 +140,9 @@ def test_archive_case_logs_reuse_stem_overwrites(tmp_path):
         ws, _case(), log_content="FIRST+SECOND", reuse_stem=stem)
 
     assert status == "ok" and stem2 == stem
-    target = os.path.join(str(tmp_path), "功能测试", "TC1")
+    case_dir = os.path.join(str(tmp_path), "功能测试", "TC1")
+    assert os.listdir(case_dir) == [stem]
+    target = os.path.join(case_dir, stem)
     assert [n for n in os.listdir(target) if n.endswith(".log")] == [f"{stem}.log"]
     with open(os.path.join(target, f"{stem}.log"), encoding="utf-8") as f:
         assert f.read() == "FIRST+SECOND"
@@ -152,7 +158,7 @@ def test_archive_case_logs_copies_terminal_logs(tmp_path):
         terminal_paths={"终端A": str(term_a)}, terminal_labels=["终端A", "终端B"])
 
     assert status == "ok"
-    target = tmp_path / "archive" / "功能测试" / "TC1"
+    target = tmp_path / "archive" / "功能测试" / "TC1" / stem
     expected = target / f"{stem}.终端A{TERMINAL_LOG_SUFFIX}"
     assert expected.is_file()
     assert expected.read_text(encoding="utf-8") == "A output"
@@ -178,7 +184,7 @@ def test_archive_case_logs_copies_sibling_terminal_logs(tmp_path):
         log_file=str(log_file))
 
     assert status == "ok"
-    target = tmp_path / "archive" / "功能测试" / "TC1"
+    target = tmp_path / "archive" / "功能测试" / "TC1" / stem
     copied = sorted(os.listdir(target))
     assert f"{stem}.log" in copied
     assert f"{stem}.终端A{TERMINAL_LOG_SUFFIX}" in copied
@@ -235,9 +241,13 @@ def test_write_case_log_archives_untruncated_content(tmp_path):
     assert internal.startswith(_LOG_TRUNCATED_NOTE)
     assert "line 0000" not in internal
 
-    archived = [n for n in os.listdir(tmp_path / "archive" / "功能测试" / "TC1")]
+    case_dir = tmp_path / "archive" / "功能测试" / "TC1"
+    run_dirs = os.listdir(case_dir)
+    assert len(run_dirs) == 1
+    target = case_dir / run_dirs[0]
+    archived = [n for n in os.listdir(target)]
     assert len(archived) == 1 and archived[0].endswith(".log")
-    with open(tmp_path / "archive" / "功能测试" / "TC1" / archived[0],
+    with open(target / archived[0],
               encoding="utf-8") as f:
         assert f.read() == content
     assert case.log_archive_file
@@ -255,7 +265,10 @@ def test_write_case_log_append_keeps_full_archive_and_single_file(tmp_path):
     path = adapter._write_case_log(
         case, result, "[执行异常] boom\n", log_file=path, append=True)
 
-    target = tmp_path / "archive" / "功能测试" / "TC1"
+    case_dir = tmp_path / "archive" / "功能测试" / "TC1"
+    run_dirs = os.listdir(case_dir)
+    assert len(run_dirs) == 1
+    target = case_dir / run_dirs[0]
     logs = [n for n in os.listdir(target) if n.endswith(".log")]
     assert len(logs) == 1
     with open(target / logs[0], encoding="utf-8") as f:
@@ -289,11 +302,12 @@ def test_rerun_same_case_starts_new_archive_file(tmp_path):
     adapter._reset_archive_state(case)
     adapter._write_case_log(case, _result(), "RUN2")
 
-    target = tmp_path / "archive" / "功能测试" / "TC1"
-    logs = sorted(n for n in os.listdir(target) if n.endswith(".log"))
-    assert len(logs) == 2
+    case_dir = tmp_path / "archive" / "功能测试" / "TC1"
+    run_dirs = sorted(os.listdir(case_dir))
+    assert len(run_dirs) == 2
     contents = []
-    for name in logs:
-        with open(target / name, encoding="utf-8") as f:
-            contents.append(f.read())
+    for run_dir in run_dirs:
+        logs = [n for n in os.listdir(case_dir / run_dir) if n.endswith(".log")]
+        assert len(logs) == 1
+        contents.append((case_dir / run_dir / logs[0]).read_text(encoding="utf-8"))
     assert sorted(contents) == ["RUN1", "RUN2"]

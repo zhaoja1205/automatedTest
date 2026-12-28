@@ -104,7 +104,7 @@ export interface WorkspaceConfig {
   case_log_max_kb: number
   /** 是否把每次执行的完整日志另外归档一份到指定目录 */
   log_archive_enabled: boolean
-  /** 日志归档根目录，归档结构为 <路径>/<Sheet>/<用例编号>/ */
+  /** 日志归档根目录，归档结构为 <路径>/<Sheet>/<用例编号>/<执行时间>/ */
   log_archive_path: string
   /** 执行复位：开启后每执行完一条用例执行一次复位 */
   reset_enabled: boolean

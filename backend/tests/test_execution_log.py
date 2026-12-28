@@ -7,9 +7,14 @@ _HERE = os.path.dirname(os.path.abspath(__file__))
 _BACKEND_DIR = os.path.dirname(_HERE)
 sys.path.insert(0, _BACKEND_DIR)
 
+from types import SimpleNamespace
+
 from app.core.execution_log import (  # noqa: E402
+    ARCHIVE_EXECUTION_SUBDIR,
     ExecutionLogRecorder,
+    archive_execution_log_dir,
     delete_execution_log,
+    execution_log_roots,
     find_execution_log,
     list_execution_logs,
     read_execution_log,
@@ -94,3 +99,52 @@ def test_orphan_metadata_without_log_is_skipped(tmp_path):
         encoding="utf-8",
     )
     assert list_execution_logs(root_dir=str(tmp_path)) == []
+
+
+def test_archive_execution_log_dir_follows_workspace_config(tmp_path):
+    archive = tmp_path / "archive"
+    workspace = SimpleNamespace(
+        log_archive_enabled=True, log_archive_path=str(archive))
+    target = archive_execution_log_dir(workspace)
+    assert target == os.path.join(os.path.abspath(str(archive)),
+                                  ARCHIVE_EXECUTION_SUBDIR)
+
+    # 未开启 / 未配置路径 → 回退 logs/execution
+    disabled = SimpleNamespace(log_archive_enabled=False,
+                               log_archive_path=str(archive))
+    assert archive_execution_log_dir(disabled) == os.path.join("logs", "execution")
+    empty = SimpleNamespace(log_archive_enabled=True, log_archive_path="")
+    assert archive_execution_log_dir(empty) == os.path.join("logs", "execution")
+    assert archive_execution_log_dir(None) == os.path.join("logs", "execution")
+
+
+def test_execution_log_roots_and_listing_merge_archive_and_default(tmp_path):
+    archive = tmp_path / "archive"
+    workspace = SimpleNamespace(
+        log_archive_enabled=True, log_archive_path=str(archive))
+    archive_dir = archive_execution_log_dir(workspace)
+
+    # 归档目录写一条新日志，旧 logs/execution 里有一条历史日志
+    new_rec = ExecutionLogRecorder(
+        RUN_ID, metadata={"started_at": "2026-12-28T10:00:00"},
+        root_dir=archive_dir,
+    )
+    new_rec.append("归档过程日志", "info")
+    new_rec.close(status="finished")
+    legacy_dir = str(tmp_path / "legacy_execution")
+    old_rec = ExecutionLogRecorder(
+        RUN_ID_2, metadata={"started_at": "2026-12-20T10:00:00"},
+        root_dir=legacy_dir,
+    )
+    old_rec.append("历史过程日志", "info")
+    old_rec.close(status="finished")
+
+    roots = execution_log_roots(workspace)
+    assert os.path.abspath(archive_dir) == os.path.abspath(roots[0])
+    assert any(os.path.abspath(r) == os.path.abspath(os.path.join("logs", "execution"))
+               for r in roots)
+
+    merged = list_execution_logs(
+        root_dirs=[archive_dir, legacy_dir])
+    assert [item["run_id"] for item in merged] == [RUN_ID, RUN_ID_2]
+    assert find_execution_log(RUN_ID, root_dirs=[archive_dir, legacy_dir]) == new_rec.path

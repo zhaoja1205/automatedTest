@@ -2,15 +2,20 @@
 
 内部日志仍写在 ``logs/<session_id>/``（接口按该目录做安全校验，并记录在
 用例的 ``log_file`` 上）。本模块负责把同一份内容再归档一份到用户指定的
-目录，目录结构为::
+目录，结构为::
 
-    <log_archive_path>/<Sheet>/<用例编号>/
+    <log_archive_path>/<Sheet>/<用例编号>/<时间戳>/
         <时间戳>.log                 完整执行日志（不受「执行日志上限」截断）
-        <时间戳>.tex.log             板端终端原始输出（按终端分段）
+        <时间戳>.term.log            板端终端原始输出（按终端分段）
         <时间戳>.terminals.json      终端清单（终端标签 → 日志文件）
 
-文件名带时间戳，同一用例重复执行不会互相覆盖；时间戳后仍冲突时追加
-序号兜底，保证任何一次执行的日志都能单独回看。
+用例文件夹内部再按执行时间建子文件夹（``YYYYMMDD_HHMMSS``），每次执行
+单独一个文件夹，重复执行不会互相覆盖；同秒重名时追加序号兜底。
+
+每次执行任务的过程日志（「执行日志」页同源内容）由 execution_log 模块写入::
+
+    <log_archive_path>/执行日志/<时间戳>_<run_id>.log
+    <log_archive_path>/执行日志/<时间戳>_<run_id>.json
 """
 from __future__ import annotations
 
@@ -62,22 +67,14 @@ def case_archive_dir(workspace, source_sheet: str, case_id: str) -> str:
     return os.path.join(base, sheet, case) if sheet else os.path.join(base, case)
 
 
-def _unique_stem(directory: str, stamp: str) -> str:
-    """在目录内生成不重名的文件基名（``<时间戳>``，冲突时追加序号）。"""
-    stem = stamp
+def _unique_run_dir(directory: str, stamp: str) -> str:
+    """在用例目录内生成不重名的执行时间文件夹名（``<时间戳>``，冲突时追加序号）。"""
+    name = stamp
     for index in range(1, 1000):
-        if not _stem_taken(directory, stem):
-            return stem
-        stem = f"{stamp}_{index}"
+        if not os.path.exists(os.path.join(directory, name)):
+            return name
+        name = f"{stamp}_{index}"
     return f"{stamp}_{os.getpid()}"
-
-
-def _stem_taken(directory: str, stem: str) -> bool:
-    """该基名对应的任一归档文件已存在则视为冲突。"""
-    for suffix in (".log", TERMINAL_LOG_SUFFIX, MANIFEST_SUFFIX):
-        if os.path.exists(os.path.join(directory, f"{stem}{suffix}")):
-            return True
-    return False
 
 
 def archive_case_logs(workspace, case, *, log_content: str,
@@ -91,23 +88,27 @@ def archive_case_logs(workspace, case, *, log_content: str,
     - ``log_file``：内部日志文件路径，用于复制同名的终端级日志文件；
     - ``terminal_paths`` / ``terminal_labels``：执行期间按终端落盘的文件，
       归档时一并复制，目录结构与内部一致；
-    - ``reuse_stem``：复用已归档的文件基名（同一用例追加写入时覆盖同一份
-      归档，而不是每写一次多一个文件）。
+    - ``reuse_stem``：复用已归档的执行时间文件夹名（同一用例追加写入时覆盖
+      同一份归档，而不是每写一次多一个文件夹）。
 
     归档失败只返回错误说明，不影响测试执行与判定。
     """
-    target_dir = case_archive_dir(
+    case_dir = case_archive_dir(
         workspace,
         getattr(case, "source_sheet", "") or "",
         getattr(case, "case_id", "") or "",
     )
-    if not target_dir:
+    if not case_dir:
         return "disabled", "未启用日志归档或未配置归档路径", ""
 
+    target_dir = case_dir
     try:
-        os.makedirs(target_dir, exist_ok=True)
+        os.makedirs(case_dir, exist_ok=True)
         stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        stem = reuse_stem or _unique_stem(target_dir, stamp)
+        stem = reuse_stem or _unique_run_dir(case_dir, stamp)
+        # 单条用例文件夹内部按执行时间建子文件夹，同一轮执行的日志都在里面
+        target_dir = os.path.join(case_dir, stem)
+        os.makedirs(target_dir, exist_ok=True)
 
         if log_content is not None:
             with open(os.path.join(target_dir, f"{stem}.log"), "w",
