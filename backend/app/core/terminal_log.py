@@ -85,22 +85,31 @@ def _read_file(path: str) -> str:
         return ""
 
 
-def _is_within(path: str, root: str) -> bool:
+def _is_within(path: str, root) -> bool:
+    """路径是否位于 root（或 root 列表中的任一目录）之内；root 为空不限制。"""
     if not root:
         return True
-    root_abs = os.path.abspath(root)
+    roots = [root] if isinstance(root, (str, os.PathLike)) else list(root)
+    roots = [str(r) for r in roots if r]
+    if not roots:
+        return True
     path_abs = os.path.abspath(path)
-    return path_abs == root_abs or path_abs.startswith(root_abs + os.sep)
+    for item in roots:
+        root_abs = os.path.abspath(item)
+        if path_abs == root_abs or path_abs.startswith(root_abs + os.sep):
+            return True
+    return False
 
 
-def read_terminal_logs(log_file: str, safe_root: str = "") -> List[Tuple[str, str]]:
+def read_terminal_logs(log_file: str, safe_root="") -> List[Tuple[str, str]]:
     """读取某条用例按终端分别落盘的日志，返回 ``[(终端标签, 内容)]``。
 
     优先读取执行器写出的 ``<基名>.terminals.json`` 清单；
     没有清单时按 ``<基名>.<终端>.term.log`` 命名约定回退扫描。
     文件不存在或为空时返回空列表，由调用方回退到聚合日志。
 
-    ``safe_root`` 用于接口层限制只读取指定目录（如 ``logs/``）下的文件。
+    ``safe_root`` 用于接口层限制只读取指定目录下的文件：可以是单个目录字符串，
+    也可以传入多个允许目录（如后端日志根目录 + 历史 ``logs/``）。
     """
     log_file = (log_file or "").strip()
     if not log_file:

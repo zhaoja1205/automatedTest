@@ -7,6 +7,22 @@
 
 ---
 
+## [未发布] — 2026-12-28 — 日志存放改由后端按前端 IP + 测试用例名管理
+
+### 变更 — 前端只保留日志归档开关，后端自动创建日志目录并提供日志下载接口
+
+- **`backend/app/core/log_store.py`** — 新增后端日志目录约定：默认根目录 `backend/runtime/case_logs`（可用 `CASE_LOG_STORAGE_ROOT` 覆盖），结构为 `<日志根目录>/<前端IP>/<测试用例名>/<Sheet>/<用例编号>/<执行时间 YYYYMMDD_HHMMSS>/`，过程日志写入同一日志基目录的 `执行日志/`；提供 `log_storage_root()`、`log_base_dir()`、`execution_log_dir()`、`log_case_dir()`、`resolve_case_log_dir()`、`allowed_log_roots()`，与图片目录同一套「前端 IP + 测试用例名称」逻辑
+- **`backend/app/core/log_archive.py` / `execution_log.py` / `executor_adapter.py`** — 移除前端配置的归档路径；`archive_base_dir(log_base)`、`case_archive_dir(..., log_base)`、`archive_case_logs(..., log_base)`、`archive_execution_log_dir(workspace, log_base)`、`execution_log_roots(workspace, log_base)` 改由路由层计算日志基目录；`ExecutorAdapter` 新增 `log_base` 参数并透传给归档
+- **`backend/app/core/test_case.py`** — `WorkspaceConfig` 移除 `log_archive_path`（旧配置 JSON 中的该字段加载时忽略），仅保留 `log_archive_enabled`
+- **`backend/app/core/terminal_log.py`** — `read_terminal_logs` / `_is_within` 支持多根目录安全校验（后端日志根目录 + 历史 `logs/`）
+- **`backend/app/api/routes.py`** — 新增 `_session_log_base` / `_resolve_case_log_dir` / `_find_case_dir_by_log_file`，`/logs/content`、`/logs/terminals`、`/logs/execution`、`/logs/execution/content`、`/cases/remark` 改按日志根目录 + `logs/` 校验并按 `workbook` 定位；移除 `GET /api/workspace/log-archive/check`；新增 `GET /api/cases/logs/availability`、`GET /api/cases/logs/{case_id}/download`（zip，含该用例各次执行日志与终端日志）、`GET /api/cases/logs/download-all`（zip，按当前前端 + 测试用例或 `scope=client` 打包全部用例日志与过程日志，保留相对目录结构）
+- **`frontend/src/pages/WorkspaceConfigPage.tsx` / `frontend/src/types/index.ts` / `frontend/src/api/axios.ts`** — 移除 `log_archive_path` 输入框、检查目录按钮与 `checkLogArchivePath` 接口，只保留启用开关并说明后端自动建目录规则；新增日志可用性查询与单用例 / 全部日志 zip 下载封装
+- **`frontend/src/pages/Dashboard.tsx` / `CaseDetailPage.tsx`** — 「结果」菜单新增「下载全部日志」一键下载；用例详情页日志区新增「下载日志」按用例下载 zip
+- **`frontend/src/components/manual/WorkspaceConfigManual.tsx` / `scripts/user_manual_content.py` / `docs/DETAILED_DESIGN.md`** — 同步日志目录与下载接口说明
+- **`backend/tests/test_log_store.py` / `test_log_archive.py` / `test_execution_log.py`** — 新增后端日志目录与下载接口测试（IP / 测试用例隔离、zip 内容、过程日志、`scope=client`、可用性查询）；归档与执行日志测试改为传入 `log_base`
+
+---
+
 ## [未发布] — 2026-12-28 — 日志归档在单条用例文件夹内增加时间子文件夹
 
 ### 变更 — 单条用例归档目录内部按执行时间建子目录

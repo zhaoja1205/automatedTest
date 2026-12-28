@@ -38,6 +38,7 @@ import TesterInput from '../components/TesterInput'
 import WorkspaceProfileSelect from '../components/WorkspaceProfileSelect'
 import {
   downloadAllCaseImagesZip,
+  downloadAllCaseLogsZip,
   downloadResults,
   getCases,
   getBugList,
@@ -326,6 +327,7 @@ export default function Dashboard({
   // 下载测试用例（只含定义信息）请求中
   const [exportingCases, setExportingCases] = useState(false)
   const [downloadingAllImages, setDownloadingAllImages] = useState(false)
+  const [downloadingAllLogs, setDownloadingAllLogs] = useState(false)
 
   const handleAIAnalyze = useCallback((record: TestCase) => {
     setAIDrawerCase(record)
@@ -989,6 +991,29 @@ export default function Dashboard({
       setDownloadingAllImages(false)
     }
   }, [downloadingAllImages])
+
+  /** 一键下载当前测试用例在后端保存的全部日志（zip） */
+  const handleDownloadAllLogs = useCallback(async () => {
+    if (downloadingAllLogs) return
+    setDownloadingAllLogs(true)
+    try {
+      const res = await downloadAllCaseLogsZip(useStore.getState().sourceFileName || '')
+      const url = URL.createObjectURL(res.data)
+      const a = document.createElement('a')
+      a.href = url
+      a.download = getFilenameFromDisposition(
+        res.headers?.['content-disposition'],
+        '全部日志.zip',
+      )
+      a.click()
+      URL.revokeObjectURL(url)
+      message.success('已开始下载全部日志')
+    } catch (error) {
+      message.error(await getDownloadErrorMessage(error, '下载全部日志失败'))
+    } finally {
+      setDownloadingAllLogs(false)
+    }
+  }, [downloadingAllLogs])
 
   /** blob 响应出错时，后端返回的 JSON detail 藏在 Blob 里，需要先解析 */
   const getDownloadErrorMessage = async (error: unknown, fallback: string) => {
@@ -1980,6 +2005,7 @@ export default function Dashboard({
     if (key === 'download-report') openDownloadDialog()
     else if (key === 'summary-report') void handleGenerateSummaryReport()
     else if (key === 'download-all-images') void handleDownloadAllImages()
+    else if (key === 'download-all-logs') void handleDownloadAllLogs()
   }
   const handleAiMenuClick: MenuProps['onClick'] = ({ key }) => {
     if (key === 'batch-analyze') void handleBatchAnalyze()
@@ -2038,6 +2064,15 @@ export default function Dashboard({
       label: (
         <Tooltip placement="left" title="一键下载当前测试用例在后端保存的全部 png / yuv / raw 图片（zip 压缩包，保留 Sheet/用例编号 目录结构）">
           <span>{downloadingAllImages ? '打包图片中…' : '下载全部图片'}</span>
+        </Tooltip>
+      ),
+    },
+    {
+      key: 'download-all-logs',
+      icon: downloadingAllLogs ? <LoadingOutlined /> : <DownloadOutlined />,
+      label: (
+        <Tooltip placement="left" title="一键下载当前测试用例在后端保存的全部日志（zip 压缩包，保留 Sheet/用例编号/执行时间 目录结构与过程日志）">
+          <span>{downloadingAllLogs ? '打包日志中…' : '下载全部日志'}</span>
         </Tooltip>
       ),
     },

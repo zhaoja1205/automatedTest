@@ -896,7 +896,7 @@ async def get_log_content(request: Request, path: str = "", run_id: str = "", ca
     """读取单条用例的实际执行日志。
 
     优先使用显式传入的 path；否则按 case_key 从当前会话或历史记录中查找。
-    仅允许读取 logs/ 目录下的文件。
+    仅允许读取后端日志根目录（``runtime/case_logs``）与历史 ``logs/`` 下的文件。
     """
     session = request.state.session
     log_path = (path or "").strip()
@@ -916,10 +916,7 @@ async def get_log_content(request: Request, path: str = "", run_id: str = "", ca
     if not log_path:
         raise HTTPException(status_code=404, detail="该用例暂无可查看的执行日志")
 
-    logs_root = os.path.abspath("logs")
-    resolved = os.path.abspath(log_path)
-    if resolved != logs_root and not resolved.startswith(logs_root + os.sep):
-        raise HTTPException(status_code=400, detail="非法日志路径")
+    resolved = _safe_log_path(log_path)
     if not os.path.isfile(resolved):
         raise HTTPException(status_code=404, detail="日志文件不存在（可能已被清理）")
 
@@ -952,13 +949,103 @@ def _resolve_log_file(session, path: str = "", run_id: str = "", case_key: str =
     return log_path
 
 
-def _safe_log_path(path: str) -> str:
-    """只允许访问 logs/ 目录下的文件，返回绝对路径。"""
-    logs_root = os.path.abspath("logs")
+def _log_path_allowed(path: str) -> bool:
+    """路径是否位于允许的日志目录（后端日志根目录或历史 ``logs/``）之内。"""
+    from app.core.log_store import allowed_log_roots
+
     resolved = os.path.abspath(path)
-    if resolved != logs_root and not resolved.startswith(logs_root + os.sep):
+    for root in allowed_log_roots():
+        if resolved == root or resolved.startswith(root + os.sep):
+            return True
+    return False
+
+
+def _safe_log_path(path: str) -> str:
+    """只允许访问日志目录（后端日志根目录 / 历史 ``logs/``）下的文件，返回绝对路径。"""
+    resolved = os.path.abspath(path)
+    if not _log_path_allowed(resolved):
         raise HTTPException(status_code=400, detail="非法日志路径")
     return resolved
+
+
+def _session_workbook_name(session, workbook: str = "") -> str:
+    """当前测试用例名称（用于后端图片 / 日志目录分层）。
+
+    优先取请求显式传入的文件名（历史记录页用执行记录里的 ``excel_filename``），
+    其次取当前会话上传的 Excel 文件名，最后退回项目 ID / 未命名用例。
+    """
+    provided = workbook.strip() if isinstance(workbook, str) else ""
+    if provided:
+        return os.path.basename(provided.replace("\\", "/"))
+    excel_path = getattr(session, "excel_path", "") or ""
+    if excel_path:
+        return os.path.basename(str(excel_path).replace("\\", "/"))
+    project_id = getattr(session, "project_id", "") or ""
+    if project_id:
+        return str(project_id)
+    return "未命名用例"
+
+
+def _session_log_base(session, request=None, workbook: str = "") -> str:
+    """当前请求对应的日志基目录：后端日志根目录 / 前端 IP / 测试用例名称。
+
+    与图片下载目录同一套逻辑，不再读取前端配置的本地路径；前端 IP 由中间件
+    写入 ``session.client_ip``，直接调用接口时从 request 头 / client 兜底解析。
+    """
+    from app.core.image_store import resolve_client_ip
+    from app.core.log_store import log_base_dir
+
+    client_ip = resolve_client_ip(request) if request is not None else ""
+    if not client_ip:
+        client_ip = str(getattr(session, "client_ip", "") or "")
+    if request is not None and client_ip:
+        try:
+            session.client_ip = client_ip
+        except Exception:
+            pass
+    return log_base_dir(client_ip, _session_workbook_name(session, workbook))
+
+
+def _resolve_case_log_dir(
+    session, request, case_id: str, source_sheet: str = "",
+    workbook: str = "",
+) -> tuple[str, str]:
+    """按当前请求解析出某条用例在后端服务器上的日志目录。"""
+    from app.core.log_store import resolve_case_log_dir
+
+    base = _session_log_base(session, request, workbook)
+    case_id = (case_id or "").strip()
+    if not case_id:
+        return "", "none"
+    return resolve_case_log_dir(base, case_id, source_sheet)
+
+
+def _find_case_dir_by_log_file(
+    session, request, log_path: str = "", workbook: str = ""
+) -> tuple[str, str]:
+    """按用例日志路径（``.../<Sheet>/<case_id>/<时间>/<时间>.log``）反查所在目录。
+
+    返回 ``(用例目录, 布局)``；无法从路径解析（如历史 ``logs/`` 日志）时返回 ``("", "none")``，
+    调用方再回退到按 case_id / Sheet 查询。
+    """
+    path = (log_path or "").strip()
+    if not path:
+        return "", "none"
+    resolved = os.path.abspath(path)
+    parent = os.path.dirname(resolved)          # 时间子文件夹
+    case_dir = os.path.dirname(parent)          # <Sheet>/<case_id> 或 <case_id>
+    if not os.path.isdir(parent) or not os.path.isdir(case_dir):
+        return "", "none"
+    # 只允许访问当前「前端 IP + 测试用例名称」日志基目录下的用例目录，
+    # 避免通过路径参数读到其它前端或其它测试用例的日志
+    try:
+        base_abs = os.path.abspath(_session_log_base(session, request, workbook))
+    except Exception:
+        base_abs = ""
+    case_abs = os.path.abspath(case_dir)
+    if not base_abs or not case_abs.startswith(base_abs + os.sep):
+        return "", "none"
+    return case_abs, "sheet"
 
 
 @router.get("/logs/terminals/live")
@@ -997,9 +1084,12 @@ async def get_terminal_logs(request: Request, path: str = "", run_id: str = "",
     if not os.path.isfile(resolved):
         raise HTTPException(status_code=404, detail="日志文件不存在（可能已被清理）")
 
+    from app.core.log_store import allowed_log_roots
+
     terminals: List[dict] = [
         {"label": label, "content": content}
-        for label, content in read_terminal_logs(resolved, safe_root="logs")
+        for label, content in read_terminal_logs(
+            resolved, safe_root=allowed_log_roots())
     ]
     case_id = case_key
     if not case_id:
@@ -1039,17 +1129,21 @@ async def get_terminal_logs(request: Request, path: str = "", run_id: str = "",
 async def list_execution_logs_endpoint(
     request: Request,
     limit: int = Query(100, ge=1, le=500),
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
 ):
     """列出历史执行日志（非板端原始输出）。
 
-    工作区配置了日志归档时执行过程日志落盘到 ``<归档目录>/执行日志/``
-    （与板端原始日志同一归档根），否则落在 ``logs/execution/``；两处都会列出，
-    浏览器刷新或重连后仍可从该接口回看。
+    工作区开启日志归档时执行过程日志落盘到 ``<日志基目录>/执行日志/``
+    （日志基目录 = 日志根目录 / 前端 IP / 测试用例名称，与板端原始日志同一基目录），
+    否则落在 ``logs/execution/``；两处都会列出，浏览器刷新或重连后仍可从该接口回看。
     """
     from app.core.execution_log import execution_log_roots, list_execution_logs
 
     session = request.state.session
-    roots = execution_log_roots(getattr(session, "workspace", None))
+    roots = execution_log_roots(
+        getattr(session, "workspace", None),
+        _session_log_base(session, request, workbook),
+    )
     items = list_execution_logs(limit=limit, root_dirs=roots)
     return {"logs": items, "total": len(items)}
 
@@ -1059,6 +1153,7 @@ async def get_execution_log_content(
     request: Request,
     path: str = "",
     run_id: str = "",
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
 ):
     """读取一次执行的执行日志全文（按 path 或 run_id 定位）。"""
     from app.core.execution_log import (
@@ -1068,7 +1163,10 @@ async def get_execution_log_content(
     )
 
     session = request.state.session
-    roots = execution_log_roots(getattr(session, "workspace", None))
+    roots = execution_log_roots(
+        getattr(session, "workspace", None),
+        _session_log_base(session, request, workbook),
+    )
     log_path = (path or "").strip() or find_execution_log(run_id, root_dirs=roots)
     if not log_path:
         raise HTTPException(status_code=404, detail="未找到对应的执行日志")
@@ -1084,6 +1182,112 @@ async def get_execution_log_content(
         raise HTTPException(status_code=404, detail="执行日志文件不存在（可能已被清理）")
 
     return {"path": log_path, "content": read_execution_log(resolved)}
+
+
+def _collect_log_files(root: str) -> list[tuple[str, str]]:
+    """递归收集 root 下所有日志文件，返回 ``[(绝对路径, zip 内相对路径)]``。"""
+    collected: list[tuple[str, str]] = []
+    root_abs = os.path.abspath(root)
+    for dirpath, _dirnames, filenames in os.walk(root_abs):
+        for name in sorted(filenames):
+            full = os.path.join(dirpath, name)
+            if not os.path.isfile(full):
+                continue
+            rel = os.path.relpath(full, root_abs).replace(os.sep, "/")
+            collected.append((full, rel))
+    return collected
+
+
+def _logs_zip_response(files: list[tuple[str, str]], zip_name: str) -> Response:
+    """把日志文件列表打成 zip 响应（保留相对目录结构）。"""
+    import io
+    import zipfile
+    from urllib.parse import quote
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for full, rel in files:
+            zf.write(full, arcname=rel)
+    headers = {
+        "Content-Disposition": f"attachment; filename*=UTF-8''{quote(zip_name)}",
+        "Cache-Control": "no-store",
+    }
+    return Response(content=buf.getvalue(), media_type="application/zip", headers=headers)
+
+
+@router.get("/cases/logs/availability")
+async def case_logs_availability(
+    request: Request,
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+):
+    """查询当前前端 + 测试用例下后端是否已保存日志（供前端决定是否展示下载入口）。"""
+    session = request.state.session
+    base = os.path.abspath(_session_log_base(session, request, workbook))
+    available = os.path.isdir(base) and bool(_collect_log_files(base))
+    return {"available": available, "dir": base}
+
+
+@router.get("/cases/logs/download-all")
+async def download_all_case_logs(
+    request: Request,
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    scope: Annotated[str, Query(description="范围：留空=当前测试用例；client=当前前端 IP 下全部日志")] = "",
+):
+    """一键下载：把当前前端在后端保存的所有日志打包为 zip。
+
+    默认按「前端 IP + 当前测试用例名称（``workbook``，缺省取当前会话上传的
+    Excel 文件名）」查找日志基目录（含每条用例的完整日志、终端日志与终端清单，
+    以及本次执行的过程日志 ``执行日志/``）；传 ``scope=client`` 时打包该前端 IP
+    下全部日志。zip 内保留相对目录结构。
+    """
+    session = request.state.session
+    scope = (scope or "").strip().lower()
+    if scope == "client":
+        from app.core.image_store import client_ip_dir_name, resolve_client_ip
+        from app.core.log_store import log_storage_root
+
+        ip = resolve_client_ip(request) or str(getattr(session, "client_ip", "") or "")
+        base_dir = os.path.join(log_storage_root(), client_ip_dir_name(ip))
+        zip_stem = f"{client_ip_dir_name(ip)}_all_logs"
+    else:
+        base_dir = _session_log_base(session, request, workbook)
+        zip_stem = f"{image_zip_prefix(workbook, session)}_all_logs"
+
+    base_abs = os.path.abspath(base_dir)
+    files = _collect_log_files(base_abs) if os.path.isdir(base_abs) else []
+    if not files:
+        raise HTTPException(status_code=404, detail="后端没有可下载的日志（可能尚未执行或已被清理）")
+    return _logs_zip_response(files, f"{zip_stem}.zip")
+
+
+@router.get("/cases/logs/{case_id}/download")
+async def download_case_logs(
+    request: Request,
+    case_id: str,
+    sheet: Annotated[str, Query(description="用例所在 Sheet（同一 case_id 可能出现在多个 Sheet）")] = "",
+    workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    path: Annotated[str, Query(description="可选：该用例某次执行的日志路径，用于精确定位归档目录")] = "",
+):
+    """把某条用例在后端保存的日志（含各时间子文件夹与终端日志）打包为 zip 下载。"""
+    session = request.state.session
+    case_id = (case_id or "").strip()
+    if not case_id:
+        raise HTTPException(status_code=400, detail="请提供 case_id")
+
+    local_dir = ""
+    layout = "none"
+    if (path or "").strip():
+        local_dir, layout = _find_case_dir_by_log_file(
+            session, request, path, workbook)
+    if not local_dir:
+        local_dir, layout = _resolve_case_log_dir(
+            session, request, case_id, sheet, workbook)
+    if not local_dir or not os.path.isdir(local_dir):
+        raise HTTPException(status_code=404, detail="未找到该用例的日志（可能尚未执行或已被清理）")
+    files = _collect_log_files(local_dir)
+    if not files:
+        raise HTTPException(status_code=404, detail="该用例下没有可下载的日志")
+    return _logs_zip_response(files, f"{case_id}_logs.zip")
 
 
 @router.get("/cases/remark")
@@ -1127,9 +1331,8 @@ async def get_case_remark(request: Request, path: str = "", run_id: str = "", ca
                     break
 
     if not content and path:
-        logs_root = os.path.abspath("logs")
         resolved = os.path.abspath(path)
-        if resolved == logs_root or resolved.startswith(logs_root + os.sep):
+        if _log_path_allowed(resolved):
             content = read_log_content(resolved)
 
     return {"content": content}
@@ -1141,24 +1344,6 @@ class CaseImageRef(BaseModel):
     case_key: str = ""
     case_id: str = ""
     source_sheet: str = ""
-
-
-def _session_workbook_name(session, workbook: str = "") -> str:
-    """当前测试用例名称（用于后端图片目录分层）。
-
-    优先取请求显式传入的文件名（历史记录页用执行记录里的 ``excel_filename``），
-    其次取当前会话上传的 Excel 文件名，最后退回项目 ID / 未命名用例。
-    """
-    provided = workbook.strip() if isinstance(workbook, str) else ""
-    if provided:
-        return os.path.basename(provided.replace("\\", "/"))
-    excel_path = getattr(session, "excel_path", "") or ""
-    if excel_path:
-        return os.path.basename(str(excel_path).replace("\\", "/"))
-    project_id = getattr(session, "project_id", "") or ""
-    if project_id:
-        return str(project_id)
-    return "未命名用例"
 
 
 def _session_image_base(session, request=None, workbook: str = "") -> str:
@@ -2046,19 +2231,6 @@ async def get_workspace(request: Request):
     return session.workspace
 
 
-@router.get("/workspace/log-archive/check")
-async def check_log_archive_path(path: str = ""):
-    """检查测试日志归档目录是否可用（保存配置前给用户即时反馈）。
-
-    目录不存在时尝试创建，创建成功即视为可用；返回实际解析后的绝对路径，
-    方便用户确认 ``~`` 等写法展开到了哪里。
-    """
-    from app.core.log_archive import check_archive_path
-
-    ok, message, resolved = check_archive_path(path)
-    return {"ok": ok, "message": message, "path": resolved}
-
-
 def _reset_selected_case_results(cases: List[dict]) -> None:
     """清空选中用例上一轮的执行结果，避免旧结论残留到本轮执行。
 
@@ -2291,6 +2463,8 @@ async def _run_execution(session):
     try:
         from app.core.execution_log import archive_execution_log_dir
 
+        # 日志目录与图片下载目录同一套逻辑：后端根目录 / 前端 IP / 测试用例名称
+        log_base = _session_log_base(session)
         manager.start_execution_log(
             run_id=current_task.task_id,
             session_id=session.session_id,
@@ -2300,8 +2474,8 @@ async def _run_execution(session):
                 "tester_name": getattr(session.workspace, "tester_name", "") if session.workspace else "",
                 "test_version": getattr(session.workspace, "test_version", "") if session.workspace else "",
             },
-            # 工作区开启日志归档时，执行过程日志与板端原始日志放在同一归档根下
-            root_dir=archive_execution_log_dir(session.workspace),
+            # 工作区开启日志归档时，执行过程日志与板端原始日志放在同一日志基目录下
+            root_dir=archive_execution_log_dir(session.workspace, log_base),
         )
     except Exception as log_err:
         print(f"[WARN] 初始化执行日志失败: {log_err}")
@@ -2379,8 +2553,9 @@ async def _run_execution(session):
             except Exception:
                 profile_ref = ""
                 board_path = ""
-        # 图片下载目录由后端按前端 IP + 测试用例名称自动生成，无需前端配置路径
+        # 图片 / 日志目录由后端按前端 IP + 测试用例名称自动生成，无需前端配置路径
         image_base = _session_image_base(session)
+        log_base = _session_log_base(session)
         executor = ExecutorAdapter(
             ssh, manager, workspace=workspace, log_dir=log_dir,
             ai_service=ai_svc,
@@ -2388,6 +2563,7 @@ async def _run_execution(session):
             profile=profile_ref,
             board=board_path,
             image_base=image_base,
+            log_base=log_base,
         )
         session.executor = executor
 

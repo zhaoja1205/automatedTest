@@ -347,11 +347,15 @@ def _select_yuv_annotation(
 class ExecutorAdapter:
     def __init__(self, ssh_manager, ws_manager, workspace=None, log_dir="logs",
                  ai_service=None, ai_parsed_steps=None, profile="", board="",
-                 image_base=""):
+                 image_base="", log_base=""):
         self.ssh = ssh_manager
         self.ws = ws_manager
         self.workspace = workspace
         self.log_dir = log_dir
+        # 日志在后端服务器上的基目录（<日志根>/<前端IP>/<测试用例名称>），
+        # 由路由层按请求上下文计算后传入；开启「日志归档」时完整日志与多终端
+        # 日志写入该目录（与图片下载目录同一套逻辑），为空则不归档
+        self.log_base = log_base or ""
         # 图片在后端服务器上的基目录（<根>/<前端IP>/<测试用例名称>），
         # 由路由层按请求上下文计算后传入；为空则跳过图片下载
         self.image_base = image_base or ""
@@ -1640,8 +1644,9 @@ class ExecutorAdapter:
         保留末尾最近输出并在文件开头写截断标记；追加写入同样按合并后的
         总长度计算，保证最终文件不超过上限。
 
-        工作区启用「日志归档」时，另把**未经截断**的完整日志归档到配置目录
-        （``<归档路径>/<Sheet>/<用例编号>/<执行时间>/``），内部日志的上限只影响
+        工作区启用「日志归档」时，另把**未经截断**的完整日志归档到后端按
+        「前端 IP + 测试用例名称」自动创建的日志目录
+        （``<日志基目录>/<Sheet>/<用例编号>/<执行时间>/``），内部日志的上限只影响
         ``logs/`` 下的文件，不影响归档内容。
         """
         if not log_file:
@@ -1713,6 +1718,7 @@ class ExecutorAdapter:
             terminal_paths=dict(self._term_paths or {}),
             terminal_labels=list(self._term_order or []),
             reuse_stem=stem,
+            log_base=self.log_base,
         )
         if status == "ok":
             self._archive_stems[id(case)] = stem

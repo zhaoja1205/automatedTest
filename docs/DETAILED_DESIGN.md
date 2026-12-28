@@ -120,11 +120,13 @@ ws://host:port/ws?session_id=<32位hex>
 | `/api/cases/images` | GET | 列出某条用例已下载的 PNG 图片 |
 | `/api/cases/images/availability` | POST | 批量查询用例图片可用性 |
 | `/api/cases/images/<case_id>/<filename>` | GET | 获取单张 PNG 图片（blob） |
+| `/api/cases/logs/availability` | GET | 查询当前前端 + 测试用例在后端是否有可下载的日志 |
+| `/api/cases/logs/<case_id>/download` | GET | 将某条用例在后端保存的日志（含各次执行与终端日志）打包为 zip 下载 |
+| `/api/cases/logs/download-all` | GET | 一键下载当前前端 + 测试用例（或 `scope=client` 当前前端 IP）下的全部日志 zip（含过程日志） |
 | `/api/ssh/config` | GET/POST | 读写 SSH 连接配置 |
 | `/api/ssh/status` | GET | 获取 SSH 连接状态 |
 | `/api/ssh/test` | POST | 测试 SSH 连接 |
 | `/api/workspace/config` | GET/POST | 读写工作区配置 |
-| `/api/workspace/log-archive/check` | GET | 检查日志归档目录是否可写（不存在时尝试创建），返回解析后的绝对路径 |
 | `/api/execute/start` | POST | 启动测试执行（创建后台 asyncio.Task） |
 | `/api/execute/stop` | POST | 请求停止执行 |
 | `/api/execute/status` | GET | 获取执行任务状态 |
@@ -336,8 +338,7 @@ ws://host:port/ws?session_id=<32位hex>
 | `log_text_box_width` | int | `360` | 文字版日志文本框宽度（px）；日志全文放入「备注」单元格文本框，字号按宽度与行数自适应，超出框体范围的部分由 `vertOverflow="clip"` 隐藏（拖动放大文本框即可查看） |
 | `log_remark_max_lines` | int | `0` | 「备注」列日志最多显示的行数，超出时从后往前截取（只保留最近输出，开头标注省略行数）；多终端按终端均分预算。`0` 表示不限制。作用于日志图片与日志文本框，不影响执行日志文件本身 |
 | `case_log_max_kb` | int | `2048` | 用例执行日志上限（KB），超出时从末尾截取；`0` 表示不限制。只约束 `logs/` 下的内部日志，不影响归档文件 |
-| `log_archive_enabled` | bool | `False` | 是否把每条用例的**完整**日志另存到 `log_archive_path`；开启后每次执行的过程日志也写入 `<log_archive_path>/执行日志/`（未开启时回退 `logs/execution/`） |
-| `log_archive_path` | str | `""` | 日志归档根目录（PC 本地，支持 `~`），归档结构为 `<路径>/<Sheet>/<用例编号>/<执行时间 YYYYMMDD_HHMMSS>/` |
+| `log_archive_enabled` | bool | `False` | 是否把每条用例的**完整**日志另存到后端日志目录（目录由后端按前端 IP + 测试用例名称自动创建，无需配置路径）；开启后每次执行的过程日志也写入 `<日志基目录>/执行日志/`（未开启时回退 `logs/execution/`），归档结构为 `runtime/case_logs/<前端IP>/<测试用例名>/<Sheet>/<用例编号>/<执行时间 YYYYMMDD_HHMMSS>/` |
 | `reset_enabled` | bool | `False` | 执行复位：每执行完一条用例后按 `reset_steps` 执行一次复位 |
 | `reset_steps` | str | `""` | 复位步骤文本，写法和解析规则与用例「测试步骤」相同 |
 | `syslog_capture_enabled` | bool | `False` | 板端系统日志采集开关 |
@@ -627,7 +628,8 @@ AI 配置方案管理（多套配置快照）：
 | `file_cleanup.py` | 过期文件清理 |
 | `frame_sync_checker.py` | 帧同步检查器 |
 | `id_chain.py` | ID 链管理 |
-| `log_archive.py` | 测试日志归档（按 `<归档路径>/<Sheet>/<用例编号>/<执行时间 YYYYMMDD_HHMMSS>/` 另存完整日志与多终端日志） |
+| `log_store.py` | 后端日志目录约定（`runtime/case_logs/<前端 IP>/<测试用例名>/<Sheet>/<用例编号>/<执行时间>/`，支持 `CASE_LOG_STORAGE_ROOT` 覆盖根目录；`allowed_log_roots()` 供接口安全校验） |
+| `log_archive.py` | 测试日志归档（按 `<日志基目录>/<Sheet>/<用例编号>/<执行时间 YYYYMMDD_HHMMSS>/` 另存完整日志与多终端日志，`<日志基目录>` = 日志根目录 / 前端 IP / 测试用例名） |
 | `log_image.py` | 日志图片处理 |
 | `excel_textbox.py` | 备注列日志文本框（DrawingML 注入与回读；`clip` 裁剪溢出文本） |
 | `remarks.py` | 备注信息构建 |
@@ -1090,12 +1092,16 @@ test_runner_web/
 │       ├── <用例>_<时间>.log               # 聚合日志（按 case_log_max_kb 截断）
 │       ├── <用例>_<时间>.<终端>.term.log    # 按终端落盘的板端原始日志
 │       └── <用例>_<时间>.terminals.json     # 终端清单（终端标签 → 日志文件）
-├── <log_archive_path>/         # 日志归档（工作区配置，可选，默认不启用）
-│   └── <Sheet>/                # 来源工作表
-│       └── <用例编号>/          # 每条用例一个目录
-│           ├── <时间>.log                  # 完整日志（不受上限截断）
-│           ├── <时间>.<终端>.term.log       # 多终端日志
-│           └── <时间>.terminals.json        # 终端清单
+├── runtime/case_logs/          # 后端日志归档（工作区开启「日志归档」时写入，按前端 IP + 测试用例名自动分目录）
+│   └── <前端IP>/
+│       └── <测试用例名>/
+│           ├── <Sheet>/        # 来源工作表
+│           │   └── <用例编号>/  # 每条用例一个目录
+│           │       └── <时间 YYYYMMDD_HHMMSS>/  # 每次执行一个时间子文件夹
+│           │           ├── <时间戳>.log                 # 完整日志（不受上限截断）
+│           │           ├── <时间戳>.<终端>.term.log      # 多终端日志
+│           │           └── <时间戳>.terminals.json       # 终端清单
+│           └── 执行日志/        # 本次执行的过程日志（时间戳_run_id.log/.json）
 ├── output/                     # 输出文件
 ├── runtime/                    # 运行时数据
 │   ├── <session_id>/          # per-session 配置

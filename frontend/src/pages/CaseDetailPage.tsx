@@ -12,11 +12,12 @@ import {
   Button, Empty, Input, Select, Space, Tag, Tooltip, Typography, message,
 } from 'antd'
 import {
-  ArrowLeftOutlined, CloseOutlined, EditOutlined, LeftOutlined, PictureOutlined,
-  ReloadOutlined, RightOutlined, RobotOutlined, SaveOutlined, UndoOutlined,
+  ArrowLeftOutlined, CloseOutlined, DownloadOutlined, EditOutlined, LeftOutlined,
+  PictureOutlined, ReloadOutlined, RightOutlined, RobotOutlined, SaveOutlined, UndoOutlined,
 } from '@ant-design/icons'
 import { useStore } from '../stores/useStore'
 import {
+  downloadCaseLogsZip,
   getCaseLog,
   getLiveTerminalLogs,
   getTerminalLogs,
@@ -232,6 +233,7 @@ export default function CaseDetailPage() {
 
   const testCases = store.testCases
   const sourceFileName = store.sourceFileName
+  const [downloadingLogs, setDownloadingLogs] = useState(false)
 
   // 路由参数是 URL 编码后的 case_key；兼容「用例编号」直接传入
   const decodedKey = useMemo(() => {
@@ -731,6 +733,34 @@ export default function CaseDetailPage() {
   const parsedRemark = parseRemark(testCase.judgment || testCase.remarks)
   const canShowImages = canShowCaseImages(testCase.expected_result, imageAvailability[caseKey])
 
+  /** 下载该用例保存在后端的全部日志（zip，含各次执行的完整日志与终端日志） */
+  const handleDownloadLogs = async () => {
+    if (!testCase || downloadingLogs) return
+    setDownloadingLogs(true)
+    try {
+      const res = await downloadCaseLogsZip(
+        testCase.case_id,
+        testCase.source_sheet || '',
+        sourceFileName || '',
+        testCase.log_file || '',
+      )
+      const url = URL.createObjectURL(res.data)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = `${testCase.case_id || 'case'}_logs.zip`
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+    } catch (error) {
+      const detail = (error as { response?: { data?: { detail?: string } }; message?: string })
+        ?.response?.data?.detail || (error as Error)?.message
+      message.error(detail || '下载日志失败')
+    } finally {
+      setDownloadingLogs(false)
+    }
+  }
+
   return (
     <div className="case-detail-page">
       {/* ===== 顶部工具栏 ===== */}
@@ -985,6 +1015,17 @@ export default function CaseDetailPage() {
             }
             extra={
               <Space size={4}>
+                <Tooltip title="下载该用例保存在后端的全部日志（zip）">
+                  <Button
+                    size="small"
+                    icon={<DownloadOutlined />}
+                    loading={downloadingLogs}
+                    disabled={isLiveCase}
+                    onClick={() => void handleDownloadLogs()}
+                  >
+                    下载日志
+                  </Button>
+                </Tooltip>
                 <Tooltip title="重新读取执行日志">
                   <Button
                     size="small"

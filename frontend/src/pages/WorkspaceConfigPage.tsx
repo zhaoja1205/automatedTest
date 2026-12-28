@@ -17,7 +17,7 @@ import {
 } from '@ant-design/icons'
 import { useNavigate } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
-import { getWorkspace, setWorkspace as apiSetWorkspace, setSSHConfig as apiSetSSHConfig, setCleanupConfig as apiSetCleanupConfig, listAIProfiles, activateAIProfile, checkLogArchivePath, previewStepCommands } from '../api/axios'
+import { getWorkspace, setWorkspace as apiSetWorkspace, setSSHConfig as apiSetSSHConfig, setCleanupConfig as apiSetCleanupConfig, listAIProfiles, activateAIProfile, previewStepCommands } from '../api/axios'
 import { loadSSHProfiles, type SSHConfigProfile } from '../utils/sshConfigStorage'
 import type { AIProfileSummary, CommandPreviewCase } from '../types'
 import { CaseCommands } from '../components/CommandPreviewModal'
@@ -50,8 +50,6 @@ export default function WorkspaceConfigPage() {
   const [store, setStore] = useState<WorkspaceProfilesStore | null>(null)
   const [selectedId, setSelectedId] = useState<string>('')
   const [saving, setSaving] = useState(false)
-  // 日志归档目录检查中
-  const [checkingArchive, setCheckingArchive] = useState(false)
   // 复位步骤命令预览
   const [resetPreviewOpen, setResetPreviewOpen] = useState(false)
   const [resetPreviewLoading, setResetPreviewLoading] = useState(false)
@@ -203,29 +201,6 @@ export default function WorkspaceConfigPage() {
     if (!selectedProfile) return null
     const values = form.getFieldsValue(true)
     return { ...selectedProfile.config, ...values } as WorkspaceConfig
-  }
-
-  /** 检查日志归档目录：不存在时后端会尝试创建，成功即视为可用 */
-  const handleCheckArchive = async () => {
-    const path = String(form.getFieldValue('log_archive_path') || '').trim()
-    if (!path) {
-      message.warning('请先填写日志归档目录')
-      return
-    }
-    setCheckingArchive(true)
-    try {
-      const res = await checkLogArchivePath(path)
-      if (res.data.ok) {
-        message.success(res.data.message || `目录可用：${res.data.path}`)
-      } else {
-        message.error(res.data.message || '目录不可用')
-      }
-    } catch (err) {
-      const msg = isAxiosError(err) ? err.response?.data?.detail || err.message : '检查失败'
-      message.error(msg)
-    } finally {
-      setCheckingArchive(false)
-    }
   }
 
   /** 预览复位步骤实际会下发到板端的命令（不执行、不连接 SSH） */
@@ -730,39 +705,14 @@ export default function WorkspaceConfigPage() {
                       >
                         <Checkbox>启用日志归档（另存一份完整日志）</Checkbox>
                       </Form.Item>
-                      <Form.Item
-                        noStyle
-                        shouldUpdate={(prev, cur) => prev.log_archive_enabled !== cur.log_archive_enabled}
-                      >
-                        {({ getFieldValue }) => getFieldValue('log_archive_enabled') ? (
-                          <>
-                            <Form.Item name="log_archive_path" style={{ marginBottom: 8 }}>
-                              <Input
-                                placeholder="PC 本地归档目录，如 /home/user/logs 或 ~/logs"
-                                addonAfter={
-                                  <Button
-                                    type="link"
-                                    size="small"
-                                    icon={<CheckCircleOutlined />}
-                                    loading={checkingArchive}
-                                    onClick={handleCheckArchive}
-                                    style={{ padding: 0, height: 'auto' }}
-                                  >
-                                    检查目录
-                                  </Button>
-                                }
-                              />
-                            </Form.Item>
-                            <div style={{ color: '#888', fontSize: 12, marginBottom: 12 }}>
-                              执行测试时，把每条用例的完整日志（不受「执行日志上限」截断）另外保存到
-                              {' '}<code>{'<归档目录>/<Sheet>/<用例编号>/<执行时间>/'}</code>{' '}
-                              下（用例文件夹内部按执行时间建子文件夹），多终端日志一并保存；本次执行的过程日志（与「执行日志」页同源）保存到
-                              {' '}<code>{'<归档目录>/执行日志/'}</code>{' '}
-                              下。目录不存在会自动创建，重名自动追加序号，不会覆盖历史日志。
-                            </div>
-                          </>
-                        ) : null}
-                      </Form.Item>
+                      <div style={{ color: '#888', fontSize: 12, marginBottom: 12 }}>
+                        日志保存在后端服务器，目录由后端按「前端 IP / 测试用例文件名 / 用例表 / 用例编号」自动创建，无需填写路径：
+                        每条用例的完整日志（不受「执行日志上限」截断）与多终端日志保存到
+                        {' '}<code>{'<日志根目录>/<前端IP>/<测试用例名>/<Sheet>/<用例编号>/<执行时间>/'}</code>{' '}
+                        下（用例文件夹内部按执行时间建子文件夹），本次执行的过程日志（与「执行日志」页同源）保存到
+                        {' '}<code>{'<日志根目录>/<前端IP>/<测试用例名>/执行日志/'}</code>{' '}
+                        下。目录不存在会自动创建，重名自动追加序号，不会覆盖历史日志。
+                      </div>
                       <Form.Item name="log_remark_mode" initialValue="image" label="备注列日志格式" style={{ marginBottom: 12 }}>
                         <Radio.Group optionType="button" buttonStyle="solid">
                           <Radio.Button value="image">图片</Radio.Button>

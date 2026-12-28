@@ -1,8 +1,7 @@
-"""日志归档单测：完整日志按 ``<归档路径>/<Sheet>/<用例编号>/<时间>/`` 另存一份。"""
+"""日志归档单测：完整日志按 ``<日志基目录>/<Sheet>/<用例编号>/<时间>/`` 另存一份。"""
 import json
 import os
 import sys
-from datetime import datetime
 from types import SimpleNamespace
 
 _HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,20 +15,23 @@ from app.core.log_archive import (  # noqa: E402
     archive_base_dir,
     archive_case_logs,
     case_archive_dir,
-    check_archive_path,
     safe_dir_name,
+)
+from app.core.log_store import (  # noqa: E402
+    log_base_dir,
+    log_case_dir,
+    resolve_case_log_dir,
 )
 from app.core.terminal_log import (  # noqa: E402
     MANIFEST_SUFFIX, TERMINAL_LOG_SUFFIX,
 )
 
 
-def _workspace(path="", enabled=True, max_kb=0):
+def _workspace(enabled=True, max_kb=0):
     """最小工作区替身：默认开启归档、内部日志不限制。"""
     return SimpleNamespace(
         case_log_max_kb=max_kb,
         log_archive_enabled=enabled,
-        log_archive_path=str(path),
     )
 
 
@@ -42,6 +44,14 @@ def _case(case_id="TC1", sheet="功能测试", row=15):
 
 def _result():
     return SimpleNamespace(log_file="")
+
+
+def _adapter(tmp_path, *, enabled=True, max_kb=0, log_base=None):
+    return ExecutorAdapter(
+        None, None, workspace=_workspace(enabled=enabled, max_kb=max_kb),
+        log_dir=str(tmp_path / "logs"),
+        log_base=str(tmp_path / "archive") if log_base is None else log_base,
+    )
 
 
 # ---- 目录名与归档目录 ----
@@ -57,31 +67,57 @@ def test_safe_dir_name_rejects_path_separators():
     assert len(safe_dir_name("x" * 200)) == 60
 
 
-def test_archive_base_dir_requires_enabled_and_path(tmp_path):
-    assert archive_base_dir(_workspace(tmp_path)) == str(tmp_path)
-    assert archive_base_dir(_workspace(tmp_path, enabled=False)) == ""
-    assert archive_base_dir(_workspace("")) == ""
+def test_archive_base_dir_requires_enabled_and_log_base(tmp_path):
+    base = str(tmp_path)
+    assert archive_base_dir(_workspace(), base) == base
+    assert archive_base_dir(_workspace(enabled=False), base) == ""
+    assert archive_base_dir(_workspace(), "") == ""
 
 
 def test_archive_base_dir_expands_home_and_relative():
-    resolved = archive_base_dir(_workspace("~/logs_archive_x"))
+    resolved = archive_base_dir(_workspace(), "~/logs_archive_x")
     assert resolved == os.path.join(os.path.expanduser("~"), "logs_archive_x")
     assert os.path.isabs(resolved)
 
 
 def test_case_archive_dir_layout_is_sheet_then_case(tmp_path):
-    target = case_archive_dir(_workspace(tmp_path), "功能测试", "TC1")
+    target = case_archive_dir(_workspace(), "功能测试", "TC1", str(tmp_path))
     assert target == os.path.join(str(tmp_path), "功能测试", "TC1")
 
 
 def test_case_archive_dir_without_sheet_skips_level(tmp_path):
-    target = case_archive_dir(_workspace(tmp_path), "", "TC1")
+    target = case_archive_dir(_workspace(), "", "TC1", str(tmp_path))
     assert target == os.path.join(str(tmp_path), "TC1")
 
 
 def test_case_archive_dir_disabled_returns_empty(tmp_path):
-    assert case_archive_dir(_workspace(tmp_path, enabled=False), "s", "c") == ""
-    assert case_archive_dir(_workspace(""), "s", "c") == ""
+    assert case_archive_dir(_workspace(enabled=False), "s", "c", str(tmp_path)) == ""
+    assert case_archive_dir(_workspace(), "s", "c", "") == ""
+
+
+def test_log_base_dir_is_scoped_by_client_ip_and_workbook(tmp_path, monkeypatch):
+    """日志基目录与图片目录同一套逻辑：日志根 / 前端 IP / 测试用例名称。"""
+    monkeypatch.setenv("CASE_LOG_STORAGE_ROOT", str(tmp_path))
+    base = log_base_dir("10.0.0.5", "用例A.xlsx")
+    assert base == os.path.join(str(tmp_path), "10.0.0.5", "用例A")
+    # 不同前端 IP / 不同测试用例互不串台
+    assert log_base_dir("10.0.0.6", "用例A.xlsx") != base
+    assert log_base_dir("10.0.0.5", "用例B.xlsx") != base
+
+
+def test_log_case_dir_and_resolve_layout(tmp_path):
+    base = str(tmp_path)
+    sheet_dir = log_case_dir(base, "功能测试", "TC1")
+    assert sheet_dir == os.path.join(base, "功能测试", "TC1")
+    os.makedirs(sheet_dir)
+    assert resolve_case_log_dir(base, "TC1", "功能测试") == (sheet_dir, "sheet")
+    # 旧布局（无 Sheet 层）兜底
+    legacy = os.path.join(base, "TC2")
+    os.makedirs(legacy)
+    assert resolve_case_log_dir(base, "TC2", "功能测试") == (legacy, "legacy")
+    # 都不存在时返回新布局路径 + none
+    missing = resolve_case_log_dir(base, "TC3", "功能测试")
+    assert missing == (os.path.join(base, "功能测试", "TC3"), "none")
 
 
 # ---- 归档落盘 ----
@@ -89,13 +125,14 @@ def test_case_archive_dir_disabled_returns_empty(tmp_path):
 def test_archive_case_logs_writes_full_content(tmp_path):
     case = _case()
     content = "HEAD\n" + "\n".join(f"line {i:04d}" for i in range(3000))
+    base = str(tmp_path)
 
     status, detail, stem = archive_case_logs(
-        _workspace(tmp_path), case, log_content=content)
+        _workspace(), case, log_content=content, log_base=base)
 
     assert status == "ok" and stem
     # 单条用例文件夹内部按执行时间建子文件夹
-    target = os.path.join(str(tmp_path), "功能测试", "TC1", stem, f"{stem}.log")
+    target = os.path.join(base, "功能测试", "TC1", stem, f"{stem}.log")
     assert os.path.isfile(target)
     with open(target, encoding="utf-8") as f:
         saved = f.read()
@@ -107,7 +144,7 @@ def test_archive_case_logs_writes_full_content(tmp_path):
 
 def test_archive_case_logs_disabled_writes_nothing(tmp_path):
     status, detail, stem = archive_case_logs(
-        _workspace(tmp_path, enabled=False), _case(), log_content="x")
+        _workspace(enabled=False), _case(), log_content="x", log_base=str(tmp_path))
     assert status == "disabled"
     assert stem == ""
     assert not os.path.exists(os.path.join(str(tmp_path), "功能测试"))
@@ -115,14 +152,14 @@ def test_archive_case_logs_disabled_writes_nothing(tmp_path):
 
 def test_archive_case_logs_same_second_gets_unique_stem(tmp_path):
     """同一用例同一秒内重复归档时追加序号，不覆盖上一次的日志。"""
-    ws = _workspace(tmp_path)
-    first = archive_case_logs(ws, _case(), log_content="FIRST")
-    second = archive_case_logs(ws, _case(), log_content="SECOND")
+    base = str(tmp_path)
+    first = archive_case_logs(_workspace(), _case(), log_content="FIRST", log_base=base)
+    second = archive_case_logs(_workspace(), _case(), log_content="SECOND", log_base=base)
 
     assert first[0] == second[0] == "ok"
     stem1, stem2 = first[2], second[2]
     assert stem1 != stem2
-    case_dir = os.path.join(str(tmp_path), "功能测试", "TC1")
+    case_dir = os.path.join(base, "功能测试", "TC1")
     assert os.path.isdir(os.path.join(case_dir, stem1))
     assert os.path.isdir(os.path.join(case_dir, stem2))
     with open(os.path.join(case_dir, stem1, f"{stem1}.log"), encoding="utf-8") as f:
@@ -133,14 +170,15 @@ def test_archive_case_logs_same_second_gets_unique_stem(tmp_path):
 
 def test_archive_case_logs_reuse_stem_overwrites(tmp_path):
     """复用基名时覆盖同一份归档，目录里只留一条用例的一套日志。"""
-    ws = _workspace(tmp_path)
-    status, _detail, stem = archive_case_logs(ws, _case(), log_content="FIRST")
+    base = str(tmp_path)
+    status, _detail, stem = archive_case_logs(
+        _workspace(), _case(), log_content="FIRST", log_base=base)
     assert status == "ok"
     status, _detail, stem2 = archive_case_logs(
-        ws, _case(), log_content="FIRST+SECOND", reuse_stem=stem)
+        _workspace(), _case(), log_content="FIRST+SECOND", reuse_stem=stem, log_base=base)
 
     assert status == "ok" and stem2 == stem
-    case_dir = os.path.join(str(tmp_path), "功能测试", "TC1")
+    case_dir = os.path.join(base, "功能测试", "TC1")
     assert os.listdir(case_dir) == [stem]
     target = os.path.join(case_dir, stem)
     assert [n for n in os.listdir(target) if n.endswith(".log")] == [f"{stem}.log"]
@@ -154,8 +192,9 @@ def test_archive_case_logs_copies_terminal_logs(tmp_path):
     term_a.write_text("A output", encoding="utf-8")
 
     status, detail, stem = archive_case_logs(
-        _workspace(tmp_path / "archive"), case, log_content="LOG",
-        terminal_paths={"终端A": str(term_a)}, terminal_labels=["终端A", "终端B"])
+        _workspace(), case, log_content="LOG",
+        terminal_paths={"终端A": str(term_a)}, terminal_labels=["终端A", "终端B"],
+        log_base=str(tmp_path / "archive"))
 
     assert status == "ok"
     target = tmp_path / "archive" / "功能测试" / "TC1" / stem
@@ -180,8 +219,8 @@ def test_archive_case_logs_copies_sibling_terminal_logs(tmp_path):
         encoding="utf-8")
 
     status, _detail, stem = archive_case_logs(
-        _workspace(tmp_path / "archive"), _case(), log_content="LOG",
-        log_file=str(log_file))
+        _workspace(), _case(), log_content="LOG",
+        log_file=str(log_file), log_base=str(tmp_path / "archive"))
 
     assert status == "ok"
     target = tmp_path / "archive" / "功能测试" / "TC1" / stem
@@ -198,40 +237,16 @@ def test_archive_case_logs_swallows_write_errors(tmp_path):
     blocker = tmp_path / "blocker"
     blocker.write_text("not a dir", encoding="utf-8")
     status, detail, stem = archive_case_logs(
-        _workspace(blocker), _case(), log_content="x")
+        _workspace(), _case(), log_content="x", log_base=str(blocker))
     assert status == "error" and stem == ""
     assert "失败" in detail
-
-
-# ---- 目录检查 ----
-
-def test_check_archive_path_creates_directory(tmp_path):
-    target = tmp_path / "new_dir"
-    ok, msg, resolved = check_archive_path(str(target))
-    assert ok and os.path.isdir(target)
-    assert resolved == str(target)
-    assert "可用" in msg
-    # 探测文件写完就被删除，目录里不残留
-    assert os.listdir(target) == []
-
-
-def test_check_archive_path_rejects_empty_and_unwritable(tmp_path):
-    assert check_archive_path("")[0] is False
-    blocker = tmp_path / "file"
-    blocker.write_text("x", encoding="utf-8")
-    ok, msg, resolved = check_archive_path(str(blocker / "sub"))
-    assert ok is False
-    assert resolved == str(blocker / "sub")
-    assert msg
 
 
 # ---- 执行器集成 ----
 
 def test_write_case_log_archives_untruncated_content(tmp_path):
     """内部日志被上限截断，归档文件仍保留完整日志。"""
-    adapter = ExecutorAdapter(
-        None, None, workspace=_workspace(tmp_path / "archive", max_kb=1),
-        log_dir=str(tmp_path / "logs"))
+    adapter = _adapter(tmp_path, max_kb=1)
     case = _case()
     content = "\n".join(f"line {i:04d}" for i in range(2000))
 
@@ -255,9 +270,7 @@ def test_write_case_log_archives_untruncated_content(tmp_path):
 
 def test_write_case_log_append_keeps_full_archive_and_single_file(tmp_path):
     """追加写入（执行异常）不会给同一次执行多出一个归档文件。"""
-    adapter = ExecutorAdapter(
-        None, None, workspace=_workspace(tmp_path / "archive", max_kb=1),
-        log_dir=str(tmp_path / "logs"))
+    adapter = _adapter(tmp_path, max_kb=1)
     case = _case()
     result = _result()
 
@@ -280,9 +293,7 @@ def test_write_case_log_append_keeps_full_archive_and_single_file(tmp_path):
 
 
 def test_write_case_log_no_archive_when_disabled(tmp_path):
-    adapter = ExecutorAdapter(
-        None, None, workspace=_workspace(tmp_path / "archive", enabled=False),
-        log_dir=str(tmp_path / "logs"))
+    adapter = _adapter(tmp_path, enabled=False)
     case = _case()
     adapter._write_case_log(case, _result(), "LOG")
     assert not os.path.exists(tmp_path / "archive")
@@ -291,9 +302,7 @@ def test_write_case_log_no_archive_when_disabled(tmp_path):
 
 def test_rerun_same_case_starts_new_archive_file(tmp_path):
     """同一条用例重跑时重新归档，不覆盖上一轮的日志。"""
-    adapter = ExecutorAdapter(
-        None, None, workspace=_workspace(tmp_path / "archive"),
-        log_dir=str(tmp_path / "logs"))
+    adapter = _adapter(tmp_path)
     case = _case()
 
     adapter._reset_archive_state(case)

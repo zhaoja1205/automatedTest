@@ -102,27 +102,23 @@ def test_orphan_metadata_without_log_is_skipped(tmp_path):
 
 
 def test_archive_execution_log_dir_follows_workspace_config(tmp_path):
-    archive = tmp_path / "archive"
-    workspace = SimpleNamespace(
-        log_archive_enabled=True, log_archive_path=str(archive))
-    target = archive_execution_log_dir(workspace)
-    assert target == os.path.join(os.path.abspath(str(archive)),
+    base = tmp_path / "10.0.0.5" / "用例A"
+    workspace = SimpleNamespace(log_archive_enabled=True)
+    target = archive_execution_log_dir(workspace, str(base))
+    assert target == os.path.join(os.path.abspath(str(base)),
                                   ARCHIVE_EXECUTION_SUBDIR)
 
-    # 未开启 / 未配置路径 → 回退 logs/execution
-    disabled = SimpleNamespace(log_archive_enabled=False,
-                               log_archive_path=str(archive))
-    assert archive_execution_log_dir(disabled) == os.path.join("logs", "execution")
-    empty = SimpleNamespace(log_archive_enabled=True, log_archive_path="")
-    assert archive_execution_log_dir(empty) == os.path.join("logs", "execution")
-    assert archive_execution_log_dir(None) == os.path.join("logs", "execution")
+    # 未开启 / 未提供日志基目录 → 回退 logs/execution
+    disabled = SimpleNamespace(log_archive_enabled=False)
+    assert archive_execution_log_dir(disabled, str(base)) == os.path.join("logs", "execution")
+    assert archive_execution_log_dir(workspace, "") == os.path.join("logs", "execution")
+    assert archive_execution_log_dir(None, str(base)) == os.path.join("logs", "execution")
 
 
 def test_execution_log_roots_and_listing_merge_archive_and_default(tmp_path):
-    archive = tmp_path / "archive"
-    workspace = SimpleNamespace(
-        log_archive_enabled=True, log_archive_path=str(archive))
-    archive_dir = archive_execution_log_dir(workspace)
+    base = tmp_path / "10.0.0.5" / "用例A"
+    workspace = SimpleNamespace(log_archive_enabled=True)
+    archive_dir = archive_execution_log_dir(workspace, str(base))
 
     # 归档目录写一条新日志，旧 logs/execution 里有一条历史日志
     new_rec = ExecutionLogRecorder(
@@ -139,7 +135,7 @@ def test_execution_log_roots_and_listing_merge_archive_and_default(tmp_path):
     old_rec.append("历史过程日志", "info")
     old_rec.close(status="finished")
 
-    roots = execution_log_roots(workspace)
+    roots = execution_log_roots(workspace, str(base))
     assert os.path.abspath(archive_dir) == os.path.abspath(roots[0])
     assert any(os.path.abspath(r) == os.path.abspath(os.path.join("logs", "execution"))
                for r in roots)

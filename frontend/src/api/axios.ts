@@ -378,10 +378,49 @@ export const getWorkspace = () => api.get<WorkspaceConfig>('/workspace/config')
 export const setWorkspace = (config: WorkspaceConfig) =>
   api.post<ApiMessageResponse>('/workspace/config', config)
 
-/** 检查日志归档目录是否可写（不存在时后端会尝试创建） */
-export const checkLogArchivePath = (path: string) =>
-  api.get<{ ok: boolean; message: string; path: string }>(
-    '/workspace/log-archive/check', { params: { path } })
+// 日志目录由后端按「前端 IP + 测试用例文件名 + Sheet + case_id」自动定位，前端无需配置路径。
+// workbook 非空时显式指定测试用例文件名（执行记录详情页用）；空则取当前会话上传的用例文件。
+const caseLogParams = (sourceSheet: string, workbook: string) => ({
+  sheet: sourceSheet,
+  ...(workbook ? { workbook } : {}),
+})
+
+/** 检查当前前端 + 测试用例在后端是否有可下载的日志 */
+export const getCaseLogAvailability = (workbook = '') =>
+  api.get<{ available: boolean; dir: string }>('/cases/logs/availability', {
+    params: workbook ? { workbook } : undefined,
+  })
+
+/** 下载某条用例在后端保存的全部日志（后端打包为 zip 返回） */
+export const downloadCaseLogsZip = (
+  caseId: string,
+  sourceSheet = '',
+  workbook = '',
+  path = '',
+) =>
+  api.get<Blob>(
+    `/cases/logs/${encodeURIComponent(caseId)}/download`,
+    {
+      params: {
+        ...caseLogParams(sourceSheet, workbook),
+        ...(path ? { path } : {}),
+      },
+      responseType: 'blob',
+    },
+  )
+
+/**
+ * 一键下载全部日志：后端把当前前端在该用例下的所有日志打包为 zip。
+ * workbook 为空时取当前会话上传的用例文件；scope='client' 时打包当前前端 IP 下的全部日志。
+ */
+export const downloadAllCaseLogsZip = (workbook = '', scope = '') =>
+  api.get<Blob>('/cases/logs/download-all', {
+    params: {
+      ...(workbook ? { workbook } : {}),
+      ...(scope ? { scope } : {}),
+    },
+    responseType: 'blob',
+  })
 
 /** 读取当前执行任务摘要（断线重连后校准运行态） */
 export const getCurrentExecution = () => api.get<ExecutionTask>('/execute/current')

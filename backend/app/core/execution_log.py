@@ -2,12 +2,14 @@
 
 执行过程中通过 WebSocket 推送的 ``type=log`` 消息会同步写入
 ``<目录>/<时间>_<run_id>.log``，并在旁边维护一个同名 ``.json`` 元数据文件。
-目录选取规则：
+目录选取规则（与图片下载目录保持同一套逻辑，路径不再由前端配置）：
 
-- 工作区开启「日志归档」并配置了归档目录 → ``<归档目录>/执行日志/``，
-  与板端原始日志（``<归档目录>/<Sheet>/<用例编号>/<时间戳>/<时间戳>.term.log``）
-  放在同一归档根下；
-- 未配置归档时回退到 ``logs/execution/``。
+- 工作区开启「日志归档」时 → ``<日志基目录>/执行日志/``，其中
+  ``<日志基目录>`` = ``<日志根目录>/<前端IP>/<测试用例名称>``（默认日志根目录
+  ``backend/runtime/case_logs``，可用 ``CASE_LOG_STORAGE_ROOT`` 覆盖），
+  与板端原始日志（``<日志基目录>/<Sheet>/<用例编号>/<时间戳>/<时间戳>.term.log``）
+  放在同一日志基目录下；
+- 未开启归档时回退到 ``logs/execution/``。
 
 板端终端原始输出仍由 ``terminal_log`` 按用例单独保存，两者互不影响。
 这样即使浏览器刷新、WebSocket 断开或后端重启，也能在执行日志页
@@ -24,32 +26,38 @@ from datetime import datetime
 from typing import Dict, List, Optional
 
 EXECUTION_LOG_DIR = os.path.join("logs", "execution")
-# 归档根目录下存放执行过程日志的子目录（与 <归档根>/<Sheet>/<用例编号>/<时间戳>/ 的板端原始日志并列）
+# 日志基目录下存放执行过程日志的子目录（与 <Sheet>/<用例编号>/<时间戳>/ 的板端原始日志并列）
 ARCHIVE_EXECUTION_SUBDIR = "执行日志"
 _META_SUFFIX = ".json"
 _SAFE_RUN_ID = re.compile(r"^[0-9a-fA-F]{32}$")
 
 
-def archive_execution_log_dir(workspace) -> str:
-    """执行过程日志的落盘目录：配置了日志归档时为 ``<归档根>/执行日志``，
+def archive_execution_log_dir(workspace=None, log_base: str = "") -> str:
+    """执行过程日志的落盘目录：开启日志归档时为 ``<日志基目录>/执行日志``，
     否则回退 ``logs/execution``。
+
+    ``log_base`` 由路由层按「前端 IP + 测试用例名称」计算后传入（与图片目录
+    同一套逻辑）；路径不再读前端配置的归档路径。
     """
-    try:
-        from app.core.log_archive import archive_base_dir
-
-        base = archive_base_dir(workspace) if workspace is not None else ""
-    except Exception:
-        base = ""
-    if not base:
+    enabled = bool(getattr(workspace, "log_archive_enabled", False)) if workspace is not None else False
+    if not enabled:
         return EXECUTION_LOG_DIR
-    return os.path.join(base, ARCHIVE_EXECUTION_SUBDIR)
+    try:
+        from app.core.log_store import execution_log_dir
+
+        target = execution_log_dir(log_base)
+    except Exception:
+        target = ""
+    if not target:
+        return EXECUTION_LOG_DIR
+    return target
 
 
-def execution_log_roots(workspace=None) -> List[str]:
-    """读取执行日志时要查的根目录列表（归档目录在前，兼容旧的 ``logs/execution``）。"""
+def execution_log_roots(workspace=None, log_base: str = "") -> List[str]:
+    """读取执行日志时要查的根目录列表（后端日志目录在前，兼容旧的 ``logs/execution``）。"""
     roots = [EXECUTION_LOG_DIR]
     if workspace is not None:
-        archive_dir = archive_execution_log_dir(workspace)
+        archive_dir = archive_execution_log_dir(workspace, log_base)
         if os.path.abspath(archive_dir) != os.path.abspath(EXECUTION_LOG_DIR):
             roots.insert(0, archive_dir)
     return roots
