@@ -9,7 +9,7 @@ import {
   Alert, Button, Card, Empty, Modal, Popconfirm, Space, Table, Tag, Tooltip, Typography, message,
 } from 'antd'
 import {
-  ApartmentOutlined, DeleteOutlined, ExportOutlined, FolderOpenOutlined, PlusOutlined, ReloadOutlined,
+  ApartmentOutlined, DeleteOutlined, ExportOutlined, PlusOutlined, ReloadOutlined, SwapOutlined,
 } from '@ant-design/icons'
 import type { ColumnsType } from 'antd/es/table'
 import {
@@ -21,7 +21,9 @@ import { deleteTestProject } from '../../api/testProjectApi'
 import {
   STAGE_KEYS, STAGE_LABELS, STAGE_SHORT_LABELS, stageStatusMeta, type StageKey,
 } from '../../constants/stageStatus'
-import { firstEnabledStage, getLastStage, stageStatText } from './projectHelpers'
+import {
+  firstEnabledStage, getLastProject, getLastStage, stageStatText,
+} from './projectHelpers'
 
 const { Text } = Typography
 
@@ -73,6 +75,7 @@ export default function ProjectListPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')
   const [exportTarget, setExportTarget] = useState<ProjectSummary | null>(null)
+  const currentProjectId = getLastProject() || ''
 
   const fetchProjects = useCallback(async () => {
     setLoading(true)
@@ -112,16 +115,19 @@ export default function ProjectListPage() {
     {
       title: '项目名称',
       key: 'name',
-      width: 240,
+      width: 260,
       render: (_: unknown, r) => (
         <Space direction="vertical" size={0}>
-          <Button
-            type="link"
-            style={{ padding: 0, fontWeight: 600 }}
-            onClick={() => navigate(`/projects/${r.project_id}/${continueStage(r)}`)}
-          >
-            {r.name || r.project_id}
-          </Button>
+          <Space size={4}>
+            <Button
+              type="link"
+              style={{ padding: 0, fontWeight: 600 }}
+              onClick={() => navigate(`/projects/${r.project_id}/${continueStage(r)}`)}
+            >
+              {r.name || r.project_id}
+            </Button>
+            {r.project_id === currentProjectId ? <Tag color="blue">当前项目</Tag> : null}
+          </Space>
           <Space size={4} wrap>
             {r.project_code ? <Tag>{r.project_code}</Tag> : <Text type="secondary">未设代号</Text>}
             {r.platform ? <Tag color="blue">平台：{r.platform}</Tag> : <Tag>未绑定平台</Tag>}
@@ -189,10 +195,10 @@ export default function ProjectListPage() {
           <Button
             type="link"
             size="small"
-            icon={<FolderOpenOutlined />}
+            icon={<SwapOutlined />}
             onClick={() => navigate(`/projects/${r.project_id}/${continueStage(r)}`)}
           >
-            继续
+            切换
           </Button>
           <Button
             type="link"

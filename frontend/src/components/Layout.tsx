@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Layout as AntLayout, Menu, Badge, Tooltip, message } from 'antd'
+import { Layout as AntLayout, Menu, Badge, Tooltip } from 'antd'
+import type { MenuProps } from 'antd'
 import {
   ExperimentOutlined,
   FileTextOutlined,
@@ -25,10 +26,10 @@ import {
 } from '@ant-design/icons'
 import { useNavigate, useLocation } from 'react-router-dom'
 import { useStore } from '../stores/useStore'
-import { listProjectSummaries } from '../api/projectApi'
 import { getSSHConfig } from '../api/axios'
+import { STAGE_KEYS, STAGE_LABELS, type StageKey } from '../constants/stageStatus'
 import {
-  LAST_PROJECT_EVENT, clearLastProject, getLastProject, getLastProjectName, getLastStage,
+  LAST_PROJECT_EVENT, getLastProject, getLastProjectName, getLastStage,
   getTabRoute, rememberTabRoute,
 } from '../pages/projects/projectHelpers'
 
@@ -163,27 +164,29 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     rememberTabRoute(activeTab, location.pathname + location.search)
   }, [activeTab, location.pathname, location.search])
 
-  const currentProjectKey = lastProjectId ? `/projects/${lastProjectId}` : ''
-
-  const projectMenus = useMemo(() => {
-    const items: Array<{ key: string; icon?: React.ReactNode; label: React.ReactNode }> = []
+  const projectMenus = useMemo<MenuProps['items']>(() => {
+    const items: NonNullable<MenuProps['items']> = []
     if (lastProjectId) {
       items.push({
-        key: currentProjectKey,
-        icon: <FolderOpenOutlined />,
-        label: (
-          <span title={lastProjectName || lastProjectId}>
-            当前项目{lastProjectName ? `：${lastProjectName}` : ''}
-          </span>
-        ),
+        key: 'group-current-project',
+        type: 'group' as const,
+        label: '项目阶段',
+        children: [
+          ...STAGE_KEYS.map((stage) => ({
+            key: `/projects/${lastProjectId}/${stage}`,
+            label: STAGE_LABELS[stage],
+          })),
+          { key: `/projects/${lastProjectId}/trace`, label: '追溯' },
+        ],
       })
+      items.push({ key: 'divider-project-list', type: 'divider' as const })
     }
     items.push(
       { key: '/projects', icon: <FolderOpenOutlined />, label: '项目列表' },
       { key: '/projects/new', icon: <PlusCircleOutlined />, label: '新建项目' },
     )
     return items
-  }, [lastProjectId, lastProjectName, currentProjectKey])
+  }, [lastProjectId])
 
   const currentMenus = activeTab === 'projects'
     ? projectMenus
@@ -214,8 +217,12 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     if (path.startsWith('/platforms') || path.startsWith('/platform/profiles')) return '/config/workspace'
     if (path.startsWith('/projects/new')) return '/projects/new'
     if (path.startsWith('/projects/')) {
-      const pid = path.split('/')[2] || ''
-      return currentProjectKey && pid === lastProjectId ? currentProjectKey : '/projects'
+      const parts = path.split('/')
+      const pid = parts[2] || ''
+      const stage = parts[3] || ''
+      const knownStage = stage === 'trace' || STAGE_KEYS.includes(stage as StageKey)
+      if (pid && pid === lastProjectId && knownStage) return `/projects/${pid}/${stage}`
+      return '/projects'
     }
     if (path.startsWith('/projects')) return '/projects'
     if (path.startsWith('/aspice/new')) return '/projects/new'
@@ -279,35 +286,18 @@ export default function Layout({ children }: { children: React.ReactNode }) {
     }
   }
 
-  const openLastProject = async () => {
-    const id = getLastProject()
-    if (!id) {
-      navigate('/projects')
-      return
-    }
-    try {
-      const res = await listProjectSummaries()
-      const exists = (res.data.projects || []).some((p) => p.project_id === id)
-      if (!exists) {
-        clearLastProject()
-        message.warning('上次打开的项目已不存在，已返回项目列表')
-        navigate('/projects')
-        return
-      }
-    } catch {
-      // 列表接口失败时直接尝试打开，由工作台页面兜底报错
-    }
-    const stage = getLastStage(id)
-    navigate(`/projects/${id}${stage ? `/${stage}` : ''}`)
-  }
-
   const siderTitle = activeTab === 'projects'
-    ? '项目'
+    ? (lastProjectName || lastProjectId || '项目')
     : activeTab === 'analysis'
       ? '代码分析'
       : activeTab === 'config'
         ? '配置'
         : '执行工作台'
+
+  // 项目模块侧栏标题显示项目名称，点击进入项目列表（可切换 / 新建项目）
+  const handleSiderTitleClick = () => {
+    if (activeTab === 'projects') navigate('/projects')
+  }
 
   return (
     <AntLayout className="app-shell">
@@ -373,7 +363,26 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         >
           <div className="sider-logo">
             <ExperimentOutlined className="logo-icon" />
-            <span className="logo-text">{siderTitle}</span>
+            {activeTab === 'projects' ? (
+              <Tooltip title={`${siderTitle}（点击进入项目列表，可切换或新建项目）`} placement="right">
+                <span
+                  className="logo-text sider-title-link"
+                  role="button"
+                  tabIndex={0}
+                  onClick={handleSiderTitleClick}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      handleSiderTitleClick()
+                    }
+                  }}
+                >
+                  {siderTitle}
+                </span>
+              </Tooltip>
+            ) : (
+              <span className="logo-text">{siderTitle}</span>
+            )}
             <Tooltip title={collapsed ? '展开菜单' : '收起菜单'} placement="right">
               <button
                 type="button"
@@ -391,11 +400,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             items={currentMenus}
             onClick={({ key }) => {
               if (!key.startsWith('divider')) {
-                if (currentProjectKey && key === currentProjectKey) {
-                  void openLastProject()
-                } else {
-                  navigate(key)
-                }
+                navigate(key)
               }
             }}
           />

@@ -175,6 +175,22 @@ body {
   opacity: 1;
   transition: opacity 0.2s;
 }
+/* 项目模块侧栏标题（当前项目名称）可点击进入项目列表 */
+.sider-logo .logo-text.sider-title-link {
+  cursor: pointer;
+  border-radius: 4px;
+  padding: 2px 4px;
+  margin-left: 6px;
+  transition: background 0.15s, color 0.15s;
+}
+.sider-logo .logo-text.sider-title-link:hover {
+  background: #f0f2f5;
+  color: #1890ff;
+}
+.sider-logo .logo-text.sider-title-link:focus-visible {
+  outline: 2px solid #1890ff;
+  outline-offset: 1px;
+}
 .sider-collapsed .logo-text {
   opacity: 0;
   width: 0;
