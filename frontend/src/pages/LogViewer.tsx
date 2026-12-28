@@ -76,6 +76,7 @@ export default function LogViewer() {
   const navigate = useNavigate()
   const logs = useStore((state) => state.logs)
   const clearLogs = useStore((state) => state.clearLogs)
+  const projectId = useStore((state) => state.projectId)
 
   const [records, setRecords] = useState<ExecutionLogRecord[]>([])
   const [historyLoading, setHistoryLoading] = useState(false)
@@ -142,14 +143,14 @@ export default function LogViewer() {
   const loadHistory = useCallback(async () => {
     setHistoryLoading(true)
     try {
-      const res = await listExecutionLogs(100)
+      const res = await listExecutionLogs(100, projectId)
       setRecords(res.data.logs ?? [])
     } catch (err: unknown) {
       void message.error(errorDetail(err, '获取历史执行日志失败'))
     } finally {
       setHistoryLoading(false)
     }
-  }, [])
+  }, [projectId])
 
   useEffect(() => {
     void loadHistory()
@@ -160,7 +161,10 @@ export default function LogViewer() {
     setContentLoading(true)
     setContent('')
     try {
-      const res = await getExecutionLogContent({ path: record.path })
+      const res = await getExecutionLogContent({
+        path: record.path,
+        ...(projectId ? { project_id: projectId } : {}),
+      })
       setContent(res.data.content || '')
     } catch (err: unknown) {
       void message.error(errorDetail(err, '读取执行日志失败'))

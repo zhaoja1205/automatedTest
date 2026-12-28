@@ -119,14 +119,17 @@ export const getTerminalLogs = (params: { path?: string; run_id?: string; case_k
  * 列出历史执行日志（执行过程日志，非板端终端原始输出）。
  * 后端在每次执行开始时自动落盘，刷新页面后仍可回看。
  */
-export const listExecutionLogs = (limit = 100) =>
+export const listExecutionLogs = (limit = 100, projectId = '') =>
   api.get<{ logs: ExecutionLogRecord[]; total: number }>('/logs/execution', {
-    params: { limit },
+    params: { limit, ...(projectId ? { project_id: projectId } : {}) },
   })
 
 /** 读取一次历史执行日志的全文（按 path 或 run_id 定位） */
-export const getExecutionLogContent = (params: { path?: string; run_id?: string }) =>
-  api.get<{ path: string; content: string }>('/logs/execution/content', { params })
+export const getExecutionLogContent = (params: {
+  path?: string
+  run_id?: string
+  project_id?: string
+}) => api.get<{ path: string; content: string }>('/logs/execution/content', { params })
 
 /**
  * 读取单条用例的备注（AI 判定 + 执行日志）。
@@ -152,15 +155,16 @@ export interface CaseImagesResponse {
 
 // 图片目录由后端按「前端 IP + 测试用例文件名 + Sheet + case_id」自动定位。
 // workbook 非空时显式指定测试用例文件名（执行记录详情页用）；空则取当前会话上传的用例文件。
-const caseImageParams = (sourceSheet: string, workbook: string) => ({
+const caseImageParams = (sourceSheet: string, workbook: string, projectId = '') => ({
   sheet: sourceSheet,
   ...(workbook ? { workbook } : {}),
+  ...(projectId ? { project_id: projectId } : {}),
 })
 
 /** 列出某条用例在后端保存的 PNG（YUV 出图结果） */
-export const getCaseImages = (caseId: string, sourceSheet = '', workbook = '') =>
+export const getCaseImages = (caseId: string, sourceSheet = '', workbook = '', projectId = '') =>
   api.get<CaseImagesResponse>('/cases/images', {
-    params: { case_id: caseId, ...caseImageParams(sourceSheet, workbook) },
+    params: { case_id: caseId, ...caseImageParams(sourceSheet, workbook, projectId) },
   })
 
 /** 批量查询图片可用性的一条用例引用（case_key 唯一，避免跨 Sheet 同 case_id 冲突） */
@@ -174,9 +178,13 @@ export interface CaseImageAvailabilityItem {
 export const getCaseImageAvailability = (
   cases: CaseImageAvailabilityItem[],
   workbook = '',
+  projectId = '',
 ) =>
   api.post<{ cases: Record<string, boolean> }>('/cases/images/availability', cases, {
-    params: workbook ? { workbook } : undefined,
+    params: {
+      ...(workbook ? { workbook } : {}),
+      ...(projectId ? { project_id: projectId } : {}),
+    },
   })
 
 /** 读取单张用例图片（带 session，返回 blob） */
@@ -185,10 +193,11 @@ export const getCaseImageBlob = (
   filename: string,
   sourceSheet = '',
   workbook = '',
+  projectId = '',
 ) =>
   api.get<Blob>(
     `/cases/images/${encodeURIComponent(caseId)}/${encodeURIComponent(filename)}`,
-    { params: caseImageParams(sourceSheet, workbook), responseType: 'blob' },
+    { params: caseImageParams(sourceSheet, workbook, projectId), responseType: 'blob' },
   )
 
 /** 下载某条用例的全部 PNG 图片（后端打包为 zip 返回） */
@@ -196,21 +205,23 @@ export const downloadCaseImagesZip = (
   caseId: string,
   sourceSheet = '',
   workbook = '',
+  projectId = '',
 ) =>
   api.get<Blob>(
     `/cases/images/${encodeURIComponent(caseId)}/download`,
-    { params: caseImageParams(sourceSheet, workbook), responseType: 'blob' },
+    { params: caseImageParams(sourceSheet, workbook, projectId), responseType: 'blob' },
   )
 
 /**
  * 一键下载全部图片：后端把当前前端在该用例下的所有 png / yuv / raw 打包为 zip。
  * workbook 为空时取当前会话上传的用例文件；scope='client' 时打包当前前端 IP 下的全部文件。
  */
-export const downloadAllCaseImagesZip = (workbook = '', scope = '') =>
+export const downloadAllCaseImagesZip = (workbook = '', scope = '', projectId = '') =>
   api.get<Blob>('/cases/images/download-all', {
     params: {
       ...(workbook ? { workbook } : {}),
       ...(scope ? { scope } : {}),
+      ...(projectId ? { project_id: projectId } : {}),
     },
     responseType: 'blob',
   })
@@ -380,15 +391,19 @@ export const setWorkspace = (config: WorkspaceConfig) =>
 
 // 日志目录由后端按「前端 IP + 测试用例文件名 + Sheet + case_id」自动定位，前端无需配置路径。
 // workbook 非空时显式指定测试用例文件名（执行记录详情页用）；空则取当前会话上传的用例文件。
-const caseLogParams = (sourceSheet: string, workbook: string) => ({
+const caseLogParams = (sourceSheet: string, workbook: string, projectId = '') => ({
   sheet: sourceSheet,
   ...(workbook ? { workbook } : {}),
+  ...(projectId ? { project_id: projectId } : {}),
 })
 
 /** 检查当前前端 + 测试用例在后端是否有可下载的日志 */
-export const getCaseLogAvailability = (workbook = '') =>
+export const getCaseLogAvailability = (workbook = '', projectId = '') =>
   api.get<{ available: boolean; dir: string }>('/cases/logs/availability', {
-    params: workbook ? { workbook } : undefined,
+    params: {
+      ...(workbook ? { workbook } : {}),
+      ...(projectId ? { project_id: projectId } : {}),
+    },
   })
 
 /** 下载某条用例在后端保存的全部日志（后端打包为 zip 返回） */
@@ -397,12 +412,13 @@ export const downloadCaseLogsZip = (
   sourceSheet = '',
   workbook = '',
   path = '',
+  projectId = '',
 ) =>
   api.get<Blob>(
     `/cases/logs/${encodeURIComponent(caseId)}/download`,
     {
       params: {
-        ...caseLogParams(sourceSheet, workbook),
+        ...caseLogParams(sourceSheet, workbook, projectId),
         ...(path ? { path } : {}),
       },
       responseType: 'blob',
@@ -413,11 +429,12 @@ export const downloadCaseLogsZip = (
  * 一键下载全部日志：后端把当前前端在该用例下的所有日志打包为 zip。
  * workbook 为空时取当前会话上传的用例文件；scope='client' 时打包当前前端 IP 下的全部日志。
  */
-export const downloadAllCaseLogsZip = (workbook = '', scope = '') =>
+export const downloadAllCaseLogsZip = (workbook = '', scope = '', projectId = '') =>
   api.get<Blob>('/cases/logs/download-all', {
     params: {
       ...(workbook ? { workbook } : {}),
       ...(scope ? { scope } : {}),
+      ...(projectId ? { project_id: projectId } : {}),
     },
     responseType: 'blob',
   })

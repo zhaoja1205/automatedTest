@@ -176,6 +176,7 @@ export default function RunDetailPage() {
       })),
     runId,
     run?.excel_filename || '',
+    run?.project_id || '',
   )
 
   const columns = [
@@ -478,6 +479,7 @@ export default function RunDetailPage() {
         caseId={imageResult?.case_id || null}
         sourceSheet={imageResult?.source_sheet || ''}
         workbook={run?.excel_filename || ''}
+        projectId={run?.project_id || ''}
         onClose={() => setImageResult(null)}
       />
     </div>

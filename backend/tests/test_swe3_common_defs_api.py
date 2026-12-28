@@ -10,6 +10,9 @@ from app.main import app
 @pytest.fixture
 def client(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
+    from app.core import creator_store
+    # 与测试里写死的 runtime/creator_projects/<pid>/swe3 路径保持一致
+    monkeypatch.setattr(creator_store, "BASE_DIR", str(tmp_path / "runtime" / "creator_projects"))
     return TestClient(app, headers={"X-Session-ID": uuid.uuid4().hex})
 
 

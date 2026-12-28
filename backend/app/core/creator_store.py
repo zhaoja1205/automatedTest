@@ -1,8 +1,16 @@
 """
-项目存储 — 基于文件系统的 CRUD（当前由 ASPICE 文档模块使用）。
+项目存储 — 基于文件系统的 CRUD（ASPICE / 测试 / 统一项目共用）。
 
-每个项目存储为 runtime/creator_projects/<project_id>/project.json，
-导出产物存储在 runtime/creator_projects/<project_id>/output/ 下。
+每个项目一个独立目录 runtime/creator_projects/<project_id>/：
+- project.json              项目本体数据
+- output/                   导出文档与产物
+- swe1_sources/             SWE.1 需求源文件
+- swe3/                     SWE.3 工程代码 / 扫描缓存
+- test_cases/               测试项目用例（test / unified）
+- test_runs/                执行历史 history.db + <run_id>/<结果 Excel>（test / unified）
+- case_images/              项目用例图片
+- case_logs/                项目用例归档日志 / 执行过程日志
+- logs/                     项目会话原始用例日志（<session_id>/）
 """
 import json
 import os
@@ -26,8 +34,32 @@ def _project_file(project_id: str) -> str:
     return os.path.join(_project_dir(project_id), "project.json")
 
 
-def _output_dir(project_id: str) -> str:
+def project_exists(project_id: str) -> bool:
+    """项目目录是否存在（仅检查 project.json，不触发读时迁移）。"""
+    pid = str(project_id or "").strip()
+    if not pid or "/" in pid or "\\" in pid or pid in (".", "..") or os.path.isabs(pid):
+        return False
+    return os.path.isfile(_project_file(pid))
+
+
+def project_dir(project_id: str) -> str:
+    """项目根目录：runtime/creator_projects/<id>/"""
+    return _project_dir(project_id)
+
+
+def output_dir(project_id: str) -> str:
+    """项目导出产物目录：runtime/creator_projects/<id>/output/"""
     return os.path.join(_project_dir(project_id), "output")
+
+
+def swe1_sources_dir(project_id: str) -> str:
+    """SWE.1 需求源文件目录：runtime/creator_projects/<id>/swe1_sources/"""
+    return os.path.join(_project_dir(project_id), "swe1_sources")
+
+
+def swe3_dir(project_id: str) -> str:
+    """SWE.3 工程代码 / 扫描缓存目录：runtime/creator_projects/<id>/swe3/"""
+    return os.path.join(_project_dir(project_id), "swe3")
 
 
 def test_cases_dir(project_id: str) -> str:
@@ -40,7 +72,42 @@ def test_runs_dir(project_id: str) -> str:
     return os.path.join(_project_dir(project_id), "test_runs")
 
 
+def history_db_path(project_id: str) -> str:
+    """项目执行历史 / 报告数据库：<项目目录>/test_runs/history.db"""
+    return os.path.join(test_runs_dir(project_id), "history.db")
+
+
+def case_images_dir(project_id: str) -> str:
+    """项目用例图片根目录：runtime/creator_projects/<id>/case_images/"""
+    return os.path.join(_project_dir(project_id), "case_images")
+
+
+def case_logs_dir(project_id: str) -> str:
+    """项目用例日志根目录（含归档日志 / 执行日志）：runtime/creator_projects/<id>/case_logs/"""
+    return os.path.join(_project_dir(project_id), "case_logs")
+
+
+def project_logs_dir(project_id: str) -> str:
+    """项目会话内执行的原始用例日志目录：runtime/creator_projects/<id>/logs/"""
+    return os.path.join(_project_dir(project_id), "logs")
+
+
+def ensure_project_dirs(project_id: str) -> None:
+    """确保项目目录及项目内通用子目录存在（不创建 test_cases / test_runs）。"""
+    for d in (
+        _project_dir(project_id),
+        output_dir(project_id),
+        swe1_sources_dir(project_id),
+        swe3_dir(project_id),
+        case_images_dir(project_id),
+        case_logs_dir(project_id),
+        project_logs_dir(project_id),
+    ):
+        os.makedirs(d, exist_ok=True)
+
+
 def _ensure_test_dirs(project_id: str) -> None:
+    ensure_project_dirs(project_id)
     os.makedirs(test_cases_dir(project_id), exist_ok=True)
     os.makedirs(test_runs_dir(project_id), exist_ok=True)
 
@@ -166,6 +233,8 @@ def create_project(name: str, project_type: str = "aspice",
     os.makedirs(_project_dir(project_id), exist_ok=True)
     if project_type in ("test", "unified"):
         _ensure_test_dirs(project_id)
+    else:
+        ensure_project_dirs(project_id)
     _save(project)
     return project
 
@@ -190,7 +259,7 @@ def delete_project(project_id: str) -> bool:
 def get_download_path(project_id: str, filename: str) -> Optional[str]:
     """返回可下载文件的绝对路径。仅允许 output/ 目录下的文件。"""
     safe_name = os.path.basename(filename)
-    path = os.path.join(_output_dir(project_id), safe_name)
+    path = os.path.join(output_dir(project_id), safe_name)
     if os.path.isfile(path):
         return os.path.abspath(path)
     return None

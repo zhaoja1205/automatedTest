@@ -117,12 +117,13 @@ ws://host:port/ws?session_id=<32位hex>
 | `/api/cases/update` | POST | 更新单条用例字段（status / test_steps / expected_result / result_text / log_text / manual_evidence） |
 | `/api/cases/preview-commands` | POST | 预览用例将要下发的命令序列 |
 | `/api/cases/remark` | GET | 获取单条用例的备注信息（AI 判定 + 执行日志） |
-| `/api/cases/images` | GET | 列出某条用例已下载的 PNG 图片 |
-| `/api/cases/images/availability` | POST | 批量查询用例图片可用性 |
+| `/api/cases/images` | GET | 列出某条用例已下载的 PNG 图片（支持 `project_id`，优先项目 `case_images/`，找不到回退旧全局目录） |
+| `/api/cases/images/availability` | POST | 批量查询用例图片可用性（同上按项目目录 → 旧全局目录回退） |
 | `/api/cases/images/<case_id>/<filename>` | GET | 获取单张 PNG 图片（blob） |
-| `/api/cases/logs/availability` | GET | 查询当前前端 + 测试用例在后端是否有可下载的日志 |
-| `/api/cases/logs/<case_id>/download` | GET | 将某条用例在后端保存的日志（含各次执行与终端日志）打包为 zip 下载 |
-| `/api/cases/logs/download-all` | GET | 一键下载当前前端 + 测试用例（或 `scope=client` 当前前端 IP）下的全部日志 zip（含过程日志） |
+| `/api/cases/logs/availability` | GET | 查询当前前端 + 测试用例在后端是否有可下载的日志（支持 `project_id`，项目目录无数据时回退旧全局目录） |
+| `/api/cases/logs/<case_id>/download` | GET | 将某条用例在后端保存的日志（含各次执行与终端日志）打包为 zip 下载（支持 `project_id`） |
+| `/api/cases/logs/download-all` | GET | 一键下载当前前端 + 测试用例（或 `scope=client` 当前前端 IP）下的全部日志 zip（含过程日志）；`project_id` 时优先项目目录，无文件回退旧全局目录 |
+| `/api/logs/execution` / `/api/logs/execution/content` | GET | 列出 / 读取执行过程日志（`project_id` 时聚合项目 `case_logs/`、旧全局归档目录与 `logs/execution/`） |
 | `/api/ssh/config` | GET/POST | 读写 SSH 连接配置 |
 | `/api/ssh/status` | GET | 获取 SSH 连接状态 |
 | `/api/ssh/test` | POST | 测试 SSH 连接 |
@@ -328,7 +329,7 @@ ws://host:port/ws?session_id=<32位hex>
 | `nito_override_enabled` | bool | `False` | NITO 覆盖开关 |
 | `image_storage_path` | str | `""` | 图片存储路径 |
 | `image_storage_enabled` | bool | `False` | 图片存储开关 |
-| `image_download_enabled` | bool | `False` | 图片下载开关（图片存后端 `runtime/case_images/<前端IP>/<测试用例名>/<Sheet>/<case_id>/`，无需配置路径） |
+| `image_download_enabled` | bool | `False` | 图片下载开关（绑定项目时图片存 `<项目目录>/case_images/<前端IP>/<测试用例名>/<Sheet>/<case_id>/`，未绑定项目 / 旧数据存全局 `runtime/case_images/...`，无需配置路径） |
 | `log_remark_mode` | str | `"image"` | 备注列日志呈现方式：`image` / `text` |
 | `log_image_render_width` | int | `400` | 图片渲染分辨率宽度 |
 | `log_image_display_width` | int | `320` | 图片在 Excel 中的显示宽度 |
@@ -338,7 +339,7 @@ ws://host:port/ws?session_id=<32位hex>
 | `log_text_box_width` | int | `360` | 文字版日志文本框宽度（px）；日志全文放入「备注」单元格文本框，字号按宽度与行数自适应，超出框体范围的部分由 `vertOverflow="clip"` 隐藏（拖动放大文本框即可查看） |
 | `log_remark_max_lines` | int | `0` | 「备注」列日志最多显示的行数，超出时从后往前截取（只保留最近输出，开头标注省略行数）；多终端按终端均分预算。`0` 表示不限制。作用于日志图片与日志文本框，不影响执行日志文件本身 |
 | `case_log_max_kb` | int | `2048` | 用例执行日志上限（KB），超出时从末尾截取；`0` 表示不限制。只约束 `logs/` 下的内部日志，不影响归档文件 |
-| `log_archive_enabled` | bool | `False` | 是否把每条用例的**完整**日志另存到后端日志目录（目录由后端按前端 IP + 测试用例名称自动创建，无需配置路径）；开启后每次执行的过程日志也写入 `<日志基目录>/执行日志/`（未开启时回退 `logs/execution/`），归档结构为 `runtime/case_logs/<前端IP>/<测试用例名>/<Sheet>/<用例编号>/<执行时间 YYYYMMDD_HHMMSS>/` |
+| `log_archive_enabled` | bool | `False` | 是否把每条用例的**完整**日志另存到后端日志目录（目录由后端按前端 IP + 测试用例名称自动创建，无需配置路径）；绑定项目时日志基目录为 `<项目目录>/case_logs/`，未绑定项目为全局 `runtime/case_logs/`；项目会话的过程日志始终写入项目 `<case_logs>/<前端IP>/<测试用例名>/执行日志/`，未绑定项目时开启归档写 `<日志基目录>/执行日志/`（未开启回退 `logs/execution/`）；归档结构为 `<日志根>/<前端IP>/<测试用例名>/<Sheet>/<用例编号>/<执行时间 YYYYMMDD_HHMMSS>/` |
 | `reset_enabled` | bool | `False` | 执行复位：每执行完一条用例后按 `reset_steps` 执行一次复位 |
 | `reset_steps` | str | `""` | 复位步骤文本，写法和解析规则与用例「测试步骤」相同 |
 | `syslog_capture_enabled` | bool | `False` | 板端系统日志采集开关 |
@@ -509,7 +510,17 @@ AI 配置方案管理（多套配置快照）：
 | 文件 | 说明 |
 |---|---|
 | `project.json` | 项目完整数据（meta/aspice/cases 等） |
-| `output/` | 导出文件目录 |
+| `output/` | 导出文件目录（文档 / 报告等导出产物） |
+| `swe1_sources/` | SWE.1 需求源文件 |
+| `swe3/` | SWE.3 工程代码 / 扫描缓存（`engineering_store.swe3_dir()` 统一由 `creator_store` 派生） |
+| `test_cases/` | 测试项目用例数据（仅 test / unified 项目） |
+| `test_runs/` | 测试项目执行记录（仅 test / unified 项目）：`history.db` 存该项目执行历史与报告；`<run_id>/<结果 Excel>` 留存结果 Excel |
+| `case_images/` | 项目内用例图片根目录（`<前端IP>/<测试用例名>/<Sheet>/<case_id>/`） |
+| `case_logs/` | 项目内用例归档日志与执行过程日志根目录 |
+| `logs/` | 项目会话内执行器写入的原始用例日志（`<session_id>/`） |
+
+公共辅助函数：`project_exists()`、`project_dir()`、`output_dir()`、`swe1_sources_dir()`、`swe3_dir()`、`test_cases_dir()`、`test_runs_dir()`、`history_db_path()`、`case_images_dir()`、`case_logs_dir()`、`project_logs_dir()`、`ensure_project_dirs()`。
+创建项目时会自动创建上述通用子目录（test / unified 项目额外创建 `test_cases/` 与 `test_runs/`）；路由层不再硬编码 `runtime/creator_projects/...` 路径，统一调用这些函数。
 
 #### 1.3.10 `classdiag_store.py` / `seqdiag_store.py` — 代码分析项目存储
 
@@ -523,6 +534,13 @@ AI 配置方案管理（多套配置快照）：
 #### 1.3.11 `history_store.py` — 执行历史存储
 
 管理测试执行历史记录的持久化与查询。
+
+- `HistoryStore(db_path)`：单库 SQLite 存储（WAL，`foreign_keys=ON`），保持原有直接构造用法
+- `ProjectHistoryRouter(legacy_db_path=None)`：按项目路由的执行历史 / 报告存储（`get_history_store()` 默认返回该实例）
+  - 写：`save_run(run_data, case_results)` 按 `project_id` 写入对应项目的 `test_runs/history.db`，无项目归属写旧全局 `runtime/history.db`
+  - 报告：`save_report(report_data)` 有 `run_id` 时落到该 run 所在库（满足外键）；无 `run_id` 的合并 / 摘要报告按 `project_id` 落到项目库（否则全局库）
+  - 读 / 改 / 删：`list_runs`、`list_reports` 聚合项目库 + 旧全局库并支持 `project_id` 过滤与分页；`get_run`、`get_run_results`、`delete_run`、`get_report`、`delete_report` 按 ID 自动定位所在库；`delete_runs_batch`、`compare_runs`、`backfill_durations_from_execution_logs` 跨库处理
+  - 兼容：旧全局库中无项目归属的历史 / 报告（以及旧数据中带 `project_id` 的记录）仍可读取；读取时不会创建空的项目库
 
 #### 1.3.12 ASPICE 核心模块
 
@@ -628,7 +646,7 @@ AI 配置方案管理（多套配置快照）：
 | `file_cleanup.py` | 过期文件清理 |
 | `frame_sync_checker.py` | 帧同步检查器 |
 | `id_chain.py` | ID 链管理 |
-| `log_store.py` | 后端日志目录约定（`runtime/case_logs/<前端 IP>/<测试用例名>/<Sheet>/<用例编号>/<执行时间>/`，支持 `CASE_LOG_STORAGE_ROOT` 覆盖根目录；`allowed_log_roots()` 供接口安全校验） |
+| `log_store.py` | 后端日志目录约定（绑定项目时根目录为 `<项目目录>/case_logs/`，否则 `runtime/case_logs/`，支持 `CASE_LOG_STORAGE_ROOT` 覆盖旧全局根目录；`<前端 IP>/<测试用例名>/<Sheet>/<用例编号>/<执行时间>/`；`allowed_log_roots()` 纳入各项目 `case_logs/` 与 `logs/` 供接口安全校验） |
 | `log_archive.py` | 测试日志归档（按 `<日志基目录>/<Sheet>/<用例编号>/<执行时间 YYYYMMDD_HHMMSS>/` 另存完整日志与多终端日志，`<日志基目录>` = 日志根目录 / 前端 IP / 测试用例名） |
 | `log_image.py` | 日志图片处理 |
 | `excel_textbox.py` | 备注列日志文本框（DrawingML 注入与回读；`clip` 裁剪溢出文本） |
@@ -1092,7 +1110,7 @@ test_runner_web/
 │       ├── <用例>_<时间>.log               # 聚合日志（按 case_log_max_kb 截断）
 │       ├── <用例>_<时间>.<终端>.term.log    # 按终端落盘的板端原始日志
 │       └── <用例>_<时间>.terminals.json     # 终端清单（终端标签 → 日志文件）
-├── runtime/case_logs/          # 后端日志归档（工作区开启「日志归档」时写入，按前端 IP + 测试用例名自动分目录）
+├── runtime/case_logs/          # 旧全局日志归档（未绑定项目 / legacy 兼容，读取时回退）
 │   └── <前端IP>/
 │       └── <测试用例名>/
 │           ├── <Sheet>/        # 来源工作表
@@ -1111,10 +1129,19 @@ test_runner_web/
 │   ├── ai_config.json         # 全局 AI 配置
 │   ├── ai_profiles.json       # AI 配置方案
 │   ├── cleanup_config.json    # 文件清理配置
-│   ├── creator_projects/      # 用例创建/ASPICE 项目
+│   ├── history.db             # 旧全局执行历史 / 报告（legacy 兼容，仅无项目归属数据）
+│   ├── case_images/           # 旧全局用例图片（legacy 兼容，读取时回退）
+│   ├── creator_projects/      # 项目目录（每个项目一个独立文件夹，存单项目全部信息）
 │   │   └── <project_id>/
 │   │       ├── project.json
-│   │       └── output/
+│   │       ├── output/        # 导出产物
+│   │       ├── swe1_sources/  # SWE.1 需求源文件
+│   │       ├── swe3/          # SWE.3 工程代码 / 扫描缓存
+│   │       ├── test_cases/    # 测试项目用例（test / unified）
+│   │       ├── test_runs/     # 执行历史 history.db + <run_id>/<结果 Excel>（test / unified）
+│   │       ├── case_images/   # 项目用例图片
+│   │       ├── case_logs/     # 项目用例归档日志 / 过程日志
+│   │       └── logs/          # 项目会话原始用例日志（<session_id>/）
 │   ├── classdiag_projects/    # 类图分析项目
 │   │   └── <project_id>/
 │   ├── seqdiag_projects/      # 时序图项目
@@ -1136,8 +1163,11 @@ test_runner_web/
 | 代码分析项目 | JSON 文件 | 持久化 |
 | 列映射模板 | JSON 文件 | 跨项目持久化 |
 | 上传文件 | 文件系统 | 按配置自动清理 |
-| 执行日志 | 文件系统 | 按配置自动清理 |
-| 归档日志 | 文件系统（工作区配置目录） | 由用户自行维护，系统不自动清理 |
+| 执行日志 | 文件系统（绑定项目时写 `<项目目录>/logs/<session_id>/`） | 按配置自动清理 |
+| 归档日志 | 文件系统（绑定项目时写 `<项目目录>/case_logs/`，否则全局 `runtime/case_logs/`） | 随项目删除；由用户自行维护，系统不自动清理 |
+| 用例图片 | 文件系统（绑定项目时写 `<项目目录>/case_images/`，否则旧全局 `runtime/case_images/`） | 随项目删除 |
+| 执行历史 / 报告 | SQLite（绑定项目时 `<项目目录>/test_runs/history.db`，无项目归属写旧全局 `runtime/history.db`） | 随项目删除；旧全局库保留兼容 |
+| 结果 Excel | 文件系统（`<项目目录>/test_runs/<run_id>/<filename>`） | 随项目删除 |
 
 ### 4.3 前端持久化
 

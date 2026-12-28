@@ -198,7 +198,20 @@ test_runner_web/
 │   ├── uploads/  logs/  output/
 │   └── runtime/                     # 运行时数据（gitignored）
 │       ├── profiles/                # 平台配置（defaults / boards / projects / _drafts）
-│       ├── creator_projects/        # ASPICE 项目持久化目录
+│       ├── creator_projects/        # 项目持久化目录（每个项目一个独立文件夹，存单项目全部信息）
+│       │   └── <project_id>/
+│       │       ├── project.json                 # 项目元数据 / 阶段数据
+│       │       ├── output/                      # 导出文档与产物
+│       │       ├── swe1_sources/                # SWE.1 需求源文件
+│       │       ├── swe3/                        # SWE.3 工程代码 / 扫描缓存
+│       │       ├── test_cases/                  # 测试项目用例数据
+│       │       ├── test_runs/                   # history.db + <run_id>/<结果 Excel>（执行历史 / 报告）
+│       │       ├── case_images/                 # 项目内用例图片（<前端IP>/<测试用例>/<Sheet>/<case_id>/）
+│       │       ├── case_logs/                   # 项目内归档日志与过程日志
+│       │       └── logs/                        # 项目会话原始用例日志（<session_id>/）
+│       ├── history.db               # 旧全局执行历史（legacy 兼容，仅保留无项目归属数据）
+│       ├── case_images/             # 旧全局用例图片（legacy 兼容，读取时回退）
+│       ├── case_logs/               # 旧全局用例日志（legacy 兼容，读取时回退）
 │       ├── classdiag_projects/      # 类图项目持久化
 │       ├── seqdiag_projects/        # 时序图项目持久化
 │       └── swe1_mapping_templates/  # SWE.1 列映射模板跨项目存盘
@@ -1060,14 +1073,15 @@ sequenceDiagram
 
 - SSH 配置：前端填写后通过 REST 发给后端，按 session 持久化到 `config_store.py`（JSON 文件）
 - 工作区配置：前端填写后通过 REST 发给后端，按 session 持久化
-- ASPICE / 用例创建项目数据：持久化到 `runtime/creator_projects/<id>/project.json`
+- ASPICE / 用例创建项目数据：持久化到 `runtime/creator_projects/<id>/`（每个项目独立文件夹；`project.json` 存项目本体，`output/`、`swe1_sources/`、`swe3/`、`test_cases/`、`test_runs/`、`case_images/`、`case_logs/`、`logs/` 存该项目全部分析与执行数据；旧全局 `runtime/history.db`、`runtime/case_images`、`runtime/case_logs` 仅作 legacy 兼容读取）
 - 代码分析项目数据：持久化到 `runtime/classdiag_projects/` 和 `runtime/seqdiag_projects/`
 - SWE.1 列映射模板：持久化到 `runtime/swe1_mapping_templates/`
 
 ### 9.2 动态执行数据
 
 - 测试用例：由 Excel 解析而来，存储在 per-session 的 `SessionStore` 中
-- 执行日志：执行期间写入 `logs/` 文件，并通过 per-session WebSocket 推送到前端
+- 执行日志：执行期间写入 `logs/` 文件（绑定项目时写入 `<项目目录>/logs/<session_id>/`，归档 / 过程日志与图片同样落入项目目录），并通过 per-session WebSocket 推送到前端
+- 执行历史 / 报告：绑定项目时写入 `<项目目录>/test_runs/history.db`，结果 Excel 留存到 `<项目目录>/test_runs/<run_id>/`；无项目归属的历史仍写全局 `runtime/history.db`
 - 执行进度：由执行器逐条推送
 - 执行结果：保存在 session 状态中，并最终写回 Excel
 

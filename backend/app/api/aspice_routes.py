@@ -524,7 +524,7 @@ async def upload_swe1_source(
         raise HTTPException(status_code=400, detail="文件过大（> 50MB）")
 
     # 存到项目目录
-    base = _Path(__file__).resolve().parents[2] / "runtime" / "creator_projects" / project_id / "swe1_sources"
+    base = _Path(creator_store.swe1_sources_dir(project_id))
     base.mkdir(parents=True, exist_ok=True)
 
     file_id = _uuid.uuid4().hex
@@ -596,7 +596,7 @@ async def delete_swe1_source(project_id: str, file_id: str):
         raise HTTPException(status_code=404, detail="源文件不存在")
 
     # 删物理文件
-    base = _Path(__file__).resolve().parents[2] / "runtime" / "creator_projects" / project_id / "swe1_sources"
+    base = _Path(creator_store.swe1_sources_dir(project_id))
     for p in base.glob(f"{file_id}.*"):
         try:
             p.unlink()
@@ -628,7 +628,7 @@ async def ingest_preview(project_id: str, body: IngestPreviewBody):
         raise HTTPException(status_code=404, detail="项目不存在")
 
     # 找文件
-    base = _Path(__file__).resolve().parents[2] / "runtime" / "creator_projects" / project_id / "swe1_sources"
+    base = _Path(creator_store.swe1_sources_dir(project_id))
     files = list(base.glob(f"{body.file_id}.*"))
     if not files:
         raise HTTPException(status_code=404, detail="源文件丢失")
@@ -703,7 +703,7 @@ async def ingest_confirm(project_id: str, body: IngestConfirmBody):
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
 
-    base = _Path(__file__).resolve().parents[2] / "runtime" / "creator_projects" / project_id / "swe1_sources"
+    base = _Path(creator_store.swe1_sources_dir(project_id))
     files = list(base.glob(f"{body.file_id}.*"))
     if not files:
         raise HTTPException(status_code=404, detail="源文件丢失")
@@ -1236,7 +1236,7 @@ async def import_swe2(project_id: str, file: UploadFile = File(...)):
     if not lower_name.endswith((".xlsx", ".xls", ".docx")):
         raise HTTPException(status_code=400, detail="SWE.2 回灌支持 .xlsx/.xls 映射表或 .docx 架构设计书")
 
-    out_dir = os.path.join("runtime", "creator_projects", project_id, "output")
+    out_dir = creator_store.output_dir(project_id)
     os.makedirs(out_dir, exist_ok=True)
     import_path = os.path.join(out_dir, f"导入SWE2_{safe_name}")
     content = await file.read()
@@ -1329,7 +1329,7 @@ async def export_swe1(project_id: str):
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    out_dir = os.path.join("runtime", "creator_projects", project_id, "output")
+    out_dir = creator_store.output_dir(project_id)
     os.makedirs(out_dir, exist_ok=True)
 
     code = (project.get("aspice") or {}).get("project_code", "") or project.get("name", "")
@@ -1368,7 +1368,7 @@ async def validate_swe1(project_id: str):
     skill_json = aspice_adapter.to_skill_project(project)
 
     # 可选：对已导出的 xlsx/docx 做往返校验（V14/V15）
-    out_dir = os.path.join("runtime", "creator_projects", project_id, "output")
+    out_dir = creator_store.output_dir(project_id)
     code = (project.get("aspice") or {}).get("project_code", "") or project.get("name", "")
     safe_code = code.replace("/", "_").replace("\\", "_")
     excel_path = os.path.join(out_dir, f"{safe_code}_需求详细表.xlsx")
@@ -1392,7 +1392,7 @@ async def export_swe2(project_id: str):
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    out_dir = os.path.join("runtime", "creator_projects", project_id, "output")
+    out_dir = creator_store.output_dir(project_id)
     os.makedirs(out_dir, exist_ok=True)
 
     code = (project.get("aspice") or {}).get("project_code", "") or project.get("name", "")
@@ -1486,7 +1486,7 @@ async def export_swe3(project_id: str, auto_augment: bool = True):
     project = creator_store.get_project(project_id)
     if not project:
         raise HTTPException(status_code=404, detail="项目不存在")
-    out_dir = os.path.join("runtime", "creator_projects", project_id, "output")
+    out_dir = creator_store.output_dir(project_id)
     os.makedirs(out_dir, exist_ok=True)
 
     # 导出前预热 AI：对所有关注函数，若 ai_intro / ai_flowchart 空则调 AI 补齐

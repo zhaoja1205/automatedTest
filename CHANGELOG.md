@@ -7,6 +7,21 @@
 
 ---
 
+## [未发布] — 2026-12-28 — 后端为每个项目建立独立文件夹，集中存储单项目全部数据
+
+### 变更 — 项目执行历史 / 报告 / 图片 / 日志 / 结果 Excel / 工程数据统一落项目目录，旧全局数据只读兼容
+
+- **`backend/app/core/creator_store.py`** — 新增项目内路径辅助函数：`project_exists()`、`project_dir()`、`output_dir()`、`swe1_sources_dir()`、`swe3_dir()`、`test_cases_dir()`、`test_runs_dir()`、`history_db_path()`（`test_runs/history.db`）、`case_images_dir()`、`case_logs_dir()`、`project_logs_dir()`、`ensure_project_dirs()`；`create_project()` 创建项目目录时自动建立 `output/`、`swe1_sources/`、`swe3/`、`case_images/`、`case_logs/`、`logs/`（test / unified 另建 `test_cases/`、`test_runs/`）；修复旧的 `_output_dir` 引用
+- **`backend/app/core/history_store.py`** — 新增 `ProjectHistoryRouter` 并按 `get_history_store()` 默认启用：`save_run` 按 `project_id` 写入 `<项目目录>/test_runs/history.db`（无项目归属仍写旧全局 `runtime/history.db`）；报告随对应 run 落同一库，无 `run_id` 的合并 / 摘要报告按 `project_id` 落项目库；`list_runs` / `list_reports` 跨项目库与旧全局库聚合、过滤、分页；按 run_id / report_id 自动定位库并支持删除、批量删除、对比、耗时回填；`HistoryStore` 单库行为与旧全局数据读取保持兼容
+- **`backend/app/core/image_store.py` / `log_store.py`** — `image_storage_root(project_id)`、`log_storage_root(project_id)` 按项目返回 `<项目目录>/case_images`、`<项目目录>/case_logs`（未绑定项目 / 旧数据沿用全局 `runtime/case_images`、`runtime/case_logs`）；日志 `allowed_log_roots()` 纳入各项目 `case_logs/` 与 `logs/`
+- **`backend/app/core/engineering_store.py` / `backend/app/api/aspice_routes.py`** — SWE.3 工程目录、SWE.1 源文件目录、项目导出目录统一走 `creator_store` 项目路径 helper，移除路由内 `runtime/creator_projects/...` 硬编码
+- **`backend/app/api/routes.py`** — 图片 / 日志 / 执行日志相关端点新增 `project_id` 查询参数并优先解析项目目录，项目目录找不到时回退旧全局目录（`download-all` 的 `scope=client` 同样优先项目内目录）；项目会话执行器的原始用例日志写 `<项目目录>/logs/<session_id>/`，归档日志与过程日志写项目 `case_logs/`；`_save_run_to_history` 写项目库并把结果 Excel 复制留存到 `<项目目录>/test_runs/<run_id>/` 并更新 `excel_path`；各报告生成入口写入 `project_id` 以便归属项目库
+- **`frontend/src/api/axios.ts` / `useCaseImageAvailability.ts` / `CaseImagesModal.tsx` / `CaseDetailPage.tsx` / `Dashboard.tsx` / `RunDetailPage.tsx` / `LogViewer.tsx`** — 图片 / 日志 / 过程日志接口统一透传当前 `project_id`，读取优先项目目录
+- **`docs/ARCHITECTURE.md` / `docs/DETAILED_DESIGN.md`** — 更新运行时目录结构与存储设计：说明每个项目一个文件夹的子目录布局、执行历史路由、旧全局数据兼容策略
+- **`backend/tests/test_project_storage.py`（新增）/ `test_swe3_common_defs_api.py`** — 新增项目目录创建、项目历史路由与 legacy 兼容、报告归属、图片 / 日志项目目录与回退、会话路径 helper、执行记录写项目库并留存结果 Excel 等测试；适配 SWE.3 目录统一由 `creator_store` 派生
+
+---
+
 ## [未发布] — 2026-12-28 — 项目页侧边栏标题改为项目名称，点击进入项目列表切换 / 新建项目
 
 ### 变更 — 项目模块侧栏标题显示当前项目名称，并可直接进入项目列表；恢复当前项目六阶段入口

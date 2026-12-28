@@ -349,6 +349,7 @@ export default function CaseDetailPage() {
       : [],
     '',
     sourceFileName || '',
+    store.projectId || '',
   )
 
   const updateField = useCallback((patch: Partial<TestCase>) => {
@@ -743,6 +744,7 @@ export default function CaseDetailPage() {
         testCase.source_sheet || '',
         sourceFileName || '',
         testCase.log_file || '',
+        store.projectId || '',
       )
       const url = URL.createObjectURL(res.data)
       const link = document.createElement('a')
@@ -1047,6 +1049,7 @@ export default function CaseDetailPage() {
         caseId={testCase.case_id}
         sourceSheet={testCase.source_sheet || ''}
         workbook={sourceFileName || ''}
+        projectId={store.projectId || ''}
         onClose={() => setImageModalOpen(false)}
       />
     </div>

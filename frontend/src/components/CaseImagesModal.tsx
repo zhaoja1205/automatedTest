@@ -18,6 +18,8 @@ interface Props {
   sourceSheet?: string
   /** 测试用例文件名：后端按「前端 IP + 测试用例名」定位图片目录；空则取当前会话上传文件 */
   workbook?: string
+  /** 项目 ID：后端按项目目录定位图片；空则取当前会话绑定项目 */
+  projectId?: string
   open: boolean
   onClose: () => void
 }
@@ -29,7 +31,14 @@ interface LoadedImage {
   url: string
 }
 
-export default function CaseImagesModal({ caseId, sourceSheet = '', workbook = '', open, onClose }: Props) {
+export default function CaseImagesModal({
+  caseId,
+  sourceSheet = '',
+  workbook = '',
+  projectId = '',
+  open,
+  onClose,
+}: Props) {
   const [loading, setLoading] = useState(false)
   const [downloading, setDownloading] = useState(false)
   const [images, setImages] = useState<LoadedImage[]>([])
@@ -46,7 +55,7 @@ export default function CaseImagesModal({ caseId, sourceSheet = '', workbook = '
 
     void (async () => {
       try {
-        const res = await getCaseImages(caseId, sourceSheet, workbook)
+        const res = await getCaseImages(caseId, sourceSheet, workbook, projectId)
         const list = res.data.images || []
         if (list.length === 0) {
           if (!cancelled) setNote(res.data.message || '未找到生成的 PNG 图片')
@@ -54,7 +63,9 @@ export default function CaseImagesModal({ caseId, sourceSheet = '', workbook = '
         }
         const loaded = await Promise.all(
           list.map(async (item) => {
-            const blobRes = await getCaseImageBlob(caseId, item.name, sourceSheet, workbook)
+            const blobRes = await getCaseImageBlob(
+              caseId, item.name, sourceSheet, workbook, projectId,
+            )
             const url = URL.createObjectURL(blobRes.data)
             objectUrls.push(url)
             return { name: item.name, sourceName: item.source_name || '', url }
@@ -77,13 +88,13 @@ export default function CaseImagesModal({ caseId, sourceSheet = '', workbook = '
       cancelled = true
       objectUrls.forEach((url) => URL.revokeObjectURL(url))
     }
-  }, [open, caseId, sourceSheet, workbook])
+  }, [open, caseId, sourceSheet, workbook, projectId])
 
   const handleDownloadAll = async () => {
     if (!caseId || downloading) return
     setDownloading(true)
     try {
-      const res = await downloadCaseImagesZip(caseId, sourceSheet, workbook)
+      const res = await downloadCaseImagesZip(caseId, sourceSheet, workbook, projectId)
       const url = URL.createObjectURL(res.data)
       const link = document.createElement('a')
       link.href = url

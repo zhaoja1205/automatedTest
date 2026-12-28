@@ -10,12 +10,14 @@ import { getCaseImageAvailability, type CaseImageAvailabilityItem } from '../api
  * @param cases 需要查询的用例（调用方通常只传预期含 yuv 的用例）
  * @param refreshKey 变化时重新查询（例如执行状态更新、切换运行记录）
  * @param workbook 测试用例文件名（执行记录详情页传执行记录里的文件名；空则取当前会话上传文件）
+ * @param projectId 项目 ID（执行记录详情页传执行记录的项目 ID；空则取当前会话绑定项目）
  * @returns case_key -> 是否存在 PNG
  */
 export function useCaseImageAvailability(
   cases: CaseImageAvailabilityItem[],
   refreshKey = '',
   workbook = '',
+  projectId = '',
 ) {
   const [available, setAvailable] = useState<Record<string, boolean>>({})
 
@@ -41,7 +43,7 @@ export function useCaseImageAvailability(
         case_id: c.case_id,
         source_sheet: c.source_sheet || '',
       }))
-    void getCaseImageAvailability(payload, workbook)
+    void getCaseImageAvailability(payload, workbook, projectId)
       .then((res) => {
         if (!cancelled) setAvailable(res.data.cases || {})
       })
@@ -51,7 +53,7 @@ export function useCaseImageAvailability(
     return () => {
       cancelled = true
     }
-  }, [idsKey, refreshKey, workbook])
+  }, [idsKey, refreshKey, workbook, projectId])
 
   return available
 }

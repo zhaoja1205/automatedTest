@@ -974,7 +974,11 @@ export default function Dashboard({
     if (downloadingAllImages) return
     setDownloadingAllImages(true)
     try {
-      const res = await downloadAllCaseImagesZip(useStore.getState().sourceFileName || '')
+      const res = await downloadAllCaseImagesZip(
+        useStore.getState().sourceFileName || '',
+        '',
+        useStore.getState().projectId || '',
+      )
       const url = URL.createObjectURL(res.data)
       const a = document.createElement('a')
       a.href = url
@@ -997,7 +1001,11 @@ export default function Dashboard({
     if (downloadingAllLogs) return
     setDownloadingAllLogs(true)
     try {
-      const res = await downloadAllCaseLogsZip(useStore.getState().sourceFileName || '')
+      const res = await downloadAllCaseLogsZip(
+        useStore.getState().sourceFileName || '',
+        '',
+        useStore.getState().projectId || '',
+      )
       const url = URL.createObjectURL(res.data)
       const a = document.createElement('a')
       a.href = url
@@ -1390,6 +1398,7 @@ export default function Dashboard({
       })),
     pageCases.map((c) => `${c.case_key}:${c.status}`).join('|'),
     store.sourceFileName || '',
+    store.projectId || '',
   )
 
   const handleSelectPage = async (selected: boolean) => {
@@ -2843,6 +2852,7 @@ export default function Dashboard({
         caseId={imageModalCase?.case_id || null}
         sourceSheet={imageModalCase?.source_sheet || ''}
         workbook={store.sourceFileName || ''}
+        projectId={store.projectId || ''}
         onClose={() => setImageModalCase(null)}
       />
 

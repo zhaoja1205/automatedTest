@@ -986,11 +986,21 @@ def _session_workbook_name(session, workbook: str = "") -> str:
     return "未命名用例"
 
 
-def _session_log_base(session, request=None, workbook: str = "") -> str:
-    """当前请求对应的日志基目录：后端日志根目录 / 前端 IP / 测试用例名称。
+def _session_project_id(session, project_id: str = "") -> str:
+    """本次请求归属的项目 ID：显式参数优先，否则取 session 绑定的项目。"""
+    explicit = str(project_id or "").strip() if isinstance(project_id, str) else ""
+    if explicit:
+        return explicit
+    return str(getattr(session, "project_id", "") or "").strip()
 
-    与图片下载目录同一套逻辑，不再读取前端配置的本地路径；前端 IP 由中间件
-    写入 ``session.client_ip``，直接调用接口时从 request 头 / client 兜底解析。
+
+def _session_log_base(session, request=None, workbook: str = "",
+                      project_id: str = "", use_project: bool = True) -> str:
+    """当前请求对应的日志基目录。
+
+    绑定项目时为 ``<项目目录>/case_logs/<前端 IP>/<测试用例名称>``；
+    未绑定项目 / 旧数据为全局 ``runtime/case_logs/<前端 IP>/<测试用例名称>``。
+    前端 IP 由中间件写入 ``session.client_ip``，直接调用接口时从 request 头 / client 兜底解析。
     """
     from app.core.image_store import resolve_client_ip
     from app.core.log_store import log_base_dir
@@ -1003,25 +1013,101 @@ def _session_log_base(session, request=None, workbook: str = "") -> str:
             session.client_ip = client_ip
         except Exception:
             pass
-    return log_base_dir(client_ip, _session_workbook_name(session, workbook))
+    pid = _session_project_id(session, project_id) if use_project else ""
+    return log_base_dir(client_ip, _session_workbook_name(session, workbook), project_id=pid)
+
+
+def _session_execution_log_roots(
+    session, request=None, workbook: str = "", project_id: str = ""
+) -> list[str]:
+    """执行过程日志的读取目录：项目目录 / 旧全局归档目录 / 历史 ``logs/execution``。"""
+    from app.core.execution_log import EXECUTION_LOG_DIR, archive_execution_log_dir
+    from app.core.log_store import execution_log_dir
+
+    roots: list[str] = []
+    pid = _session_project_id(session, project_id)
+    log_base = _session_log_base(session, request, workbook, project_id)
+    if pid:
+        project_dir = execution_log_dir(log_base)
+        if project_dir:
+            roots.append(project_dir)
+        legacy_archive = execution_log_dir(
+            _session_log_base(session, request, workbook, use_project=False)
+        )
+        if legacy_archive:
+            roots.append(legacy_archive)
+    else:
+        archive_dir = archive_execution_log_dir(
+            getattr(session, "workspace", None), log_base
+        )
+        if archive_dir:
+            roots.append(archive_dir)
+    roots.append(EXECUTION_LOG_DIR)
+    unique: list[str] = []
+    seen: set[str] = set()
+    for root in roots:
+        key = os.path.abspath(root)
+        if key not in seen:
+            seen.add(key)
+            unique.append(root)
+    return unique
+
+
+def _session_execution_log_write_root(session, log_base: str) -> str:
+    """本次执行过程日志的写入目录。
+
+    绑定项目时直接写入项目的 ``case_logs/<IP>/<用例名>/执行日志``（随项目保留）；
+    未绑定项目时沿用工作区归档开关语义（开启写归档目录，否则 ``logs/execution``）。
+    """
+    from app.core.execution_log import archive_execution_log_dir
+    from app.core.log_store import execution_log_dir
+
+    if _session_project_id(session):
+        target = execution_log_dir(log_base)
+        if target:
+            return target
+    return archive_execution_log_dir(getattr(session, "workspace", None), log_base)
+
+
+def _session_case_log_dir(session) -> str:
+    """执行器按用例落盘的原始日志目录：项目会话落项目目录，其它沿用 logs/<session>。"""
+    pid = _session_project_id(session)
+    if pid:
+        try:
+            from app.core import creator_store
+
+            if creator_store.project_exists(pid):
+                return os.path.join(
+                    creator_store.project_logs_dir(pid), session.session_id
+                )
+        except Exception:
+            pass
+    return f"logs/{session.session_id}"
 
 
 def _resolve_case_log_dir(
     session, request, case_id: str, source_sheet: str = "",
-    workbook: str = "",
+    workbook: str = "", project_id: str = "",
 ) -> tuple[str, str]:
-    """按当前请求解析出某条用例在后端服务器上的日志目录。"""
+    """按当前请求解析出某条用例在后端服务器上的日志目录（项目目录找不到时回退旧全局目录）。"""
     from app.core.log_store import resolve_case_log_dir
 
-    base = _session_log_base(session, request, workbook)
     case_id = (case_id or "").strip()
     if not case_id:
         return "", "none"
-    return resolve_case_log_dir(base, case_id, source_sheet)
+    base = _session_log_base(session, request, workbook, project_id)
+    result = resolve_case_log_dir(base, case_id, source_sheet)
+    if result[1] == "none" and _session_project_id(session, project_id):
+        legacy_base = _session_log_base(session, request, workbook, use_project=False)
+        legacy_result = resolve_case_log_dir(legacy_base, case_id, source_sheet)
+        if legacy_result[1] != "none":
+            return legacy_result
+    return result
 
 
 def _find_case_dir_by_log_file(
-    session, request, log_path: str = "", workbook: str = ""
+    session, request, log_path: str = "", workbook: str = "",
+    project_id: str = "",
 ) -> tuple[str, str]:
     """按用例日志路径（``.../<Sheet>/<case_id>/<时间>/<时间>.log``）反查所在目录。
 
@@ -1036,16 +1122,21 @@ def _find_case_dir_by_log_file(
     case_dir = os.path.dirname(parent)          # <Sheet>/<case_id> 或 <case_id>
     if not os.path.isdir(parent) or not os.path.isdir(case_dir):
         return "", "none"
-    # 只允许访问当前「前端 IP + 测试用例名称」日志基目录下的用例目录，
-    # 避免通过路径参数读到其它前端或其它测试用例的日志
-    try:
-        base_abs = os.path.abspath(_session_log_base(session, request, workbook))
-    except Exception:
-        base_abs = ""
+    # 只允许访问当前「前端 IP + 测试用例名称」日志基目录（项目目录 / 旧全局目录）下的用例目录，
+    # 避免通过路径参数读到其它前端、其它测试用例或其它项目的日志
+    bases: list[str] = []
+    if _session_project_id(session, project_id):
+        bases.append(_session_log_base(session, request, workbook, project_id))
+    bases.append(_session_log_base(session, request, workbook, use_project=False))
     case_abs = os.path.abspath(case_dir)
-    if not base_abs or not case_abs.startswith(base_abs + os.sep):
-        return "", "none"
-    return case_abs, "sheet"
+    for base in bases:
+        try:
+            base_abs = os.path.abspath(base)
+        except Exception:
+            continue
+        if base_abs and case_abs.startswith(base_abs + os.sep):
+            return case_abs, "sheet"
+    return "", "none"
 
 
 @router.get("/logs/terminals/live")
@@ -1130,6 +1221,7 @@ async def list_execution_logs_endpoint(
     request: Request,
     limit: int = Query(100, ge=1, le=500),
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """列出历史执行日志（非板端原始输出）。
 
@@ -1137,13 +1229,10 @@ async def list_execution_logs_endpoint(
     （日志基目录 = 日志根目录 / 前端 IP / 测试用例名称，与板端原始日志同一基目录），
     否则落在 ``logs/execution/``；两处都会列出，浏览器刷新或重连后仍可从该接口回看。
     """
-    from app.core.execution_log import execution_log_roots, list_execution_logs
+    from app.core.execution_log import list_execution_logs
 
     session = request.state.session
-    roots = execution_log_roots(
-        getattr(session, "workspace", None),
-        _session_log_base(session, request, workbook),
-    )
+    roots = _session_execution_log_roots(session, request, workbook, project_id)
     items = list_execution_logs(limit=limit, root_dirs=roots)
     return {"logs": items, "total": len(items)}
 
@@ -1154,19 +1243,13 @@ async def get_execution_log_content(
     path: str = "",
     run_id: str = "",
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """读取一次执行的执行日志全文（按 path 或 run_id 定位）。"""
-    from app.core.execution_log import (
-        execution_log_roots,
-        find_execution_log,
-        read_execution_log,
-    )
+    from app.core.execution_log import find_execution_log, read_execution_log
 
     session = request.state.session
-    roots = execution_log_roots(
-        getattr(session, "workspace", None),
-        _session_log_base(session, request, workbook),
-    )
+    roots = _session_execution_log_roots(session, request, workbook, project_id)
     log_path = (path or "").strip() or find_execution_log(run_id, root_dirs=roots)
     if not log_path:
         raise HTTPException(status_code=404, detail="未找到对应的执行日志")
@@ -1219,11 +1302,19 @@ def _logs_zip_response(files: list[tuple[str, str]], zip_name: str) -> Response:
 async def case_logs_availability(
     request: Request,
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """查询当前前端 + 测试用例下后端是否已保存日志（供前端决定是否展示下载入口）。"""
     session = request.state.session
-    base = os.path.abspath(_session_log_base(session, request, workbook))
+    pid = _session_project_id(session, project_id)
+    base = os.path.abspath(_session_log_base(session, request, workbook, project_id))
     available = os.path.isdir(base) and bool(_collect_log_files(base))
+    if not available and pid:
+        legacy_base = os.path.abspath(
+            _session_log_base(session, request, workbook, use_project=False)
+        )
+        if os.path.isdir(legacy_base) and _collect_log_files(legacy_base):
+            return {"available": True, "dir": legacy_base}
     return {"available": available, "dir": base}
 
 
@@ -1232,6 +1323,7 @@ async def download_all_case_logs(
     request: Request,
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
     scope: Annotated[str, Query(description="范围：留空=当前测试用例；client=当前前端 IP 下全部日志")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """一键下载：把当前前端在后端保存的所有日志打包为 zip。
 
@@ -1242,15 +1334,28 @@ async def download_all_case_logs(
     """
     session = request.state.session
     scope = (scope or "").strip().lower()
+    pid = _session_project_id(session, project_id)
     if scope == "client":
         from app.core.image_store import client_ip_dir_name, resolve_client_ip
         from app.core.log_store import log_storage_root
 
         ip = resolve_client_ip(request) or str(getattr(session, "client_ip", "") or "")
-        base_dir = os.path.join(log_storage_root(), client_ip_dir_name(ip))
+        candidates = []
+        if pid:
+            candidates.append(os.path.join(log_storage_root(pid), client_ip_dir_name(ip)))
+        candidates.append(os.path.join(log_storage_root(), client_ip_dir_name(ip)))
+        base_dir = candidates[0]
+        for candidate in candidates[1:]:
+            if not (os.path.isdir(base_dir) and _collect_log_files(base_dir)) \
+                    and os.path.isdir(candidate) and _collect_log_files(candidate):
+                base_dir = candidate
         zip_stem = f"{client_ip_dir_name(ip)}_all_logs"
     else:
-        base_dir = _session_log_base(session, request, workbook)
+        base_dir = _session_log_base(session, request, workbook, project_id)
+        if pid and not (os.path.isdir(base_dir) and _collect_log_files(base_dir)):
+            legacy_base = _session_log_base(session, request, workbook, use_project=False)
+            if os.path.isdir(legacy_base) and _collect_log_files(legacy_base):
+                base_dir = legacy_base
         zip_stem = f"{image_zip_prefix(workbook, session)}_all_logs"
 
     base_abs = os.path.abspath(base_dir)
@@ -1267,6 +1372,7 @@ async def download_case_logs(
     sheet: Annotated[str, Query(description="用例所在 Sheet（同一 case_id 可能出现在多个 Sheet）")] = "",
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
     path: Annotated[str, Query(description="可选：该用例某次执行的日志路径，用于精确定位归档目录")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """把某条用例在后端保存的日志（含各时间子文件夹与终端日志）打包为 zip 下载。"""
     session = request.state.session
@@ -1278,10 +1384,10 @@ async def download_case_logs(
     layout = "none"
     if (path or "").strip():
         local_dir, layout = _find_case_dir_by_log_file(
-            session, request, path, workbook)
+            session, request, path, workbook, project_id)
     if not local_dir:
         local_dir, layout = _resolve_case_log_dir(
-            session, request, case_id, sheet, workbook)
+            session, request, case_id, sheet, workbook, project_id)
     if not local_dir or not os.path.isdir(local_dir):
         raise HTTPException(status_code=404, detail="未找到该用例的日志（可能尚未执行或已被清理）")
     files = _collect_log_files(local_dir)
@@ -1346,11 +1452,13 @@ class CaseImageRef(BaseModel):
     source_sheet: str = ""
 
 
-def _session_image_base(session, request=None, workbook: str = "") -> str:
-    """当前请求对应的图片基目录：后端根目录 / 前端 IP / 测试用例名称。
+def _session_image_base(session, request=None, workbook: str = "",
+                        project_id: str = "", use_project: bool = True) -> str:
+    """当前请求对应的图片基目录。
 
-    不再读取前端配置的本地路径；前端 IP 由中间件写入 ``session.client_ip``，
-    直接调用接口时从 request 头 / client 兜底解析。
+    绑定项目时为 ``<项目目录>/case_images/<前端 IP>/<测试用例名称>``；
+    未绑定项目 / 旧数据为全局 ``runtime/case_images/<前端 IP>/<测试用例名称>``。
+    前端 IP 由中间件写入 ``session.client_ip``，直接调用接口时从 request 头 / client 兜底解析。
     """
     from app.core.image_store import image_base_dir, resolve_client_ip
 
@@ -1362,7 +1470,8 @@ def _session_image_base(session, request=None, workbook: str = "") -> str:
             session.client_ip = client_ip
         except Exception:
             pass
-    return image_base_dir(client_ip, _session_workbook_name(session, workbook))
+    pid = _session_project_id(session, project_id) if use_project else ""
+    return image_base_dir(client_ip, _session_workbook_name(session, workbook), project_id=pid)
 
 
 def _case_image_dir(base: str, case_id: str, source_sheet: str = "") -> tuple[str, str]:
@@ -1385,11 +1494,18 @@ def _case_image_dir(base: str, case_id: str, source_sheet: str = "") -> tuple[st
 
 
 def _resolve_case_image_dir(
-    session, request, case_id: str, source_sheet: str, workbook: str = ""
+    session, request, case_id: str, source_sheet: str, workbook: str = "",
+    project_id: str = "",
 ) -> tuple[str, str]:
-    """按当前请求解析出某条用例在后端服务器上的图片目录。"""
-    base = _session_image_base(session, request, workbook)
-    return _case_image_dir(base, case_id, source_sheet)
+    """按当前请求解析出某条用例在后端服务器上的图片目录（项目目录找不到时回退旧全局目录）。"""
+    base = _session_image_base(session, request, workbook, project_id)
+    local_dir, layout = _case_image_dir(base, case_id, source_sheet)
+    if layout == "none" and _session_project_id(session, project_id):
+        legacy_base = _session_image_base(session, request, workbook, use_project=False)
+        legacy_dir, legacy_layout = _case_image_dir(legacy_base, case_id, source_sheet)
+        if legacy_layout != "none":
+            return legacy_dir, legacy_layout
+    return local_dir, layout
 
 
 @router.get("/cases/images")
@@ -1398,6 +1514,7 @@ async def list_case_images(
     case_id: str = Query("", description="用例 ID"),
     sheet: Annotated[str, Query(description="用例所在 Sheet（同一 case_id 可能出现在多个 Sheet）")] = "",
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """列出该用例在后端服务器上生成的 PNG 图片（供前端查看 YUV 出图）。"""
     session = request.state.session
@@ -1406,7 +1523,7 @@ async def list_case_images(
         raise HTTPException(status_code=400, detail="请提供 case_id")
 
     local_dir, layout = _resolve_case_image_dir(
-        session, request, case_id, sheet, workbook)
+        session, request, case_id, sheet, workbook, project_id)
     if not local_dir:
         return {
             "case_id": case_id,
@@ -1457,6 +1574,7 @@ async def case_images_availability(
     request: Request,
     cases: List[CaseImageRef],
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """批量查询这些用例在后端是否已生成 PNG 图片（只查目录，不读取图片内容）。
 
@@ -1473,7 +1591,7 @@ async def case_images_availability(
             continue
         try:
             local_dir, layout = _resolve_case_image_dir(
-                session, request, case_id, item.source_sheet or "", workbook)
+                session, request, case_id, item.source_sheet or "", workbook, project_id)
         except HTTPException:
             available[key] = False
             continue
@@ -1519,6 +1637,7 @@ async def download_all_case_images(
     request: Request,
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
     scope: Annotated[str, Query(description="范围：留空=当前测试用例；client=当前前端 IP 下全部文件")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """一键下载：把当前前端在后端保存的所有 png / yuv / raw 图片打包为 zip。
 
@@ -1532,13 +1651,26 @@ async def download_all_case_images(
 
     session = request.state.session
     scope = (scope or "").strip().lower()
+    pid = _session_project_id(session, project_id)
     if scope == "client":
         from app.core.image_store import client_ip_dir_name, image_storage_root, resolve_client_ip
         ip = resolve_client_ip(request) or str(getattr(session, "client_ip", "") or "")
-        base_dir = os.path.join(image_storage_root(), client_ip_dir_name(ip))
+        candidates = []
+        if pid:
+            candidates.append(os.path.join(image_storage_root(pid), client_ip_dir_name(ip)))
+        candidates.append(os.path.join(image_storage_root(), client_ip_dir_name(ip)))
+        base_dir = candidates[0]
+        for candidate in candidates[1:]:
+            if not (os.path.isdir(base_dir) and _collect_archive_files(base_dir)) \
+                    and os.path.isdir(candidate) and _collect_archive_files(candidate):
+                base_dir = candidate
         zip_stem = f"{client_ip_dir_name(ip)}_all_images"
     else:
-        base_dir = _session_image_base(session, request, workbook)
+        base_dir = _session_image_base(session, request, workbook, project_id)
+        if pid and not (os.path.isdir(base_dir) and _collect_archive_files(base_dir)):
+            legacy_base = _session_image_base(session, request, workbook, use_project=False)
+            if os.path.isdir(legacy_base) and _collect_archive_files(legacy_base):
+                base_dir = legacy_base
         zip_stem = f"{image_zip_prefix(workbook, session)}_all_images"
 
     base_abs = os.path.abspath(base_dir)
@@ -1571,6 +1703,7 @@ async def download_case_images(
     case_id: str,
     sheet: Annotated[str, Query(description="用例所在 Sheet（同一 case_id 可能出现在多个 Sheet）")] = "",
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """把某条用例在后端生成的 PNG 图片打包为 zip 下载（供前端保存到本机）。"""
     import io
@@ -1583,7 +1716,7 @@ async def download_case_images(
         raise HTTPException(status_code=400, detail="请提供 case_id")
 
     local_dir, layout = _resolve_case_image_dir(
-        session, request, case_id, sheet, workbook)
+        session, request, case_id, sheet, workbook, project_id)
     if layout == "legacy" and not _legacy_images_match_sheet(session, case_id, sheet):
         raise HTTPException(
             status_code=404,
@@ -1617,6 +1750,7 @@ async def get_case_image(
     filename: str,
     sheet: Annotated[str, Query(description="用例所在 Sheet（同一 case_id 可能出现在多个 Sheet）")] = "",
     workbook: Annotated[str, Query(description="测试用例文件名（上传的 Excel 名，空则取当前会话）")] = "",
+    project_id: Annotated[str, Query(description="项目 ID（空则取当前会话绑定项目）")] = "",
 ):
     """读取单张保存在后端服务器上的用例图片（仅允许 PNG）。
 
@@ -1634,7 +1768,7 @@ async def get_case_image(
         raise HTTPException(status_code=400, detail="仅支持查看 PNG 图片")
 
     local_dir, layout = _resolve_case_image_dir(
-        session, request, case_id, sheet, workbook)
+        session, request, case_id, sheet, workbook, project_id)
     if not local_dir:
         raise HTTPException(status_code=404, detail="未找到该用例的图片目录")
     if layout == "legacy" and not _legacy_images_match_sheet(session, case_id, sheet):
@@ -2461,9 +2595,7 @@ async def _run_execution(session):
     # 执行日志（非板端日志）：从任务开始起记录所有 send_log 消息，
     # 执行结束后可在「执行日志」页回看，不再依赖浏览器实时缓冲区。
     try:
-        from app.core.execution_log import archive_execution_log_dir
-
-        # 日志目录与图片下载目录同一套逻辑：后端根目录 / 前端 IP / 测试用例名称
+        # 日志目录与图片下载目录同一套逻辑：项目目录（或全局根目录）/ 前端 IP / 测试用例名称
         log_base = _session_log_base(session)
         manager.start_execution_log(
             run_id=current_task.task_id,
@@ -2474,8 +2606,8 @@ async def _run_execution(session):
                 "tester_name": getattr(session.workspace, "tester_name", "") if session.workspace else "",
                 "test_version": getattr(session.workspace, "test_version", "") if session.workspace else "",
             },
-            # 工作区开启日志归档时，执行过程日志与板端原始日志放在同一日志基目录下
-            root_dir=archive_execution_log_dir(session.workspace, log_base),
+            # 项目会话直接写入项目目录；未绑定项目时沿用工作区归档开关语义
+            root_dir=_session_execution_log_write_root(session, log_base),
         )
     except Exception as log_err:
         print(f"[WARN] 初始化执行日志失败: {log_err}")
@@ -2527,8 +2659,8 @@ async def _run_execution(session):
         current_task.mark_running()
         await manager.send_log("SSH 连接成功", "info")
 
-        # 创建执行器（per-session log_dir）
-        log_dir = f"logs/{session.session_id}"
+        # 创建执行器（per-session log_dir；绑定项目时落在项目目录下）
+        log_dir = _session_case_log_dir(session)
         # 获取 AI 服务（如已启用）——安全降级：AI 不可用不影响执行
         ai_svc = None
         try:
@@ -3606,17 +3738,39 @@ def _save_run_to_history(session, task, cases, results):
     if status not in ("finished", "stopped", "failed"):
         status = "stopped" if getattr(session, "_stop_requested", False) else "finished"
 
+    project_id = getattr(session, "project_id", "") or ""
+    # 绑定项目的执行把结果工作簿另存一份到项目目录（uploads 下的临时文件会被清理），
+    # 历史记录里的 excel_path 指向项目内副本，随项目保留 / 删除。
+    retained_excel_path = session.excel_path or ""
+    if project_id and retained_excel_path:
+        try:
+            from app.core import creator_store
+
+            if (creator_store.project_exists(project_id)
+                    and os.path.isfile(retained_excel_path)):
+                run_dir = os.path.join(
+                    creator_store.test_runs_dir(project_id), str(task.task_id)
+                )
+                os.makedirs(run_dir, exist_ok=True)
+                target = os.path.join(
+                    run_dir, os.path.basename(retained_excel_path)
+                )
+                shutil.copy2(retained_excel_path, target)
+                retained_excel_path = target
+        except Exception as retain_err:
+            print(f"[WARN] 保存项目结果文件副本失败: {retain_err}")
+
     run_data = {
         "run_id": task.task_id,
         "session_id": session.session_id,
-        "project_id": getattr(session, "project_id", "") or "",
+        "project_id": project_id,
         "case_version": case_version,
         "status": status,
         "started_at": started_at,
         "ended_at": ended_at,
         "duration_seconds": duration,
         "excel_filename": excel_filename,
-        "excel_path": session.excel_path or "",
+        "excel_path": retained_excel_path,
         "sheets_used": ",".join(sheets),
         "tester_name": getattr(workspace, "tester_name", "") if workspace else "",
         "test_version": getattr(workspace, "test_version", "") if workspace else "",
@@ -5226,6 +5380,7 @@ async def generate_run_report(
     report_data = {
         "report_id": report_id,
         "run_id": run_id,
+        "project_id": run.get("project_id", "") or "",
         "title": title,
         "report_type": type,
         "format": fmt,
@@ -5358,10 +5513,20 @@ async def generate_batch_report(
         f"合并测试报告 — {' / '.join(versions) or '未知版本'} — {started}"
         f"（{len(loaded)} 次执行）"
     )
+    # 所有选中记录同属一个项目时把合并报告落到该项目库；跨项目 / 无归属落全局库
+    batch_project_ids = {
+        str(run.get("project_id") or "").strip() for run, _ in loaded
+    }
+    batch_project_id = (
+        next(iter(batch_project_ids))
+        if len(batch_project_ids) == 1 and next(iter(batch_project_ids))
+        else ""
+    )
     report_data = {
         "report_id": report_id,
         # 合并报告不对应单条执行记录，run_id 留空（NULL，不触发外键校验）
         "run_id": None,
+        "project_id": batch_project_id,
         "title": title,
         "report_type": "summary",
         "format": "html",
@@ -5507,6 +5672,7 @@ async def generate_selected_cases_report(request: Request):
     report_data = {
         "report_id": uuid4().hex,
         "run_id": run_id,
+        "project_id": getattr(session, "project_id", "") or "",
         "title": f"摘要报告 — {version or '未知版本'} — {date}（{total} 条用例）",
         "report_type": "summary",
         "format": "html",

@@ -46,7 +46,10 @@ class TreeUploadError(Exception):
 
 
 def swe3_dir(project_id: str) -> str:
-    return os.path.join("runtime", "creator_projects", project_id, "swe3")
+    """项目 SWE.3 目录（统一由 creator_store 的项目目录派生，跟随 BASE_DIR）。"""
+    from app.core import creator_store
+
+    return creator_store.swe3_dir(project_id)
 
 
 def engineering_root(project_id: str) -> str:
