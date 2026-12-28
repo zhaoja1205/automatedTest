@@ -122,8 +122,8 @@ class CommandParser:
 
     # 步骤等待：从「等待2秒」「延时1.5s」「等待1分钟」「等待1小时30分钟」等文本中提取等待时长。
     # 不匹配 sleep，因为 sleep 本身就是可执行命令，避免与命令重复等待。
-    # 上限放宽到 24 小时，兼容稳定性用例的小时级等待（仍兜底防止笔误超长）。
-    MAX_WAIT_SECONDS = 86400.0
+    # 单步等待不设上限（稳定性用例可能等待数十小时及以上）。
+    MAX_WAIT_SECONDS = None
     # 时长单位（不带外层括号，便于按需包成捕获/非捕获组）
     _DURATION_UNIT_INNER = (
         r'小时|钟头?|h(?:r(?:s)?|our(?:s)?)?|毫秒|ms|'
@@ -560,7 +560,7 @@ class CommandParser:
         total = 0.0
         for match in cls._WAIT_UNIT_PATTERN.finditer(normalized):
             total += cls._sum_duration_text(match.group(0))
-        return min(total, cls.MAX_WAIT_SECONDS)
+        return total
 
     @classmethod
     def _sum_duration_text(cls, text: str) -> float:

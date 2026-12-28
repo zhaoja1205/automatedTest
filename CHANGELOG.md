@@ -15,6 +15,8 @@
 - **`backend/tests/test_duplicate_step_numbers.py`** — 新增用例：中英两份编号列表只解析中文部分、纯英文步骤保持解析、首次出现内容为空时保留后续同编号步骤
 - **`backend/app/core/command_parser.py`** — `is_wait_only_step()` 支持等待时长后跟标点分隔的补充说明（如「等待8小时，ss」「等待8小时，观察日志」）：补充说明不含可执行命令、也不是显式命令引导语时仍识别为纯等待步骤；「等待30秒后查看输出」这类直接跟动作的写法仍不视为纯等待；「等待2秒，执行命令：ls」照常解析命令并挂接等待时长
 - **`backend/tests/test_step_wait.py`** — 新增用例：等待时长后跟标点分隔补充说明仍为纯等待步骤、补充说明含命令时照常解析命令并挂等待
+- **`backend/app/core/command_parser.py`** — 取消步骤等待时长上限：`MAX_WAIT_SECONDS` 置为 `None`，`extract_wait_seconds()` 不再把等待时长截断到 24 小时（如「等待100小时」按 360000 秒执行）
+- **`backend/tests/test_step_wait.py`** — 上限断言改为校验不设上限（100 小时 / 100 小时 30 分钟）
 
 ---
 

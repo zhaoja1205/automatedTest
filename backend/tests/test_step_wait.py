@@ -28,8 +28,8 @@ def test_extract_wait_seconds_supports_hours():
     assert CommandParser.extract_wait_seconds("等待2hr") == 7200.0
     assert CommandParser.extract_wait_seconds("等待2 hours") == 7200.0
     assert CommandParser.extract_wait_seconds("等待2钟头") == 7200.0
-    # 超长时间仍受上限保护（24 小时）
-    assert CommandParser.extract_wait_seconds("等待100小时") == 86400.0
+    # 等待时长不设上限
+    assert CommandParser.extract_wait_seconds("等待100小时") == 360000.0
     # 交互输入步骤的「超时」同样支持小时
     _, _, timeout = CommandParser.extract_nvsipl_expect(
         "输入 gc 0，等待输出：Frame rate，超时2小时"
@@ -46,8 +46,8 @@ def test_extract_wait_seconds_supports_combined_durations():
     assert CommandParser.extract_wait_seconds("wait 1h 30m") == 5400.0
     assert CommandParser.extract_wait_seconds("等待2分30秒") == 150.0
     assert CommandParser.extract_wait_seconds("等待1.5小时30分钟") == 7200.0
-    # 超长时间仍受上限保护（24 小时）
-    assert CommandParser.extract_wait_seconds("等待100小时30分钟") == 86400.0
+    # 等待时长不设上限
+    assert CommandParser.extract_wait_seconds("等待100小时30分钟") == 361800.0
     # 组合时长后跟说明文字时仍能提取，但不视为纯等待步骤
     assert CommandParser.extract_wait_seconds("等待30秒后查看输出") == 30.0
     assert not CommandParser.is_wait_only_step("等待30秒后查看输出")
