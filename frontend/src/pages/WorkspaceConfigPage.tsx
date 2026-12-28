@@ -492,7 +492,10 @@ export default function WorkspaceConfigPage() {
           </Card>
         </Col>
 
-        <Col flex="auto" style={{ minWidth: 0 }}>
+        {/* 不能用 flex="auto"：antd 会解析成 flex: 1 1 auto，基准仍按内容最大宽度占位，
+            日志备注配置里的长路径/长说明会把列撑宽，超过行宽后整张卡片被挤到下一行。
+            这里基准设 0，只按剩余空间伸缩，配合 minWidth: 0 让内容在卡片内换行。 */}
+        <Col style={{ flex: '1 1 0%', minWidth: 0 }}>
           <Card
             styles={{ body: { wordBreak: 'break-word', overflowWrap: 'anywhere', minWidth: 0 } }}
             title={selectedProfile ? `配置方案：${selectedProfile.name}` : '工作区配置'}
