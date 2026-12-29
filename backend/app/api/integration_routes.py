@@ -21,9 +21,10 @@ import asyncio
 import os
 import threading
 import time
+import urllib.parse
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import PlainTextResponse
+from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 from app.api.casegen_routes import (
@@ -40,6 +41,8 @@ from app.api.casegen_routes import (
     _write_text_if_absent,
 )
 from app.api.unit_run_routes import (
+    _ARCHIVE_CHUNK_BYTES,
+    _archive_root_name,
     _assert_case_in_project,
     _build_case_info,
     _clear_case_artifacts,
@@ -54,6 +57,7 @@ from app.api.unit_run_routes import (
     _resolve_existing_dir,
     _run_case_script,
     _scan_test_root,
+    _write_directory_archive,
 )
 
 router = APIRouter(prefix="/integration-test")
@@ -539,3 +543,43 @@ async def get_integration_test_artifact_text(req: IntegrationArtifactTextRequest
     _root, case_path = _resolve_case_directory(req.case_directory, "集成")
     content = _read_artifact_text(case_path, req.name)
     return PlainTextResponse(content, media_type="text/plain; charset=utf-8")
+
+
+class ArchiveIntegrationTestRequest(BaseModel):
+    """把整个集成测试目录打包为 zip 下载。"""
+    directory: str = ""
+
+
+@router.post("/archive")
+async def archive_integration_test_directory(req: ArchiveIntegrationTestRequest):
+    """把传入路径下的整个集成测试套件目录打成 zip 返回。
+
+    传入测试目录根或用例目录均可（内部 doc/ build/ mirror/ stubs/ 会自动回到用例目录）；
+    zip 内保留相对目录结构并带顶层目录名，跳过符号链接。
+    """
+    root = _normalize_scan_root(_resolve_existing_dir(req.directory, "集成测试套件目录"))
+    arc_root = _archive_root_name(root)
+    loop = asyncio.get_running_loop()
+    archive = await loop.run_in_executor(None, _write_directory_archive, root, arc_root)
+    zip_name = f"{arc_root}.zip"
+    quoted = urllib.parse.quote(zip_name)
+    headers = {
+        "Content-Disposition": (
+            f"attachment; filename=\"integration_test_suite.zip\"; filename*=UTF-8''{quoted}"
+        ),
+        "Cache-Control": "no-store",
+    }
+
+    def _iter_archive():
+        try:
+            while True:
+                chunk = archive.read(_ARCHIVE_CHUNK_BYTES)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            archive.close()
+
+    return StreamingResponse(
+        _iter_archive(), media_type="application/zip", headers=headers
+    )

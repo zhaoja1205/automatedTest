@@ -298,3 +298,78 @@ def test_report_and_artifact_text_match_unit_test_detail(tmp_path):
         IntegrationArtifactTextRequest(case_directory=str(test_root), name="build.log")
     ))
     assert "compiler output" in text.body.decode("utf-8")
+
+
+def test_archive_endpoint_returns_zip_without_session_header(tmp_path):
+    import io
+    import os
+    import zipfile
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    suite = tmp_path / "integration_suite"
+    (suite / "mirror" / "lib").mkdir(parents=True)
+    (suite / "stubs").mkdir(parents=True)
+    (suite / "doc").mkdir(parents=True)
+    (suite / "run.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (suite / "mirror" / "lib" / "a.c").write_text("int a;\n", encoding="utf-8")
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret\n", encoding="utf-8")
+    os.symlink(outside, suite / "mirror" / "link.txt")
+
+    client = TestClient(app)
+    response = client.post(
+        "/api/casegen/integration-test/archive",
+        json={"directory": str(suite)},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert "integration_test_suite.zip" in response.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zf:
+        names = set(zf.namelist())
+    assert "integration_suite/" in names
+    assert "integration_suite/mirror/lib/a.c" in names
+    assert "integration_suite/stubs/" in names
+    assert "integration_suite/mirror/link.txt" not in names
+
+    # 传入用例内部 doc/ 目录时自动回到所属套件目录
+    inner = client.post(
+        "/api/casegen/integration-test/archive",
+        json={"directory": str(suite / "doc")},
+    )
+    assert inner.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(inner.content)) as zf:
+        assert "integration_suite/mirror/lib/a.c" in zf.namelist()
+
+    missing = client.post(
+        "/api/casegen/integration-test/archive",
+        json={"directory": str(tmp_path / "nope")},
+    )
+    assert missing.status_code == 400
+
+
+def test_generate_endpoint_works_without_session_header(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    source = tmp_path / "src"
+    test_root = tmp_path / "int_test"
+    _make_source_tree(source)
+
+    client = TestClient(app)
+    response = client.post(
+        "/api/casegen/integration-test/generate-scaffold",
+        json={
+            "source_directory": str(source),
+            "test_directory": str(test_root),
+            "files": _selected(),
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["suite_name"] == "src"
+    assert body["file_count"] == 2
+    assert (test_root / "mirror" / "lib" / "cdi_dev.c").is_file()
+    assert (test_root / "mirror" / "power" / "cdi_dev.c").is_file()
+    assert (test_root / "AI_PROMPT.md").is_file()

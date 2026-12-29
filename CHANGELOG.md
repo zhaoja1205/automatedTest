@@ -7,6 +7,25 @@
 
 ---
 
+## [未发布] — 2026-12-29 — 集成测试套件生成接口放行 X-Session-ID 校验
+
+### 变更 — `POST /api/casegen/integration-test/generate-scaffold` 调用无需 `X-Session-ID`
+
+- **`backend/app/main.py`** — session 中间件对 `/api/casegen/integration-test/generate-scaffold` 放行，脚本 / 外部工具可直接调用生成集成测试套件
+- **`backend/tests/test_integration_test_scaffold.py`** — 新增 `test_generate_endpoint_works_without_session_header`：无 `X-Session-ID` 调用返回 200 并生成 `test_directory` 下的镜像用例与 `AI_PROMPT.md`
+
+---
+
+## [未发布] — 2026-12-29 — 新增集成测试套件压缩包下载接口
+
+### 新增 — `POST /api/casegen/integration-test/archive`：传入目录路径，返回整个集成测试套件的 zip
+
+- **`backend/app/api/integration_routes.py`** — 新增 `ArchiveIntegrationTestRequest` 与 `archive_integration_test_directory`：复用单元测试的 `_write_directory_archive` / `_archive_root_name`，接收 `{"directory": "路径"}`，返回 `application/zip` 流式响应（附件名 `<目录名>.zip`，`filename` 回退 `integration_test_suite.zip`），zip 内带顶层目录名、保留相对目录与空目录、跳过符号链接；传入套件内部 `doc/`、`build/`、`mirror/`、`stubs/` 时自动回到所属套件目录；目录不存在或未传路径返回 400
+- **`backend/app/main.py`** — session 中间件对该接口放行，调用时无需 `X-Session-ID`
+- **`backend/tests/test_integration_test_scaffold.py`** — 新增 `test_archive_endpoint_returns_zip_without_session_header`：无 session 头下载 zip、内容与空目录、符号链接跳过、内部目录回退、缺失目录 400
+
+---
+
 ## [未发布] — 2026-12-29 — 新增单元测试套件压缩包下载接口
 
 ### 新增 — `POST /api/casegen/unit-test/archive`：传入目录路径，返回整个测试套件的 zip

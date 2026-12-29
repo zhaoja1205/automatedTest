@@ -231,13 +231,18 @@ async def inject_session_state(request, call_next):
         if request.url.path.startswith("/api/casegen/unit-test/files/"):
             response = await call_next(request)
             return response
-        # 单元 / 集成测试报告导出直接返回 xlsx 二进制流，测试套件压缩包直接返回 zip，
+        # 单元 / 集成测试报告导出直接返回 xlsx 二进制流，单元 / 集成测试套件压缩包直接返回 zip，
         # 供脚本 / 外部工具下载，无需 session
         if request.url.path in (
             "/api/casegen/unit-report/export",
             "/api/casegen/integration-report/export",
             "/api/casegen/unit-test/archive",
+            "/api/casegen/integration-test/archive",
         ):
+            response = await call_next(request)
+            return response
+        # 集成测试套件生成供脚本 / 外部工具直接调用，无需 session
+        if request.url.path == "/api/casegen/integration-test/generate-scaffold":
             response = await call_next(request)
             return response
         # 合并结果下载按 uuid token 定位文件，<a>/window.open 无法携带自定义 header
