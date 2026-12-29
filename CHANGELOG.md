@@ -7,6 +7,16 @@
 
 ---
 
+## [未发布] — 2026-12-29 — 单元测试报告模板更新为 V1.1 版
+
+### 变更 — 切换单元测试报告导出模板并适配新工作簿结构
+
+- **`backend/app/templates/unit_test/单元测试用例模板.xlsx`** — 替换为 `/home/tstj/桌面/单元测试用例模板.xlsx`（V1.1）：新增 `Summary results of software`、`Software Unit Verfication A` 两张汇总表，Module 表由 `Module1.1.1` 改为 `M01`（表头位于第 11 行、预留 12~33 行共 22 行数据行，统计区位于 O2:Q8），覆盖率统计表为 40 行、8 列且无脚注行，Outline 2.4 说明 I 列为单元测试 sheet 名
+- **`backend/app/api/unit_report_routes.py`** — 适配新模板：Module 表页签命名为 `M01_<源文件名>`、数据从第 12 行开始、按 22 行模板扩容/清理并在 P3~P8 / Q4~Q7 写入统计结果；Outline 按 C=类别、D:G=器件、H=源文件名、I=单元测试 sheet 名、J:R=被测函数（每行 9 个）填写，说明行样式与行高随模板（2.3 / 2.4 位于 50/51 行）自动移动；覆盖率统计改为 A~H 共 8 列、按 40 行模板扩容；新增 `Summary results of software` 填写（单元、文件、分支覆盖率、用例总数 / 执行数 / 通过数 / 执行率 / 通过率）并在超过 40 行时同步 `Software Unit Verfication A` 合计公式
+- **`backend/tests/test_unit_test_report.py`** — 更新导出断言以匹配新模板：页面保留、`M01_...` 页签、第 11 行表头、第 12 行起数据、统计区数值、Summary 表、Outline I 列 sheet 名与 J 列函数、覆盖率 8 列与 40 行模板、超过 22 行扩行边框
+
+---
+
 ## [未发布] — 2026-12-29 — 集成测试套件生成接口放行 X-Session-ID 校验
 
 ### 变更 — `POST /api/casegen/integration-test/generate-scaffold` 调用无需 `X-Session-ID`

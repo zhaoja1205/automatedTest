@@ -407,22 +407,19 @@ _TEMPLATE_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "templates", "unit_test", "单元测试用例模板.xlsx",
 )
-_MODULE_SHEET_NAME = "Module1.1.1"
-_MODULE_FIRST_DATA_ROW = 10
-_MODULE_TEMPLATE_DATA_ROWS = 10  # 模板在 10~19 行预留了带样式的数据行
+_MODULE_SHEET_NAME = "M01"
+_MODULE_FIRST_DATA_ROW = 12
+_MODULE_TEMPLATE_DATA_ROWS = 22  # 模板在 12~33 行预留了带样式的数据行
 _MODULE_TABLE_COLUMNS = 21      # A~U：19 个用例字段 + 测试日志链接 + BugID
 _MODULE_COLUMN_KEYS = [key for _, key in REPORT_COLUMNS]
 
 
-def _module_sheet_title(item: dict, used: set[str]) -> str:
-    leaf = os.path.basename(
-        (item.get("relative_directory") or "").rstrip("/")) or item.get("unit", "")
-    matched = re.match(r"^(\d+(?:\.\d+)*)_", leaf)
+def _module_sheet_title(item: dict, used: set[str], index: int) -> str:
+    """新模板 Module 表命名：M01_<源文件名>（与 Outline 2.4 的 I 列说明一致）。"""
     source = os.path.basename(
         str(item.get("unit") or item.get("test_file") or "Unit").replace("\\", "/"))
     source = re.sub(r"[\[\]:*?/\\]", "_", source) or "Unit"
-    prefix = f"Module{matched.group(1)}" if matched else "Module"
-    base = f"{prefix}_{source}"
+    base = f"M{index:02d}_{source}"
     if len(base) > 31:
         base = base[:31].rstrip("_")
     title = base
@@ -451,6 +448,12 @@ def _percent(part: int, total: int) -> str:
     if not total:
         return "0.0%"
     return f"{part * 100.0 / total:.1f}%"
+
+
+def _ratio(part: int, total: int) -> float:
+    if not total:
+        return 0.0
+    return part / total
 
 
 def _fill_module_sheet(sheet, item: dict, title: str) -> None:
@@ -484,23 +487,26 @@ def _fill_module_sheet(sheet, item: dict, title: str) -> None:
     skipped = int(totals.get("skipped") or 0)
     not_run = int(totals.get("not_run") or 0)
 
-    sheet["P2"] = total
-    sheet["P3"] = passed
-    sheet["Q3"] = _percent(passed, total)
-    sheet["P4"] = failed
-    sheet["Q4"] = _percent(failed, total)
-    sheet["P5"] = skipped
-    sheet["Q5"] = _percent(skipped, total)
-    sheet["P6"] = not_run
-    sheet["Q6"] = _percent(not_run, total)
-    sheet["P7"] = total
-    sheet["Q7"] = _percent(passed, total)
+    # 新模板统计区位于 O2:Q8，公式固定引用 12~33 行；清理空行后改用按实际
+    # 用例统计的结果覆盖，保证行数少于模板预留行时统计仍准确。
+    sheet["P3"] = total
+    sheet["P4"] = passed
+    sheet["Q4"] = _ratio(passed, total)
+    sheet["P5"] = failed
+    sheet["Q5"] = _ratio(failed, total)
+    sheet["P6"] = skipped
+    sheet["Q6"] = _ratio(skipped, total)
+    sheet["P7"] = not_run
+    sheet["Q7"] = _ratio(not_run, total)
+    sheet["P8"] = total
 
 
 _OUTLINE_TABLE_START = 10
-_OUTLINE_TEMPLATE_TABLE_ROWS = 22   # 模板 10~31 行
-_OUTLINE_FUNCTION_COLUMNS = (12, 13, 14, 15, 16, 17, 18)  # L~R
-_OUTLINE_FUNCTIONS_PER_ROW = 7
+_OUTLINE_TEMPLATE_TABLE_ROWS = 40   # 模板 10~49 行
+_OUTLINE_SOURCE_COLUMN = 8          # H：Module 编号 + 源文件名
+_OUTLINE_SHEET_COLUMN = 9           # I：源文件对应的单元测试 sheet 名
+_OUTLINE_FUNCTION_COLUMNS = tuple(range(10, 19))  # J~R
+_OUTLINE_FUNCTIONS_PER_ROW = len(_OUTLINE_FUNCTION_COLUMNS)
 
 
 def _hierarchy_labels(item: dict) -> tuple[str, str, str]:
@@ -529,10 +535,10 @@ def _unique_functions(item: dict) -> list[str]:
     return names
 
 
-def _outline_layout(items: list[dict]) -> list[dict]:
+def _outline_layout(items: list[dict], titles: list[str]) -> list[dict]:
     layout: list[dict] = []
     cursor = _OUTLINE_TABLE_START
-    for item in items:
+    for item, title in zip(items, titles):
         functions = _unique_functions(item)
         blocks = max(1, -(-len(functions) // _OUTLINE_FUNCTIONS_PER_ROW))
         rows = blocks
@@ -544,23 +550,27 @@ def _outline_layout(items: list[dict]) -> list[dict]:
             "category": category,
             "device": device,
             "source": source,
+            "sheet_title": title,
             "functions": functions,
         })
         cursor += rows
     return layout
 
 
-def _fill_outline_sheet(workbook, items: list[dict]) -> None:
+def _fill_outline_sheet(workbook, items: list[dict], titles: list[str]) -> None:
     """填充 Outline 的 2.2 Test object：按 Module 分层写入右侧单元格，并删除多余行。"""
     from copy import copy
 
     sheet = workbook["Outline"]
-    layout = _outline_layout(items)
+    layout = _outline_layout(items, titles)
     needed_rows = layout[-1]["end"] - _OUTLINE_TABLE_START + 1
+
+    tool_start_row = _OUTLINE_TABLE_START + _OUTLINE_TEMPLATE_TABLE_ROWS
+    template_height = sheet.row_dimensions[_OUTLINE_TABLE_START].height or 45.6
 
     # 记录 2.2 表格下方两行说明文字的样式 / 行高 / 内容
     tool_rows: list[dict] = []
-    for offset, source_row in enumerate((32, 33)):
+    for source_row in (tool_start_row, tool_start_row + 1):
         cells = []
         for column in range(3, 19):
             cell = sheet.cell(source_row, column)
@@ -580,15 +590,11 @@ def _fill_outline_sheet(workbook, items: list[dict]) -> None:
 
     delta = needed_rows - _OUTLINE_TEMPLATE_TABLE_ROWS
     if delta > 0:
-        sheet.insert_rows(32, delta)
+        sheet.insert_rows(tool_start_row, delta)
     elif delta < 0:
         sheet.delete_rows(_OUTLINE_TABLE_START + needed_rows, -delta)
-    if delta > 0:
-        new_tool_row = 32 + delta
-        new_ref_row = 33 + delta
-    else:
-        new_tool_row = _OUTLINE_TABLE_START + needed_rows
-        new_ref_row = new_tool_row + 1
+    new_tool_row = _OUTLINE_TABLE_START + needed_rows
+    new_ref_row = new_tool_row + 1
 
     # 恢复说明行的样式 / 行高（delete_rows / insert_rows 不会移动单元格样式）
     for offset, saved in enumerate(tool_rows):
@@ -601,17 +607,18 @@ def _fill_outline_sheet(workbook, items: list[dict]) -> None:
 
     base_style = copy(sheet.cell(_OUTLINE_TABLE_START, 12)._style)
     for row_index in range(_OUTLINE_TABLE_START, _OUTLINE_TABLE_START + needed_rows):
-        sheet.row_dimensions[row_index].height = 45.6
+        sheet.row_dimensions[row_index].height = template_height
         for column in range(2, 19):
             cell = sheet.cell(row_index, column)
             cell._style = copy(base_style)
             cell.value = None
 
-    # 填充分层：C=类别，D:G=器件，H:K=用例（源文件），L~R=函数名
+    # 填充分层：C=类别，D:G=器件，H=用例（源文件），I=单元测试 sheet 名，J~R=函数名
     for entry in layout:
         sheet.cell(entry["start"], 3, entry["category"])
         sheet.cell(entry["start"], 4, entry["device"])
-        sheet.cell(entry["start"], 8, entry["source"])
+        sheet.cell(entry["start"], _OUTLINE_SOURCE_COLUMN, entry["source"])
+        sheet.cell(entry["start"], _OUTLINE_SHEET_COLUMN, entry["sheet_title"])
         functions = entry["functions"]
         for block in range(entry["rows"]):
             row_index = entry["start"] + block
@@ -653,9 +660,11 @@ def _fill_outline_sheet(workbook, items: list[dict]) -> None:
             start_row=group["start"], start_column=4,
             end_row=group["end"], end_column=7)
     for entry in layout:
-        sheet.merge_cells(
-            start_row=entry["start"], start_column=8,
-            end_row=entry["end"], end_column=11)
+        if entry["rows"] > 1:
+            for column in (_OUTLINE_SOURCE_COLUMN, _OUTLINE_SHEET_COLUMN):
+                sheet.merge_cells(
+                    start_row=entry["start"], start_column=column,
+                    end_row=entry["end"], end_column=column)
 
     sheet.merge_cells(
         start_row=new_tool_row, start_column=3,
@@ -665,42 +674,50 @@ def _fill_outline_sheet(workbook, items: list[dict]) -> None:
         end_row=new_ref_row, end_column=18)
 
 
+_COVERAGE_SHEET_NAME = "覆盖率结果统计Coverage Statistics"
+_COVERAGE_FIRST_DATA_ROW = 3
+_COVERAGE_TEMPLATE_DATA_ROWS = 40  # 模板 3~42 行
+_COVERAGE_COLUMNS = 8              # A~H：Number + 文件 + 覆盖率和命中数
+
+
+def _coverage_remark(item: dict) -> str:
+    totals = item.get("totals") or {}
+    coverage = item.get("coverage") or {}
+    remark_parts = [f"用例 {totals.get('cases', 0)}",
+                    f"通过 {totals.get('passed', 0)}"]
+    if totals.get("failed"):
+        remark_parts.append(f"失败 {totals.get('failed')}")
+    if totals.get("not_run"):
+        remark_parts.append(f"未执行 {totals.get('not_run')}")
+    if not coverage:
+        remark_parts.append("无覆盖率报告")
+    return "，".join(remark_parts)
+
+
 def _fill_coverage_sheet(workbook, items: list[dict]) -> None:
-    sheet = workbook["覆盖率结果统计Coverage Statistics"]
+    sheet = workbook[_COVERAGE_SHEET_NAME]
     if not items:
-        for column in range(1, 10):
-            sheet.cell(3, column).value = None
+        for column in range(1, _COVERAGE_COLUMNS + 1):
+            sheet.cell(_COVERAGE_FIRST_DATA_ROW, column).value = None
         return
-    extra_rows = len(items) - 1
+    extra_rows = len(items) - _COVERAGE_TEMPLATE_DATA_ROWS
     if extra_rows > 0:
-        # 先解除脚注合并，再插入数据行；insert_rows 不会移动合并单元格
-        try:
-            sheet.unmerge_cells("A5:I5")
-        except (ValueError, KeyError):
-            pass
-        sheet.insert_rows(4, extra_rows)
-        note_row = 5 + extra_rows
-        sheet.merge_cells(start_row=note_row, start_column=1,
-                          end_row=note_row, end_column=9)
+        insert_at = _COVERAGE_FIRST_DATA_ROW + _COVERAGE_TEMPLATE_DATA_ROWS
+        sheet.insert_rows(insert_at, extra_rows)
+        for offset in range(extra_rows):
+            _copy_row_style(
+                sheet, _COVERAGE_FIRST_DATA_ROW, insert_at + offset,
+                _COVERAGE_COLUMNS)
 
     for index, item in enumerate(items):
-        row_index = 3 + index
-        if index > 0:
-            _copy_row_style(sheet, 3, row_index, 9)
-            sheet.row_dimensions[row_index].height = 28
+        row_index = _COVERAGE_FIRST_DATA_ROW + index
+        if index >= _COVERAGE_TEMPLATE_DATA_ROWS:
+            _copy_row_style(
+                sheet, _COVERAGE_FIRST_DATA_ROW, row_index, _COVERAGE_COLUMNS)
         coverage = item.get("coverage") or {}
         lines = coverage.get("lines") or {}
         functions = coverage.get("functions") or {}
         branches = coverage.get("branches") or {}
-        totals = item.get("totals") or {}
-        remark_parts = [f"用例 {totals.get('cases', 0)}",
-                        f"通过 {totals.get('passed', 0)}"]
-        if totals.get("failed"):
-            remark_parts.append(f"失败 {totals.get('failed')}")
-        if totals.get("not_run"):
-            remark_parts.append(f"未执行 {totals.get('not_run')}")
-        if not coverage:
-            remark_parts.append("无覆盖率报告")
 
         sheet.cell(row_index, 1, index + 1)
         sheet.cell(row_index, 2, item.get("unit", ""))
@@ -716,7 +733,56 @@ def _fill_coverage_sheet(workbook, items: list[dict]) -> None:
                    f"{branches.get('pct')}%" if branches.get("pct") is not None else "")
         sheet.cell(row_index, 8,
                    f"{branches.get('hit', 0)}/{branches.get('total', 0)}" if branches else "")
-        sheet.cell(row_index, 9, "，".join(remark_parts))
+
+
+_SUMMARY_SHEET_NAME = "Summary results of software"
+_VERIFICATION_SHEET_NAME = "Software Unit Verfication A"
+_SUMMARY_FIRST_DATA_ROW = 4
+_SUMMARY_TEMPLATE_DATA_ROWS = 40  # 模板 4~43 行
+_SUMMARY_LAST_COLUMN = 25         # A~Y
+
+
+def _fill_summary_sheet(workbook, items: list[dict]) -> None:
+    """填写 Summary results of software，并同步 Software Unit Verfication A 的合计公式。"""
+    sheet = workbook[_SUMMARY_SHEET_NAME]
+    extra_rows = len(items) - _SUMMARY_TEMPLATE_DATA_ROWS
+    last_row = _SUMMARY_FIRST_DATA_ROW + _SUMMARY_TEMPLATE_DATA_ROWS - 1
+    if extra_rows > 0:
+        insert_at = last_row + 1
+        sheet.insert_rows(insert_at, extra_rows)
+        for offset in range(extra_rows):
+            _copy_row_style(
+                sheet, _SUMMARY_FIRST_DATA_ROW, insert_at + offset,
+                _SUMMARY_LAST_COLUMN)
+        last_row += extra_rows
+        verification = workbook[_VERIFICATION_SHEET_NAME]
+        verification["B13"] = (
+            f"=SUM('{_SUMMARY_SHEET_NAME}'!N{_SUMMARY_FIRST_DATA_ROW}:N{last_row})")
+        verification["C13"] = (
+            f"=SUM('{_SUMMARY_SHEET_NAME}'!O{_SUMMARY_FIRST_DATA_ROW}:O{last_row})")
+        verification["D13"] = (
+            f"=SUM('{_SUMMARY_SHEET_NAME}'!P{_SUMMARY_FIRST_DATA_ROW}:P{last_row})")
+
+    for index, item in enumerate(items):
+        row_index = _SUMMARY_FIRST_DATA_ROW + index
+        coverage = item.get("coverage") or {}
+        branches = coverage.get("branches") or {}
+        totals = item.get("totals") or {}
+        cases = int(totals.get("cases") or 0)
+        passed = int(totals.get("passed") or 0)
+        not_run = int(totals.get("not_run") or 0)
+        executed = max(0, cases - not_run)
+
+        sheet.cell(row_index, 3, item.get("unit", ""))
+        sheet.cell(row_index, 4, item.get("unit", ""))
+        if branches.get("pct") is not None:
+            sheet.cell(row_index, 13, float(branches["pct"]) / 100.0)
+        sheet.cell(row_index, 14, cases)
+        sheet.cell(row_index, 15, executed)
+        sheet.cell(row_index, 16, passed)
+        sheet.cell(row_index, 17, _ratio(executed, cases))
+        sheet.cell(row_index, 18, _ratio(passed, cases))
+        sheet.cell(row_index, 19, _coverage_remark(item))
 
 
 def _export_workbook(report: dict) -> io.BytesIO:
@@ -736,7 +802,10 @@ def _export_workbook(report: dict) -> io.BytesIO:
     workbook = load_workbook(_TEMPLATE_PATH)
     module_template = workbook[_MODULE_SHEET_NAME]
     used_titles = {name for name in workbook.sheetnames if name != _MODULE_SHEET_NAME}
-    titles = [_module_sheet_title(item, used_titles) for item in items]
+    titles = [
+        _module_sheet_title(item, used_titles, index)
+        for index, item in enumerate(items, 1)
+    ]
 
     # 先基于未填写的模板复制全部 Module 表，再逐表填写；
     # 避免后续表复制到已删除空行的第一张表而丢失模板行样式。
@@ -745,7 +814,8 @@ def _export_workbook(report: dict) -> io.BytesIO:
     for sheet, item, title in zip(module_sheets, items, titles):
         _fill_module_sheet(sheet, item, title)
 
-    _fill_outline_sheet(workbook, items)
+    _fill_outline_sheet(workbook, items, titles)
+    _fill_summary_sheet(workbook, items)
     # 覆盖率统计只为有用例 / 有覆盖率数据的文件生成数据行
     _fill_coverage_sheet(workbook, [item for item in items if item.get("rows")])
 
