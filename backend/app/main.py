@@ -231,10 +231,12 @@ async def inject_session_state(request, call_next):
         if request.url.path.startswith("/api/casegen/unit-test/files/"):
             response = await call_next(request)
             return response
-        # 单元 / 集成测试报告导出直接返回 xlsx 二进制流，供脚本 / 外部工具下载，无需 session
+        # 单元 / 集成测试报告导出直接返回 xlsx 二进制流，测试套件压缩包直接返回 zip，
+        # 供脚本 / 外部工具下载，无需 session
         if request.url.path in (
             "/api/casegen/unit-report/export",
             "/api/casegen/integration-report/export",
+            "/api/casegen/unit-test/archive",
         ):
             response = await call_next(request)
             return response

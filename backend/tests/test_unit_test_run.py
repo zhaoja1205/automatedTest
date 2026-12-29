@@ -338,3 +338,69 @@ def test_artifact_text_and_file_serving(tmp_path):
     with pytest.raises(HTTPException) as escaped:
         asyncio.run(serve_unit_test_file(token, "../../etc/passwd"))
     assert escaped.value.status_code == 404
+
+
+def test_archive_endpoint_returns_zip_and_skips_symlinks(tmp_path):
+    import io
+    import uuid
+    import zipfile
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    suite = tmp_path / "unit_suite"
+    case = suite / "1_Demo" / "1.1_dev" / "1.1.1_demo"
+    (case / "mirror").mkdir(parents=True)
+    (case / "doc").mkdir(parents=True)
+    (case / "stubs").mkdir(parents=True)
+    (case / "run.sh").write_text("#!/bin/bash\n", encoding="utf-8")
+    (case / "mirror" / "demo.c").write_text("int x;\n", encoding="utf-8")
+
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret\n", encoding="utf-8")
+    os.symlink(outside, case / "mirror" / "link.txt")
+
+    client = TestClient(app, headers={"X-Session-ID": uuid.uuid4().hex})
+    response = client.post(
+        "/api/casegen/unit-test/archive", json={"directory": str(suite)},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/zip"
+    assert "attachment" in response.headers["content-disposition"]
+    assert "unit_suite.zip" in response.headers["content-disposition"]
+
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zf:
+        names = set(zf.namelist())
+    assert "unit_suite/" in names
+    assert "unit_suite/1_Demo/" in names
+    assert (
+        "unit_suite/1_Demo/1.1_dev/1.1.1_demo/mirror/demo.c" in names
+    )
+    assert "unit_suite/1_Demo/1.1_dev/1.1.1_demo/stubs/" in names
+    assert "unit_suite/1_Demo/1.1_dev/1.1.1_demo/mirror/link.txt" not in names
+
+    # 传入用例内部 doc/ 目录时自动回到所属用例目录
+    inner = client.post(
+        "/api/casegen/unit-test/archive", json={"directory": str(case / "doc")},
+    )
+    assert inner.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(inner.content)) as zf:
+        inner_names = set(zf.namelist())
+    assert "1.1.1_demo/" in inner_names
+    assert "1.1.1_demo/mirror/demo.c" in inner_names
+
+    # 目录不存在 400；空路径 400
+    missing = client.post(
+        "/api/casegen/unit-test/archive", json={"directory": str(tmp_path / "nope")},
+    )
+    assert missing.status_code == 400
+    empty = client.post("/api/casegen/unit-test/archive", json={"directory": ""})
+    assert empty.status_code == 400
+
+    # 该接口放行 X-Session-ID，不带 session 头也能直接下载
+    bare = TestClient(app).post(
+        "/api/casegen/unit-test/archive", json={"directory": str(suite)},
+    )
+    assert bare.status_code == 200
+    assert bare.headers["content-type"] == "application/zip"
+    with zipfile.ZipFile(io.BytesIO(bare.content)) as zf:
+        assert "unit_suite/1_Demo/1.1_dev/1.1.1_demo/mirror/demo.c" in zf.namelist()

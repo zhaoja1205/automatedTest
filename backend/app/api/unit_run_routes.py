@@ -14,15 +14,17 @@ import re
 import secrets
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import urllib.parse
 import xml.etree.ElementTree as ET
+import zipfile
 from datetime import datetime
-from typing import Optional
+from typing import BinaryIO, Optional
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, PlainTextResponse, StreamingResponse
 from pydantic import BaseModel
 
 router = APIRouter(prefix="/unit-test")
@@ -1015,11 +1017,60 @@ def _clear_case_artifacts(case_path: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# 测试套件压缩包
+# ---------------------------------------------------------------------------
+_ARCHIVE_CHUNK_BYTES = 1024 * 1024
+_ARCHIVE_SPOOL_BYTES = 64 * 1024 * 1024  # 超过 64MB 自动落临时文件，避免整包占内存
+
+
+def _archive_root_name(root: str) -> str:
+    """压缩包内顶层目录名 / zip 文件名：取目录名，兜底 unit_test。"""
+    name = os.path.basename(root.rstrip(os.sep))
+    return name if name and name not in {".", ".."} else "unit_test"
+
+
+def _write_directory_archive(root: str, arc_root: str) -> BinaryIO:
+    """把 root 下全部文件（含空目录）打成 zip，写入临时文件并回到开头。
+
+    - zip 内路径带顶层目录名：``<arc_root>/...``，保留相对目录结构
+    - 跳过符号链接和非普通文件，避免打包越界或循环
+    - 大包落临时文件（SpooledTemporaryFile 超阈值自动转磁盘），返回的句柄由调用方关闭
+    """
+    archive: BinaryIO = tempfile.SpooledTemporaryFile(max_size=_ARCHIVE_SPOOL_BYTES)
+    try:
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            for current, dirs, names in os.walk(root, topdown=True):
+                dirs[:] = sorted(
+                    name for name in dirs
+                    if not os.path.islink(os.path.join(current, name))
+                )
+                rel_dir = os.path.relpath(current, root).replace(os.sep, "/")
+                prefix = arc_root if rel_dir == "." else f"{arc_root}/{rel_dir}"
+                # 写入目录项，保留空目录（如 stubs/、doc/）
+                zf.writestr(prefix + "/", b"")
+                for name in sorted(names):
+                    full = os.path.join(current, name)
+                    if os.path.islink(full) or not os.path.isfile(full):
+                        continue
+                    zf.write(full, arcname=f"{prefix}/{name}")
+        archive.seek(0)
+        return archive
+    except Exception:
+        archive.close()
+        raise
+
+
+# ---------------------------------------------------------------------------
 # 请求模型与路由
 # ---------------------------------------------------------------------------
 class ScanUnitTestTreeRequest(BaseModel):
     directory: str = ""
     project_id: str = ""
+
+
+class ArchiveUnitTestRequest(BaseModel):
+    """把整个测试套件目录打包为 zip 下载。"""
+    directory: str = ""
 
 
 class RunUnitTestCaseRequest(BaseModel):
@@ -1172,3 +1223,38 @@ async def serve_unit_test_file(token: str, file_path: str):
 
     media_type = mimetypes.guess_type(target)[0] or "application/octet-stream"
     return FileResponse(target, media_type=media_type)
+
+
+@router.post("/archive")
+async def archive_unit_test_directory(req: ArchiveUnitTestRequest):
+    """把传入路径下的整个测试套件目录打成 zip 返回。
+
+    传入测试目录根或用例目录均可（用例内部 doc/ build/ mirror/ stubs/ 会自动回到用例目录）；
+    zip 内保留相对目录结构并带顶层目录名，跳过符号链接。
+    """
+    root = _normalize_scan_root(_resolve_existing_dir(req.directory, "测试套件目录"))
+    arc_root = _archive_root_name(root)
+    loop = asyncio.get_running_loop()
+    archive = await loop.run_in_executor(None, _write_directory_archive, root, arc_root)
+    zip_name = f"{arc_root}.zip"
+    quoted = urllib.parse.quote(zip_name)
+    headers = {
+        "Content-Disposition": (
+            f"attachment; filename=\"unit_test_suite.zip\"; filename*=UTF-8''{quoted}"
+        ),
+        "Cache-Control": "no-store",
+    }
+
+    def _iter_archive():
+        try:
+            while True:
+                chunk = archive.read(_ARCHIVE_CHUNK_BYTES)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            archive.close()
+
+    return StreamingResponse(
+        _iter_archive(), media_type="application/zip", headers=headers
+    )

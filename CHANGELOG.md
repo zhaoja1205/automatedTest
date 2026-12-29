@@ -7,6 +7,15 @@
 
 ---
 
+## [未发布] — 2026-12-29 — 新增单元测试套件压缩包下载接口
+
+### 新增 — `POST /api/casegen/unit-test/archive`：传入目录路径，返回整个测试套件的 zip
+
+- **`backend/app/api/unit_run_routes.py`** — 新增 `ArchiveUnitTestRequest` 与 `archive_unit_test_directory`：接收 `{"directory": "路径"}`，把该目录下全部文件（含空目录）打包为 `application/zip` 流式返回（`Content-Disposition` 附件名 `<目录名>.zip`，`Cache-Control: no-store`）；zip 内带顶层目录名并保留相对目录结构，跳过符号链接，大包用 `SpooledTemporaryFile` 自动落临时文件；传入用例内部 `doc/`、`build/`、`mirror/`、`stubs/` 时自动回到所属用例目录；目录不存在或未传路径返回 400；`backend/app/main.py` 的 session 中间件对该接口放行，调用时无需 `X-Session-ID`
+- **`backend/tests/test_unit_test_run.py`** — 新增 `test_archive_endpoint_returns_zip_and_skips_symlinks`：校验 zip 内容与顶层目录名、保留空目录、跳过符号链接、用例内部目录回退、缺失目录 / 空路径 400、无 `X-Session-ID` 也可下载
+
+---
+
 ## [未发布] — 2026-12-29 — 单元 / 集成测试报告导出接口放行 X-Session-ID 校验
 
 ### 变更 — 报告导出（返回 xlsx 二进制流）不再要求请求头，便于脚本 / 外部工具直接下载
