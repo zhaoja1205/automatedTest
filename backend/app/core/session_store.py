@@ -31,7 +31,7 @@ class SessionState:
 
         # --- 用例 & 配置（per-session） ---
         self.test_cases: list = []
-        # 绑定的项目外壳 ID（creator_projects/<id>）；空 = 临时会话
+        # 绑定的项目外壳 ID（creator_projects/<项目名>）；空 = 临时会话
         self.project_id: str = ""
         # 当前 session 里的用例来自项目的哪个版本；执行开始时定格，
         # 避免执行中途切换版本导致历史记录回写到别的版本名下

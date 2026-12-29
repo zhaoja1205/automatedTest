@@ -1,7 +1,7 @@
 """用例日志在后端服务器的目录约定。
 
 日志不再由前端配置保存路径，与图片下载目录保持同一套逻辑：统一保存在后端。
-绑定项目时保存在项目目录 ``runtime/creator_projects/<project_id>/case_logs`` 下
+绑定项目时保存在项目目录 ``runtime/creator_projects/<项目名>/case_logs`` 下
 （随项目删除）；未绑定项目 / 旧数据使用默认 ``backend/runtime/case_logs``
 （可用环境变量 ``CASE_LOG_STORAGE_ROOT`` 覆盖），目录按「前端 IP + 测试用例
 文件名（上传文件名去扩展名）」隔离，同一台后端服务可以被多个前端共用而互不串台::
@@ -151,15 +151,9 @@ def allowed_log_roots() -> list[str]:
     try:
         from app.core import creator_store
 
-        base = creator_store.BASE_DIR
-        for name in sorted(os.listdir(base)) if os.path.isdir(base) else []:
-            try:
-                if not os.path.isfile(creator_store._project_file(name)):
-                    continue
-            except Exception:
-                continue
+        for _pid, project_path in creator_store.iter_project_dirs():
             for sub in ("case_logs", "logs"):
-                candidate = os.path.join(base, name, sub)
+                candidate = os.path.join(project_path, sub)
                 if os.path.isdir(candidate):
                     roots.append(os.path.abspath(candidate))
     except Exception:

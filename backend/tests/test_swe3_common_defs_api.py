@@ -11,13 +11,15 @@ from app.main import app
 def client(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     from app.core import creator_store
-    # 与测试里写死的 runtime/creator_projects/<pid>/swe3 路径保持一致
+    # 与测试里写死的 runtime/creator_projects/<项目名>/swe3 路径保持一致
     monkeypatch.setattr(creator_store, "BASE_DIR", str(tmp_path / "runtime" / "creator_projects"))
     return TestClient(app, headers={"X-Session-ID": uuid.uuid4().hex})
 
 
 def _seed_engineering(tmp_path, pid):
-    root = tmp_path / "runtime" / "creator_projects" / pid / "swe3" / "engineering_src"
+    from pathlib import Path
+    from app.core import creator_store
+    root = Path(creator_store.swe3_dir(pid)) / "engineering_src"
     (root / "cam").mkdir(parents=True)
     (root / "cfg").mkdir()
     (root / "cam" / "a.h").write_text(

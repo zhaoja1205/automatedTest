@@ -1,7 +1,7 @@
 """从板端下载的用例图片在后端服务器的目录约定。
 
 图片不再由前端配置本地路径，统一保存在后端。绑定项目时保存在项目目录
-``runtime/creator_projects/<project_id>/case_images`` 下（随项目删除）；
+``runtime/creator_projects/<项目名>/case_images`` 下（随项目删除）；
 未绑定项目 / 旧数据使用默认 ``backend/runtime/case_images``（可用环境变量
 ``CASE_IMAGE_STORAGE_ROOT`` 覆盖）。目录按「前端 IP + 测试用例文件名」
 隔离，同一台后端服务可以被多个前端共用而互不串台::

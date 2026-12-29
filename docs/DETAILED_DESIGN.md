@@ -505,7 +505,7 @@ AI 配置方案管理（多套配置快照）：
 
 管理用例创建向导和 ASPICE 文档项目的持久化：
 
-存储路径：`runtime/creator_projects/<project_id>/`
+存储路径：`runtime/creator_projects/<项目名>/`（项目目录以项目名命名，同名项目追加 ` (2)`、` (3)` …；非法文件名字符替换为 `_`；旧 `<project_id>/` 目录仍兼容读取，保存时迁移为项目名；`project.json` 内仍保留唯一 `project_id` 供接口定位）
 
 | 文件 | 说明 |
 |---|---|
@@ -1131,8 +1131,8 @@ test_runner_web/
 │   ├── cleanup_config.json    # 文件清理配置
 │   ├── history.db             # 旧全局执行历史 / 报告（legacy 兼容，仅无项目归属数据）
 │   ├── case_images/           # 旧全局用例图片（legacy 兼容，读取时回退）
-│   ├── creator_projects/      # 项目目录（每个项目一个独立文件夹，存单项目全部信息）
-│   │   └── <project_id>/
+│   ├── creator_projects/      # 项目目录（每个项目一个独立文件夹，以项目名命名）
+│   │   └── <项目名>/          # 同名追加 (2)、(3)…；旧 <project_id>/ 兼容
 │   │       ├── project.json
 │   │       ├── output/        # 导出产物
 │   │       ├── swe1_sources/  # SWE.1 需求源文件

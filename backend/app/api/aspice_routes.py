@@ -2,7 +2,7 @@
 ASPICE 文档模块 API 路由。
 
 提供 SWE.1 需求分析 / SWE.2 架构设计 / SWE.3 详细设计的生成、保存、导出接口。
-与 creator 模块共享同一项目实体（runtime/creator_projects/<id>/project.json）。
+与 creator 模块共享同一项目实体（runtime/creator_projects/<项目名>/project.json）。
 """
 from fastapi import (APIRouter, HTTPException, Request, Query, UploadFile, File, Form,
                      BackgroundTasks)
@@ -503,7 +503,7 @@ async def upload_swe1_source(
     file: UploadFile = File(...),
     source_type: str = Form("engineer_processed"),
 ):
-    """A1 - 上传需求源文件（Excel/Word），存入 runtime/creator_projects/<id>/swe1_sources/，
+    """A1 - 上传需求源文件（Excel/Word），存入 runtime/creator_projects/<项目名>/swe1_sources/，
     返回 file_id 用于后续 preview。"""
     import uuid as _uuid
     from pathlib import Path as _Path

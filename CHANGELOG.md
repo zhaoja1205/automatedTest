@@ -7,6 +7,18 @@
 
 ---
 
+## [未发布] — 2026-12-28 — 项目文件夹改用项目名命名，兼容旧 project_id 目录
+
+### 变更 — `runtime/creator_projects/` 下每个项目目录从 `<project_id>/` 改为 `<项目名>/`
+
+- **`backend/app/core/creator_store.py`** — 新建项目时目录按项目名分配：`<项目名>`，同名项目追加 ` (2)`、` (3)` …，名称中的 `/ \ : * ? " < > |` 等非法文件名字符替换为 `_`、超长截断、空名回退「未命名项目」；按 `project_id` 解析实际目录（含旧 `<project_id>/` 目录兼容，读时无需迁移）；`save_project()` 在项目改名时自动重命名项目目录（保留目录内全部数据，旧 `<project_id>/` 目录在保存时迁移为项目名）；新增 `iter_project_dirs()` 供其他模块扫描项目目录
+- **`backend/app/core/history_store.py`** — `_project_ids_with_history()` 改用 `creator_store.iter_project_dirs()` 读取真实 `project_id`，项目历史库继续按项目目录定位
+- **`backend/app/core/log_store.py`** — `allowed_log_roots()` 改用 `creator_store.iter_project_dirs()` 扫描各项目 `case_logs/` 与 `logs/`
+- **`docs/ARCHITECTURE.md` / `docs/DETAILED_DESIGN.md`** — 项目目录结构示意与存储路径说明改为 `<项目名>/`，补充重名序号、非法字符处理与旧目录兼容说明
+- **`backend/tests/test_project_storage.py` / `test_unified_project.py` / `test_swe3_common_defs_api.py`** — 新增项目名目录、同名序号、非法字符处理、旧 `<project_id>/` 目录兼容与保存迁移、项目改名重命名目录等测试；适配既有测试中的项目目录路径
+
+---
+
 ## [未发布] — 2026-12-28 — 后端为每个项目建立独立文件夹，集中存储单项目全部数据
 
 ### 变更 — 项目执行历史 / 报告 / 图片 / 日志 / 结果 Excel / 工程数据统一落项目目录，旧全局数据只读兼容

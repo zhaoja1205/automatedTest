@@ -1,7 +1,8 @@
 """
 项目存储 — 基于文件系统的 CRUD（ASPICE / 测试 / 统一项目共用）。
 
-每个项目一个独立目录 runtime/creator_projects/<project_id>/：
+每个项目一个独立目录 runtime/creator_projects/<项目名>/（同名追加序号；
+旧项目仍兼容 <project_id>/ 目录）：
 - project.json              项目本体数据
 - output/                   导出文档与产物
 - swe1_sources/             SWE.1 需求源文件
@@ -25,9 +26,115 @@ from app.core import json_store, project_schema
 
 BASE_DIR = os.path.join("runtime", "creator_projects")
 
+# project_id -> 实际项目目录缓存；key 含 BASE_DIR 绝对路径，测试 monkeypatch BASE_DIR 后互不影响
+_PROJECT_DIR_CACHE: dict[tuple[str, str], str] = {}
+_INVALID_DIR_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+_MAX_DIR_NAME_BYTES = 200
+
+
+def _valid_project_id(project_id: str) -> bool:
+    pid = str(project_id or "").strip()
+    if not pid or "/" in pid or "\\" in pid or pid in (".", "..") or os.path.isabs(pid):
+        return False
+    return True
+
+
+def _safe_project_folder_name(name: str) -> str:
+    """把项目名转换为可用的文件夹名（去掉路径分隔符与非法字符，限制长度）。"""
+    text = _INVALID_DIR_CHARS.sub("_", str(name or "").strip())
+    text = text.strip().strip(". ")
+    while len(text.encode("utf-8")) > _MAX_DIR_NAME_BYTES:
+        text = text[:-1]
+    text = text.rstrip(". ")
+    return text or "未命名项目"
+
+
+def _is_folder_variant(folder_name: str, base_name: str) -> bool:
+    return bool(re.fullmatch(re.escape(base_name) + r" \(\d+\)", folder_name))
+
+
+def _project_cache_key(project_id: str) -> tuple[str, str]:
+    return (os.path.abspath(BASE_DIR), str(project_id or "").strip())
+
+
+def _remember_project_dir(project_id: str, path: str) -> None:
+    pid = str(project_id or "").strip()
+    if not pid or not path:
+        return
+    _PROJECT_DIR_CACHE[_project_cache_key(pid)] = os.path.abspath(path)
+
+
+def _forget_project_dir(project_id: str) -> None:
+    pid = str(project_id or "").strip()
+    if not pid:
+        return
+    key = (os.path.abspath(BASE_DIR), pid)
+    _PROJECT_DIR_CACHE.pop(key, None)
+
+
+def _iter_project_entries() -> list[tuple[str, str]]:
+    """扫描 BASE_DIR 下所有含 project.json 的项目目录，返回 (project_id, 目录路径)。"""
+    base = BASE_DIR
+    if not os.path.isdir(base):
+        return []
+    out: list[tuple[str, str]] = []
+    for folder in sorted(os.listdir(base)):
+        path = os.path.join(base, folder)
+        if not os.path.isdir(path):
+            continue
+        pf = os.path.join(path, "project.json")
+        if not os.path.isfile(pf):
+            continue
+        try:
+            with open(pf, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            pid = str(data.get("project_id") or folder).strip() or folder
+        except Exception:
+            pid = folder
+        out.append((pid, path))
+    return out
+
+
+def iter_project_dirs() -> list[tuple[str, str]]:
+    """返回全部项目 ``(project_id, 项目目录绝对路径)``（按目录名排序）。"""
+    return [(pid, os.path.abspath(path)) for pid, path in _iter_project_entries()]
+
+
+def _allocate_project_dir(name: str) -> str:
+    """按项目名分配唯一目录：优先 <项目名>，重名时追加 `` (2)``、`` (3)`` …。"""
+    base_abs = os.path.abspath(BASE_DIR)
+    os.makedirs(base_abs, exist_ok=True)
+    safe = _safe_project_folder_name(name)
+    idx = 1
+    while True:
+        candidate = safe if idx == 1 else f"{safe} ({idx})"
+        path = os.path.join(base_abs, candidate)
+        if not os.path.exists(path):
+            return path
+        idx += 1
+
+
+def _resolve_project_dir(project_id: str) -> str:
+    """按 project_id 定位项目目录（新项目目录名为项目名，旧项目可能是 <project_id>/）。"""
+    pid = str(project_id or "").strip()
+    if not _valid_project_id(pid):
+        return ""
+    key = _project_cache_key(pid)
+    cached = _PROJECT_DIR_CACHE.get(key)
+    if cached:
+        if os.path.isdir(cached) and os.path.isfile(os.path.join(cached, "project.json")):
+            return cached
+        _PROJECT_DIR_CACHE.pop(key, None)
+    for entry_pid, path in _iter_project_entries():
+        if entry_pid == pid:
+            abs_path = os.path.abspath(path)
+            _PROJECT_DIR_CACHE[key] = abs_path
+            return abs_path
+    return ""
+
 
 def _project_dir(project_id: str) -> str:
-    return os.path.join(BASE_DIR, project_id)
+    return _resolve_project_dir(project_id) or os.path.join(BASE_DIR, str(project_id or ""))
 
 
 def _project_file(project_id: str) -> str:
@@ -36,39 +143,36 @@ def _project_file(project_id: str) -> str:
 
 def project_exists(project_id: str) -> bool:
     """项目目录是否存在（仅检查 project.json，不触发读时迁移）。"""
-    pid = str(project_id or "").strip()
-    if not pid or "/" in pid or "\\" in pid or pid in (".", "..") or os.path.isabs(pid):
-        return False
-    return os.path.isfile(_project_file(pid))
+    return bool(_resolve_project_dir(project_id))
 
 
 def project_dir(project_id: str) -> str:
-    """项目根目录：runtime/creator_projects/<id>/"""
+    """项目根目录：runtime/creator_projects/<项目名>/（兼容旧 <project_id>/）"""
     return _project_dir(project_id)
 
 
 def output_dir(project_id: str) -> str:
-    """项目导出产物目录：runtime/creator_projects/<id>/output/"""
+    """项目导出产物目录：<项目目录>/output/"""
     return os.path.join(_project_dir(project_id), "output")
 
 
 def swe1_sources_dir(project_id: str) -> str:
-    """SWE.1 需求源文件目录：runtime/creator_projects/<id>/swe1_sources/"""
+    """SWE.1 需求源文件目录：<项目目录>/swe1_sources/"""
     return os.path.join(_project_dir(project_id), "swe1_sources")
 
 
 def swe3_dir(project_id: str) -> str:
-    """SWE.3 工程代码 / 扫描缓存目录：runtime/creator_projects/<id>/swe3/"""
+    """SWE.3 工程代码 / 扫描缓存目录：<项目目录>/swe3/"""
     return os.path.join(_project_dir(project_id), "swe3")
 
 
 def test_cases_dir(project_id: str) -> str:
-    """测试项目加载的用例目录：runtime/creator_projects/<id>/test_cases/"""
+    """测试项目加载的用例目录：<项目目录>/test_cases/"""
     return os.path.join(_project_dir(project_id), "test_cases")
 
 
 def test_runs_dir(project_id: str) -> str:
-    """测试项目执行记录目录：runtime/creator_projects/<id>/test_runs/"""
+    """测试项目执行记录目录：<项目目录>/test_runs/"""
     return os.path.join(_project_dir(project_id), "test_runs")
 
 
@@ -78,17 +182,17 @@ def history_db_path(project_id: str) -> str:
 
 
 def case_images_dir(project_id: str) -> str:
-    """项目用例图片根目录：runtime/creator_projects/<id>/case_images/"""
+    """项目用例图片根目录：<项目目录>/case_images/"""
     return os.path.join(_project_dir(project_id), "case_images")
 
 
 def case_logs_dir(project_id: str) -> str:
-    """项目用例日志根目录（含归档日志 / 执行日志）：runtime/creator_projects/<id>/case_logs/"""
+    """项目用例日志根目录（含归档日志 / 执行日志）：<项目目录>/case_logs/"""
     return os.path.join(_project_dir(project_id), "case_logs")
 
 
 def project_logs_dir(project_id: str) -> str:
-    """项目会话内执行的原始用例日志目录：runtime/creator_projects/<id>/logs/"""
+    """项目会话内执行的原始用例日志目录：<项目目录>/logs/"""
     return os.path.join(_project_dir(project_id), "logs")
 
 
@@ -122,10 +226,8 @@ def list_projects(project_type: Optional[str] = None) -> list[dict]:
     """
     os.makedirs(BASE_DIR, exist_ok=True)
     result = []
-    for name in sorted(os.listdir(BASE_DIR)):
-        pf = _project_file(name)
-        if not os.path.isfile(pf):
-            continue
+    for name, path in _iter_project_entries():
+        pf = os.path.join(path, "project.json")
         try:
             with open(pf, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -153,10 +255,8 @@ def list_all_projects() -> list[dict]:
     """
     os.makedirs(BASE_DIR, exist_ok=True)
     result = []
-    for name in sorted(os.listdir(BASE_DIR)):
-        pf = _project_file(name)
-        if not os.path.isfile(pf):
-            continue
+    for name, path in _iter_project_entries():
+        pf = os.path.join(path, "project.json")
         try:
             with open(pf, "r", encoding="utf-8") as f:
                 data = json.load(f)
@@ -230,28 +330,57 @@ def create_project(name: str, project_type: str = "aspice",
         project["platform"] = (platform or "").strip()
         if project["project_code"]:
             project["aspice"]["project_code"] = project["project_code"]
-    os.makedirs(_project_dir(project_id), exist_ok=True)
+    root = _allocate_project_dir(name)
+    os.makedirs(root, exist_ok=True)
+    _save_in_dir(root, project)
+    _remember_project_dir(project_id, root)
     if project_type in ("test", "unified"):
         _ensure_test_dirs(project_id)
     else:
         ensure_project_dirs(project_id)
-    _save(project)
     return project
 
 
+def _rename_project_dir(project_id: str, current_root: str, name: str) -> str:
+    """项目目录名跟随项目名；旧 <project_id>/ 目录在保存时迁移为项目名。"""
+    desired = _safe_project_folder_name(name)
+    current_name = os.path.basename(os.path.normpath(current_root))
+    if current_name == desired or _is_folder_variant(current_name, desired):
+        return current_root
+    target = _allocate_project_dir(name)
+    try:
+        os.rename(current_root, target)
+    except OSError:
+        return current_root
+    abs_target = os.path.abspath(target)
+    _remember_project_dir(project_id, abs_target)
+    return abs_target
+
+
 def save_project(project: dict) -> None:
-    """保存项目（原子写 + 项目级文件锁）。"""
+    """保存项目（原子写 + 项目级文件锁）；项目改名时同步重命名项目目录。"""
+    pid = project["project_id"]
+    os.makedirs(BASE_DIR, exist_ok=True)
+    root = _resolve_project_dir(pid)
+    if root:
+        root = _rename_project_dir(pid, root, project.get("name", ""))
+    else:
+        root = _allocate_project_dir(project.get("name", ""))
+    os.makedirs(root, exist_ok=True)
+    _remember_project_dir(pid, root)
     project["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    os.makedirs(_project_dir(project["project_id"]), exist_ok=True)
-    with json_store.file_lock(_project_file(project["project_id"])):
-        _save(project)
+    with json_store.file_lock(os.path.join(root, "project.json")):
+        _save_in_dir(root, project)
 
 
 def delete_project(project_id: str) -> bool:
     """删除项目目录。"""
-    d = _project_dir(project_id)
-    if os.path.isdir(d):
-        shutil.rmtree(d)
+    root = _resolve_project_dir(project_id)
+    if not root:
+        return False
+    if os.path.isdir(root):
+        shutil.rmtree(root)
+        _forget_project_dir(project_id)
         return True
     return False
 
@@ -441,6 +570,10 @@ def save_case_excel(project_id: str, version: str, filename: str, content: bytes
 
 
 # ---- 内部辅助 ----
+
+def _save_in_dir(root: str, project: dict) -> None:
+    json_store.atomic_write_json(os.path.join(root, "project.json"), project)
+
 
 def _save(project: dict) -> None:
     pf = _project_file(project["project_id"])

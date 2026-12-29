@@ -549,23 +549,20 @@ class ProjectHistoryRouter:
 
     def _project_ids_with_history(self) -> list[str]:
         creator = self._creator_store()
-        base = creator.BASE_DIR
-        try:
-            names = sorted(os.listdir(base))
-        except OSError:
-            return []
         ids: list[str] = []
-        for name in names:
-            if not self._valid_project_id(name):
+        try:
+            entries = creator.iter_project_dirs()
+        except Exception:
+            return []
+        for pid, project_path in entries:
+            if not self._valid_project_id(pid):
                 continue
             try:
-                if not os.path.isfile(creator._project_file(name)):
-                    continue
-                if not os.path.isfile(creator.history_db_path(name)):
+                if not os.path.isfile(os.path.join(project_path, "test_runs", "history.db")):
                     continue
             except Exception:
                 continue
-            ids.append(name)
+            ids.append(pid)
         return ids
 
     def _all_stores(self) -> list[HistoryStore]:

@@ -1,6 +1,6 @@
 """项目关联存储（P1）：links.json 的读写与校验。
 
-位置：runtime/creator_projects/<project_id>/links.json
+位置：runtime/creator_projects/<项目名>/links.json
 与 project.json 共用项目级文件锁（锁文件 <project.json>.lock），
 读改写全程持锁；写入走 json_store.atomic_write_json。
 

@@ -151,7 +151,9 @@ def test_save_project_is_atomic_and_lockable():
     pid = p["project_id"]
     p["name"] = "改名"
     creator_store.save_project(p)
-    pf = os.path.join(creator_store.BASE_DIR, pid, "project.json")
+    pf = os.path.join(creator_store.project_dir(pid), "project.json")
     assert os.path.isfile(pf)
+    # 项目改名后目录名跟随项目名
+    assert os.path.basename(creator_store.project_dir(pid)) == "改名"
     # 临时文件不残留
     assert not [n for n in os.listdir(os.path.dirname(pf)) if n.endswith(".tmp")]

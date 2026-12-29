@@ -2275,7 +2275,7 @@ def export_swe3(project: dict, out_dir, template_name: str = "swe3_detail", proj
 
     # —— 推送 D → 推送 H 桥接：把 scan_cache 和 focus_functions 融合进 modules ——
     if project_root is None:
-        project_root = out_dir.parent  # runtime/creator_projects/<pid>/output -> <pid>/
+        project_root = out_dir.parent  # runtime/creator_projects/<项目名>/output -> <项目名>/
     try:
         from app.core import arch_swe3_bridge
         project = arch_swe3_bridge.enrich_modules_from_push_d(project, Path(project_root))

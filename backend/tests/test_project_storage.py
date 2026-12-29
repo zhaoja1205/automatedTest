@@ -1,6 +1,6 @@
 """项目独立存储：每个项目一个目录，执行历史 / 报告 / 图片 / 日志 / 工程数据落入项目内。
 
-- 项目目录 ``runtime/creator_projects/<project_id>/`` 下自带 output / swe1_sources /
+- 项目目录 ``runtime/creator_projects/<项目名>/`` 下自带 output / swe1_sources /
   swe3 / case_images / case_logs / logs 等子目录；
 - 执行历史与报告写 ``<项目目录>/test_runs/history.db``，旧全局库仍可读；
 - 用例图片 / 日志按项目目录定位，项目目录没有时回退旧全局目录；
@@ -115,6 +115,70 @@ def test_aspice_project_also_gets_common_project_subdirs(project_base):
         creator_store.project_logs_dir,
     ):
         assert os.path.isdir(path_fn(pid)), path_fn.__name__
+
+
+def test_project_folder_uses_project_name(project_base):
+    project = creator_store.create_project("我的项目", project_type="unified")
+    pid = project["project_id"]
+    folder = creator_store.project_dir(pid)
+    assert os.path.basename(folder) == "我的项目"
+    assert os.path.isfile(os.path.join(folder, "project.json"))
+    assert os.path.basename(folder) != pid
+
+    # 同名项目追加序号，project_id 分别可定位
+    second = creator_store.create_project("我的项目", project_type="unified")
+    assert os.path.basename(creator_store.project_dir(second["project_id"])) == "我的项目 (2)"
+    assert creator_store.get_project(pid)["project_id"] == pid
+    assert creator_store.get_project(second["project_id"])["project_id"] == second["project_id"]
+
+
+def test_project_folder_sanitizes_name(project_base):
+    project = creator_store.create_project('a/b:c*d?e"f<g>h|i', project_type="aspice")
+    folder = os.path.basename(creator_store.project_dir(project["project_id"]))
+    assert folder == "a_b_c_d_e_f_g_h_i"
+    assert os.path.isdir(creator_store.project_dir(project["project_id"]))
+
+    unnamed = creator_store.create_project("   ", project_type="aspice")
+    assert os.path.basename(creator_store.project_dir(unnamed["project_id"])) == "未命名项目"
+
+
+def test_legacy_id_folder_compat_and_migrates_on_save(project_base):
+    pid = "legacy123456"
+    pdir = project_base / pid
+    pdir.mkdir(parents=True)
+    (pdir / "project.json").write_text(
+        '{"project_id": "legacy123456", "project_type": "aspice", "name": "旧项目"}',
+        encoding="utf-8",
+    )
+
+    assert creator_store.project_exists(pid) is True
+    assert creator_store.get_project(pid)["name"] == "旧项目"
+    assert creator_store.project_dir(pid) == os.path.abspath(str(pdir))
+
+    project = creator_store.get_project(pid)
+    project["name"] = "旧项目"
+    creator_store.save_project(project)
+    assert not pdir.exists()
+    assert os.path.basename(creator_store.project_dir(pid)) == "旧项目"
+    assert os.path.isfile(os.path.join(creator_store.project_dir(pid), "project.json"))
+
+
+def test_project_rename_moves_folder_keeping_data(project_base):
+    project = creator_store.create_project("旧名字", project_type="unified")
+    pid = project["project_id"]
+    old_dir = creator_store.project_dir(pid)
+    marker = os.path.join(creator_store.swe3_dir(pid), "keep.txt")
+    os.makedirs(os.path.dirname(marker), exist_ok=True)
+    with open(marker, "w", encoding="utf-8") as f:
+        f.write("x")
+
+    project["name"] = "新名字"
+    creator_store.save_project(project)
+    new_dir = creator_store.project_dir(pid)
+    assert not os.path.isdir(old_dir)
+    assert os.path.basename(new_dir) == "新名字"
+    assert os.path.isfile(os.path.join(new_dir, "swe3", "keep.txt"))
+    assert creator_store.get_project(pid)["name"] == "新名字"
 
 
 # ---- 执行历史 / 报告按项目路由 ----

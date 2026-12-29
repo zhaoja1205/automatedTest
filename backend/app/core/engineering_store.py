@@ -1,6 +1,6 @@
 """SWE.3 推送 D — 工程代码上传 / 解压 / 查询。
 
-- 存储布局：runtime/creator_projects/<id>/swe3/
+- 存储布局：runtime/creator_projects/<项目名>/swe3/
     engineering_src/                  解压后的 zip 内容
     engineering_meta.json             解压后的概要（文件数/SDK数/样例）
     scan_cache/<component_id>.json    单模块扫描结果（code_scanner.py 落盘）

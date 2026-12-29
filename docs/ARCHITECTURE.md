@@ -198,8 +198,8 @@ test_runner_web/
 │   ├── uploads/  logs/  output/
 │   └── runtime/                     # 运行时数据（gitignored）
 │       ├── profiles/                # 平台配置（defaults / boards / projects / _drafts）
-│       ├── creator_projects/        # 项目持久化目录（每个项目一个独立文件夹，存单项目全部信息）
-│       │   └── <project_id>/
+│       ├── creator_projects/        # 项目持久化目录（每个项目一个独立文件夹，以项目名命名）
+│       │   └── <项目名>/            # 同名项目追加 (2)、(3)…
 │       │       ├── project.json                 # 项目元数据 / 阶段数据
 │       │       ├── output/                      # 导出文档与产物
 │       │       ├── swe1_sources/                # SWE.1 需求源文件
@@ -439,7 +439,7 @@ test_runner_web/
   - `POST /export-cases`：把生成的用例写入 xlsx 模板并生成下载文件
   - `POST /unit-test/source-scan`、`/unit-test/divide-modules`、`/unit-test/generate-scaffold`：单元测试源码扫描、AI 模块划分、测试目录脚手架
   - `GET /download/{filename}`：下载导出文件
-- **`backend/app/core/creator_store.py`**：用例项目 / ASPICE 项目共用存储（`runtime/creator_projects/<id>/project.json`），另有 `project_schema.py`、`platform_store.py` 统一项目与平台配置结构
+- **`backend/app/core/creator_store.py`**：用例项目 / ASPICE 项目共用存储（每个项目一个目录 `runtime/creator_projects/<项目名>/`，旧 `<project_id>/` 目录兼容读取），另有 `project_schema.py`、`platform_store.py` 统一项目与平台配置结构
 - **`backend/app/api/unit_run_routes.py` / `unit_report_routes.py` / `integration_routes.py` / `integration_report_routes.py`**：单元测试与集成测试的扫描、运行、报告
 
 #### 平台配置驱动
@@ -477,7 +477,7 @@ ASPICE 文档模块是 v4.0.0 新增的核心功能，覆盖 Automotive SPICE SW
 - SWE.1 需求保存/校验/导出（含 R1 回灌 API：源文件上传/预览/确认/模板管理）
 - SWE.2 架构数据保存/生成/导出（含 AI 函数简介补全）
 - SWE.3 详细设计数据保存/生成/导出（含工程扫描/聚焦函数/AI 增强）
-- 与 creator 模块共享同一项目实体（`runtime/creator_projects/<id>/project.json`）
+- 与 creator 模块共享同一项目实体（`runtime/creator_projects/<项目名>/project.json`）
 
 #### 4.9.2 数据模型层：`backend/app/schemas/aspice/`
 
@@ -1073,7 +1073,7 @@ sequenceDiagram
 
 - SSH 配置：前端填写后通过 REST 发给后端，按 session 持久化到 `config_store.py`（JSON 文件）
 - 工作区配置：前端填写后通过 REST 发给后端，按 session 持久化
-- ASPICE / 用例创建项目数据：持久化到 `runtime/creator_projects/<id>/`（每个项目独立文件夹；`project.json` 存项目本体，`output/`、`swe1_sources/`、`swe3/`、`test_cases/`、`test_runs/`、`case_images/`、`case_logs/`、`logs/` 存该项目全部分析与执行数据；旧全局 `runtime/history.db`、`runtime/case_images`、`runtime/case_logs` 仅作 legacy 兼容读取）
+- ASPICE / 用例创建项目数据：持久化到 `runtime/creator_projects/<项目名>/`（同名项目追加 ` (2)` 等序号，项目改名保存时目录随之重命名；旧 `<project_id>/` 目录仍兼容读取）（每个项目独立文件夹；`project.json` 存项目本体，`output/`、`swe1_sources/`、`swe3/`、`test_cases/`、`test_runs/`、`case_images/`、`case_logs/`、`logs/` 存该项目全部分析与执行数据；旧全局 `runtime/history.db`、`runtime/case_images`、`runtime/case_logs` 仅作 legacy 兼容读取）
 - 代码分析项目数据：持久化到 `runtime/classdiag_projects/` 和 `runtime/seqdiag_projects/`
 - SWE.1 列映射模板：持久化到 `runtime/swe1_mapping_templates/`
 
