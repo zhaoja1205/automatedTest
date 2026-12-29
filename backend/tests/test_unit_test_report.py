@@ -222,6 +222,8 @@ def test_report_export_uses_project_template(tmp_path):
     assert sheet["S12"].value == "2024-05-01"
     assert sheet["A15"].value == 4
     assert sheet["P15"].value == "未执行"
+    # 只有 4 条用例，但数据表最少保留 5 行（第 12~16 行）
+    assert sheet.max_row == 16
 
     # 新模板统计区位于 O2:Q7，按用例结果覆盖公式引用固定行的问题
     assert sheet["P3"].value == 4
@@ -241,6 +243,8 @@ def test_report_export_uses_project_template(tmp_path):
     assert coverage["C3"].value == "100.0%"
     assert coverage["D3"].value == "22/22"
     assert coverage["G3"].value == "88.5%"
+    # 只有 2 个有用例的文件，模板多余空行已删除，最少保留 5 行（第 3~7 行）
+    assert coverage.max_row == 7
 
     # Summary results of software 按源文件填写（供 Software Unit Verfication A 汇总）
     summary = workbook["Summary results of software"]
@@ -252,16 +256,22 @@ def test_report_export_uses_project_template(tmp_path):
     assert summary["P4"].value == 1
     assert summary["Q4"].value == pytest.approx(0.75)
     assert summary["R4"].value == pytest.approx(0.25)
+    # 3 个源文件按最少 5 行保留（第 4~8 行），汇总公式范围同步收窄到第 8 行
+    assert summary.max_row == 8
+    verification = workbook["Software Unit Verfication A"]
+    assert verification["B13"].value == "=SUM('Summary results of software'!N4:N8)"
+    assert verification["C13"].value == "=SUM('Summary results of software'!O4:O8)"
+    assert verification["D13"].value == "=SUM('Summary results of software'!P4:P8)"
 
-    # 第二个模块表的行数与用例数一致（模板空行已清理）
+    # 第二个模块表的行数与用例数一致（少于 5 行按 5 行保留）
     fallback = workbook["M02_fallback.cpp"]
     assert fallback.cell(12, 6).value == "OnlyMacro"
-    assert fallback.max_row == 12
+    assert fallback.max_row == 16
 
     empty = workbook["M03_empty.cpp"]
     assert empty["A12"].value is None
     assert empty["P3"].value == 0
-    assert empty.max_row == 12
+    assert empty.max_row == 16
     assert empty["A12"].border.left.style == "thin"
 
     # Outline 2.2 Test object：B 为大单元格，右侧按 Module 层级填充
@@ -276,16 +286,17 @@ def test_report_export_uses_project_template(tmp_path):
     assert outline["H12"].value == "Module 1.1.3: empty.cpp"
     assert outline["I12"].value == "M03_empty.cpp"
     assert outline["J10"].value == "Run"
-    assert outline.max_row == 14
-    assert outline["C13"].value.startswith("Software compilers")
-    assert outline["C14"].value.startswith("D004-F086.001")
+    # 2.2 表格最少保留 5 行（10~14 行），说明行紧随其后（15/16 行）
+    assert outline.max_row == 16
+    assert outline["C15"].value.startswith("Software compilers")
+    assert outline["C16"].value.startswith("D004-F086.001")
     ranges = {str(rng) for rng in outline.merged_cells.ranges}
     assert {
-        "B10:B12", "C10:C12", "D10:G12", "C13:R13", "C14:R14",
+        "B10:B14", "C10:C12", "D10:G12", "C15:R15", "C16:R16",
     } <= ranges
     assert outline.row_dimensions[10].height == 22.0
-    assert outline.row_dimensions[13].height == 57.0
-    assert outline.row_dimensions[14].height == 90.0
+    assert outline.row_dimensions[15].height == 57.0
+    assert outline.row_dimensions[16].height == 90.0
 
 
 def test_export_fills_coverage_rows_for_multiple_files(tmp_path):
@@ -300,9 +311,10 @@ def test_export_fills_coverage_rows_for_multiple_files(tmp_path):
     assert [coverage.cell(row, 2).value for row in (3, 4, 5)] == [
         "demo.cpp", "fallback.cpp", "third.cpp",
     ]
-    # 新模板覆盖率统计表没有脚注行，剩余空白数据行保持模板样式
-    assert coverage["A7"].value is None
-    assert coverage.max_row == 42
+    # 新模板覆盖率统计表没有脚注行，按 3 个文件内容行自动裁掉多余空行并保留最少 5 行
+    assert coverage.max_row == 7
+    assert coverage.cell(7, 8).value is None
+    assert coverage.cell(7, 8).border.bottom.style == "thin"
 
 
 def test_export_extends_rows_with_full_borders(tmp_path):
@@ -358,11 +370,11 @@ def test_export_outline_keeps_only_needed_module_rows(tmp_path):
     assert [outline.cell(10, column).value for column in (10, 11, 12)] == [
         "SetConfig", "GetErrorSize", "GetErrorInfo",
     ]
-    # 模板中多余的 2.2 模块行全部删除，说明行直接紧随其后
-    assert outline.max_row == 12
+    # 多余的 2.2 模块行全部删除，2.2 表格最少保留 5 行（10~14 行），说明行紧随其后
+    assert outline.max_row == 16
     assert "D10:G10" in {str(rng) for rng in outline.merged_cells.ranges}
-    assert "C11:R11" in {str(rng) for rng in outline.merged_cells.ranges}
-    assert "C12:R12" in {str(rng) for rng in outline.merged_cells.ranges}
+    assert "C15:R15" in {str(rng) for rng in outline.merged_cells.ranges}
+    assert "C16:R16" in {str(rng) for rng in outline.merged_cells.ranges}
 
 
 def test_export_keeps_empty_module_table_and_outline_for_untested_file(tmp_path):
@@ -378,7 +390,8 @@ def test_export_keeps_empty_module_table_and_outline_for_untested_file(tmp_path)
     ]
     sheet = workbook["M01_empty.cpp"]
     assert sheet["A11"].value == "Case 序号"
-    assert sheet.max_row == 12
+    # 无用例文件也保留 5 行空白数据行（第 12~16 行）
+    assert sheet.max_row == 16
     assert sheet["A12"].value is None
     assert sheet["P3"].value == 0
     assert sheet["Q7"].value == 0
@@ -391,12 +404,42 @@ def test_export_keeps_empty_module_table_and_outline_for_untested_file(tmp_path)
     assert outline["H10"].value == "Module 1.1.1: empty.cpp"
     assert outline["I10"].value == "M01_empty.cpp"
     assert outline["J10"].value is None
-    assert outline.max_row == 12
+    assert outline.max_row == 16
     ranges = {str(rng) for rng in outline.merged_cells.ranges}
-    assert {"D10:G10", "C11:R11", "C12:R12"} <= ranges
+    assert {"D10:G10", "C15:R15", "C16:R16"} <= ranges
 
     coverage = workbook["覆盖率结果统计Coverage Statistics"]
     assert [coverage.cell(3, column).value for column in range(1, 9)] == [None] * 8
+    assert coverage.max_row == 7
+    assert workbook["Summary results of software"].max_row == 8
+
+
+def test_export_extends_coverage_and_summary_rows_beyond_template(tmp_path):
+    root = tmp_path / "many_files_root"
+    for index in range(1, 42):
+        case = root / "1_Demo" / "1.1_dev" / f"1.1.{index}_unit{index}"
+        _write(case / f"test_unit{index}.cpp", _FALLBACK_FILE)
+
+    report = _build_report(UnitReportRequest(directory=str(root)))
+    expected_units = [item["unit"] for item in report["files"] if item["rows"]]
+    assert len(expected_units) == 41
+    workbook = __import__("openpyxl").load_workbook(_export_workbook(report))
+
+    coverage = workbook["覆盖率结果统计Coverage Statistics"]
+    assert coverage.max_row == 43
+    assert coverage.cell(43, 1).value == 41
+    assert coverage.cell(43, 2).value == expected_units[-1]
+    assert coverage.cell(43, 8).border.bottom.style == "thin"
+
+    summary = workbook["Summary results of software"]
+    assert summary.max_row == 44
+    assert summary["C44"].value == expected_units[-1]
+    assert summary["N44"].value == 1
+    assert summary.cell(44, 25).border.bottom.style == "thin"
+    verification = workbook["Software Unit Verfication A"]
+    assert verification["B13"].value == "=SUM('Summary results of software'!N4:N44)"
+    assert verification["C13"].value == "=SUM('Summary results of software'!O4:O44)"
+    assert verification["D13"].value == "=SUM('Summary results of software'!P4:P44)"
 
 
 def test_export_endpoint_is_exempt_from_session_header(tmp_path):

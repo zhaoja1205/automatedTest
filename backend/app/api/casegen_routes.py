@@ -1610,7 +1610,7 @@ void *UT_Addr_getHandlePrivBR24H128(void)
 // CASE_BEGIN
 // Case 序号: 1
 // 详细设计ID: N/A
-// Unit: {source_name}
+// Unit: {plan['category']}
 // Function: <被测函数名>
 // Test Suite: <测试套件名>
 // Test Case: <测试用例名>
@@ -1630,7 +1630,7 @@ TEST_F(ExampleSuite, ExampleCase) {{
 
 - `Case 序号` 在同一文件中从 1 开始递增，必须唯一。
 - 如果本次任务用户提供了详细设计文档（例如给出了路径或编号），请先阅读并把每个用例映射到对应的详细设计ID；未提供时统一填 `N/A`。
-- `Unit` 填被测源文件名，例如 `{source_name}`。
+- `Unit` 填该源文件所属的 Module 类别 / 分区名称（例如 `CameraModule`、`Serializer`、`PMIC`），不要填写器件型号（如 `imx623`）、测试文件名或被测源文件名；本测试目录对应的类别为 `{plan['category']}`。
 - `Test Suite` 与 `Test Case` 要能唯一定位该用例，建议与实际的 `TEST` / `TEST_F` 名称一致。
 - `Test Input` 和 `Expected Result` 如果包含换行，请用字面量 `\\n` 转义，保证字段仍然只有一行。
 

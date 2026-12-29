@@ -7,6 +7,25 @@
 
 ---
 
+## [未发布] — 2026-12-29 — 修正单元测试提示词 Unit 字段含义
+
+### 修复 — Unit 列应填写所属 Module 类别 / 分区名称而不是器件型号或被测文件名
+
+- **`backend/app/api/casegen_routes.py`** — 单文件单元测试提示词（`AI_PROMPT.md`）中 `CASE_BEGIN` 示例的 `// Unit:` 改为当前 Module 类别 `{plan['category']}`（如 `CameraModule`、`Serializer`、`PMIC`），并明确说明 `Unit` 填该源文件所属类别 / 分区名称，不要填写器件型号（如 `imx623`）、测试文件名或被测源文件名
+- **`backend/tests/test_unit_test_scaffold.py`** — 断言生成的提示词包含 `// Unit: Serializer`（类别名）及「不要填写器件型号」等新说明
+- **`backend/app/api/unit_report_routes.py`** — 同步适配当前模板的汇总表行数（改为从模板实际行数动态计算）并在增删行时保留 / 清理行内合并单元格
+
+---
+
+## [未发布] — 2026-12-29 — 单元测试导出表格按内容自动增删行
+
+### 新增 — 覆盖率统计与软件汇总表按内容行数自动增删模板行
+
+- **`backend/app/api/unit_report_routes.py`** — 新增 `_resize_template_rows()`：数据行多于模板预留行时从首行复制整行样式插入，少于预留行时删除多余空行；各数据表统一设置最少保留 5 行（`_MIN_TABLE_ROWS = 5`，没有数据也保留 5 行带边框的空白行）；覆盖率统计表按实际有覆盖率数据的文件数在 3~42 行模板基础上自动增删，`Summary results of software` 按源文件数在 4~43 行基础上自动增删，并同步更新 `Software Unit Verfication A` 的 `B13/C13/D13` 合计公式范围（如 `N4:N8`、`N4:N44`）；Module 表（M 表）与 Outline 2.2 表格同样最少保留 5 行
+- **`backend/tests/test_unit_test_report.py`** — 更新/新增导出断言：覆盖率表 2 个文件保留第 3~7 行、3 个文件同样保留 5 行、空数据保留 5 行；汇总表 3 个源文件保留第 4~8 行且合计公式同步为 `N4:N8`、空文件保留 5 行；Module 表与 Outline 2.2 表格不足 5 行时补齐到 5 行，说明行随之下移到第 15/16 行；超过 40 个文件时覆盖率扩到第 43 行、汇总扩到第 44 行并保持新增行边框与公式范围 `N4:N44`
+
+---
+
 ## [未发布] — 2026-12-29 — 单元测试报告模板更新为 V1.1 版
 
 ### 变更 — 切换单元测试报告导出模板并适配新工作簿结构

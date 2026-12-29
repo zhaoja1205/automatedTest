@@ -141,7 +141,9 @@ def test_generate_creates_fixed_template_and_is_idempotent(tmp_path):
     assert "// CASE_BEGIN" in prompt
     assert "// Case 序号:" in prompt
     assert "// 详细设计ID:" in prompt
-    assert "// Unit:" in prompt
+    assert "// Unit: Serializer" in prompt
+    assert "不要填写器件型号" in prompt
+    assert "CameraModule" in prompt and "imx623" in prompt
     assert "// Function:" in prompt
     assert "// Test Suite:" in prompt
     assert "// Test Case:" in prompt

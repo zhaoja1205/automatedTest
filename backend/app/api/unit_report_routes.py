@@ -412,6 +412,7 @@ _MODULE_FIRST_DATA_ROW = 12
 _MODULE_TEMPLATE_DATA_ROWS = 22  # 模板在 12~33 行预留了带样式的数据行
 _MODULE_TABLE_COLUMNS = 21      # A~U：19 个用例字段 + 测试日志链接 + BugID
 _MODULE_COLUMN_KEYS = [key for _, key in REPORT_COLUMNS]
+_MIN_TABLE_ROWS = 5             # 各数据表最少保留的数据行数（无数据也保留 5 行）
 
 
 def _module_sheet_title(item: dict, used: set[str], index: int) -> str:
@@ -473,8 +474,8 @@ def _fill_module_sheet(sheet, item: dict, title: str) -> None:
                 value = int(value)
             sheet.cell(excel_row, column, value)
 
-    # 无用例的源文件也保留一行带边框的空白数据行，让报告里仍能看到完整空表
-    kept_rows = max(len(rows), 1)
+    # 无用例的源文件也保留至少 5 行带边框的空白数据行，让报告里仍能看到完整空表
+    kept_rows = max(len(rows), _MIN_TABLE_ROWS)
     if kept_rows < _MODULE_TEMPLATE_DATA_ROWS:
         sheet.delete_rows(
             _MODULE_FIRST_DATA_ROW + kept_rows,
@@ -563,7 +564,8 @@ def _fill_outline_sheet(workbook, items: list[dict], titles: list[str]) -> None:
 
     sheet = workbook["Outline"]
     layout = _outline_layout(items, titles)
-    needed_rows = layout[-1]["end"] - _OUTLINE_TABLE_START + 1
+    needed_rows = max(
+        layout[-1]["end"] - _OUTLINE_TABLE_START + 1, _MIN_TABLE_ROWS)
 
     tool_start_row = _OUTLINE_TABLE_START + _OUTLINE_TEMPLATE_TABLE_ROWS
     template_height = sheet.row_dimensions[_OUTLINE_TABLE_START].height or 45.6
@@ -694,26 +696,50 @@ def _coverage_remark(item: dict) -> str:
     return "，".join(remark_parts)
 
 
+def _resize_template_rows(
+    sheet, first_row: int, template_rows: int, needed_rows: int,
+    max_column: int,
+) -> None:
+    """按内容行数增删模板数据行：多则复制首行样式插入，少则删除多余空行。"""
+    delta = needed_rows - template_rows
+    if delta > 0:
+        insert_at = first_row + template_rows
+        template_merges = [
+            (rng.min_col, rng.max_col) for rng in sheet.merged_cells.ranges
+            if rng.min_row == first_row and rng.max_row == first_row
+        ]
+        sheet.insert_rows(insert_at, delta)
+        for offset in range(delta):
+            row_index = insert_at + offset
+            _copy_row_style(sheet, first_row, row_index, max_column)
+            for min_col, max_col in template_merges:
+                sheet.merge_cells(
+                    start_row=row_index, start_column=min_col,
+                    end_row=row_index, end_column=max_col)
+    elif delta < 0:
+        delete_at = first_row + needed_rows
+        # openpyxl 的 delete_rows 不会移动 / 删除合并区域，先清掉被删行的合并
+        for rng in list(sheet.merged_cells.ranges):
+            if rng.min_row >= delete_at:
+                sheet.unmerge_cells(str(rng))
+        sheet.delete_rows(delete_at, -delta)
+
+
 def _fill_coverage_sheet(workbook, items: list[dict]) -> None:
     sheet = workbook[_COVERAGE_SHEET_NAME]
+    template_rows = max(
+        sheet.max_row - _COVERAGE_FIRST_DATA_ROW + 1, 0)
+    kept_rows = max(len(items), _MIN_TABLE_ROWS)
+    _resize_template_rows(
+        sheet, _COVERAGE_FIRST_DATA_ROW, template_rows,
+        kept_rows, _COVERAGE_COLUMNS)
     if not items:
         for column in range(1, _COVERAGE_COLUMNS + 1):
             sheet.cell(_COVERAGE_FIRST_DATA_ROW, column).value = None
         return
-    extra_rows = len(items) - _COVERAGE_TEMPLATE_DATA_ROWS
-    if extra_rows > 0:
-        insert_at = _COVERAGE_FIRST_DATA_ROW + _COVERAGE_TEMPLATE_DATA_ROWS
-        sheet.insert_rows(insert_at, extra_rows)
-        for offset in range(extra_rows):
-            _copy_row_style(
-                sheet, _COVERAGE_FIRST_DATA_ROW, insert_at + offset,
-                _COVERAGE_COLUMNS)
 
     for index, item in enumerate(items):
         row_index = _COVERAGE_FIRST_DATA_ROW + index
-        if index >= _COVERAGE_TEMPLATE_DATA_ROWS:
-            _copy_row_style(
-                sheet, _COVERAGE_FIRST_DATA_ROW, row_index, _COVERAGE_COLUMNS)
         coverage = item.get("coverage") or {}
         lines = coverage.get("lines") or {}
         functions = coverage.get("functions") or {}
@@ -738,23 +764,20 @@ def _fill_coverage_sheet(workbook, items: list[dict]) -> None:
 _SUMMARY_SHEET_NAME = "Summary results of software"
 _VERIFICATION_SHEET_NAME = "Software Unit Verfication A"
 _SUMMARY_FIRST_DATA_ROW = 4
-_SUMMARY_TEMPLATE_DATA_ROWS = 40  # 模板 4~43 行
-_SUMMARY_LAST_COLUMN = 25         # A~Y
+_SUMMARY_LAST_COLUMN = 31         # A~AE
 
 
 def _fill_summary_sheet(workbook, items: list[dict]) -> None:
     """填写 Summary results of software，并同步 Software Unit Verfication A 的合计公式。"""
     sheet = workbook[_SUMMARY_SHEET_NAME]
-    extra_rows = len(items) - _SUMMARY_TEMPLATE_DATA_ROWS
-    last_row = _SUMMARY_FIRST_DATA_ROW + _SUMMARY_TEMPLATE_DATA_ROWS - 1
-    if extra_rows > 0:
-        insert_at = last_row + 1
-        sheet.insert_rows(insert_at, extra_rows)
-        for offset in range(extra_rows):
-            _copy_row_style(
-                sheet, _SUMMARY_FIRST_DATA_ROW, insert_at + offset,
-                _SUMMARY_LAST_COLUMN)
-        last_row += extra_rows
+    template_rows = max(
+        sheet.max_row - _SUMMARY_FIRST_DATA_ROW + 1, 0)
+    kept_rows = max(len(items), _MIN_TABLE_ROWS)
+    _resize_template_rows(
+        sheet, _SUMMARY_FIRST_DATA_ROW, template_rows,
+        kept_rows, _SUMMARY_LAST_COLUMN)
+    if kept_rows != template_rows:
+        last_row = _SUMMARY_FIRST_DATA_ROW + kept_rows - 1
         verification = workbook[_VERIFICATION_SHEET_NAME]
         verification["B13"] = (
             f"=SUM('{_SUMMARY_SHEET_NAME}'!N{_SUMMARY_FIRST_DATA_ROW}:N{last_row})")
