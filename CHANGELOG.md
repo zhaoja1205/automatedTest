@@ -7,6 +7,16 @@
 
 ---
 
+## [未发布] — 2026-12-29 — 单元 / 集成测试报告导出接口放行 X-Session-ID 校验
+
+### 变更 — 报告导出（返回 xlsx 二进制流）不再要求请求头，便于脚本 / 外部工具直接下载
+
+- **`backend/app/main.py`** — session 中间件对 `POST /api/casegen/unit-report/export` 与 `POST /api/casegen/integration-report/export` 放行（精确匹配路径），不带 `X-Session-ID` 也可调用；同组的 `/unit-report/build`、`/integration-report/build` 仍要求 session 头
+- **`backend/tests/test_unit_test_report.py` / `test_integration_test_report.py`** — 新增 `test_export_endpoint_is_exempt_from_session_header`：无 `X-Session-ID` 调用 `export` 返回 200 xlsx 附件，调用 `build` 仍返回 400 缺少 session 头
+- **`.claude/skills/unit-test-gen/SKILL.md`** — 更新放行路径说明与报告导出调用说明
+
+---
+
 ## [未发布] — 2026-12-28 — 项目文件夹改用项目名命名，兼容旧 project_id 目录
 
 ### 变更 — `runtime/creator_projects/` 下每个项目目录从 `<project_id>/` 改为 `<项目名>/`

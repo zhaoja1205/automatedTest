@@ -372,3 +372,27 @@ def test_export_keeps_empty_module_table_and_outline_for_untested_file(tmp_path)
 
     coverage = workbook["覆盖率结果统计Coverage Statistics"]
     assert [coverage.cell(3, column).value for column in range(1, 10)] == [None] * 9
+
+
+def test_export_endpoint_is_exempt_from_session_header(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    root = _make_root(tmp_path)
+    client = TestClient(app)
+    response = client.post(
+        "/api/casegen/unit-report/export", json={"directory": str(root)},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    assert "attachment" in response.headers["content-disposition"]
+    assert len(response.content) > 0
+
+    # 同组的 build 接口仍要求 X-Session-ID
+    build = client.post(
+        "/api/casegen/unit-report/build", json={"directory": str(root)},
+    )
+    assert build.status_code == 400
+    assert "X-Session-ID" in build.json()["detail"]
