@@ -412,11 +412,6 @@ export default function IntegrationTestReportPage() {
                     {file.totals.failed > 0 ? <Tag color="red">失败 {file.totals.failed}</Tag> : null}
                     {file.totals.skipped > 0 ? <Tag color="orange">跳过 {file.totals.skipped}</Tag> : null}
                     {file.totals.not_run > 0 ? <Tag>未执行 {file.totals.not_run}</Tag> : null}
-                    {file.coverage ? (
-                      <Text type="secondary" style={{ fontSize: 12 }}>
-                        行 {file.coverage.lines.pct ?? '-'}% · 函数 {file.coverage.functions.pct ?? '-'}% · 分支 {file.coverage.branches.pct ?? '-'}%
-                      </Text>
-                    ) : null}
                     {(keyword || conclusionFilter !== 'all') ? (
                       <Tag color="blue">筛选后 {rows.length} / {file.rows.length}</Tag>
                     ) : null}

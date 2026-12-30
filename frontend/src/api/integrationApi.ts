@@ -50,7 +50,7 @@ export const scanIntegrationTestTree = (directory: string) =>
     { timeout: 60000 },
   )
 
-/** 运行单个集成测试用例：执行 run.sh（build + gtest + coverage）。 */
+/** 运行单个集成测试用例：执行 run.sh（build + gtest）。 */
 export const runIntegrationTestCase = (data: {
   case_directory: string
   extra_includes?: string
@@ -70,7 +70,7 @@ export const clearIntegrationTestCase = (caseDirectory: string) =>
     { timeout: 300000 },
   )
 
-/** 解析单个集成测试用例 doc/ 下的 gtest XML 与覆盖率数据。 */
+/** 解析单个集成测试用例 doc/ 下的 gtest XML 与日志产物。 */
 export const getIntegrationTestReport = (caseDirectory: string) =>
   api.get<UnitTestReport>(
     '/casegen/integration-test/report',

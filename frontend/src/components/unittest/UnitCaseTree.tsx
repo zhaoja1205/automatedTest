@@ -65,6 +65,8 @@ interface UnitCaseTreeProps {
   onSelect: (caseInfo: UnitTestCaseInfo) => void
   onRun: (caseInfo: UnitTestCaseInfo) => void
   onClear: (caseInfo: UnitTestCaseInfo) => void
+  /** 运行按钮提示文案；集成测试不包含 coverage */
+  runHint?: string
 }
 
 export function UnitCaseTree({
@@ -75,6 +77,7 @@ export function UnitCaseTree({
   onSelect,
   onRun,
   onClear,
+  runHint = '运行 run.sh（build + gtest + coverage）',
 }: UnitCaseTreeProps) {
   const [expandedKeys, setExpandedKeys] = useState<React.Key[]>([])
 
@@ -109,7 +112,7 @@ export function UnitCaseTree({
                   size={0}
                   onClick={event => event.stopPropagation()}
                 >
-                  <Tooltip title={caseInfo.has_script ? '运行 run.sh（build + gtest + coverage）' : '该用例缺少 run.sh'}>
+                  <Tooltip title={caseInfo.has_script ? runHint : '该用例缺少 run.sh'}>
                     <Button
                       type="text"
                       size="small"
@@ -173,7 +176,7 @@ export function UnitCaseTree({
       })
     })
     return { treeData: data, casesByKey: map }
-  }, [tree, runningDirectory, clearingDirectory, onRun, onClear])
+  }, [tree, runningDirectory, clearingDirectory, onRun, onClear, runHint])
 
   // 扫描结果变化时默认展开全部非叶子节点，方便直接看到用例
   useEffect(() => {

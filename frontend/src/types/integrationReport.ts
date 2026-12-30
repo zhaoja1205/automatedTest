@@ -30,18 +30,6 @@ export interface IntegrationReportRow {
   source_line: number | null
 }
 
-export interface IntegrationReportCoverageMetric {
-  pct: number | null
-  hit: number
-  total: number
-}
-
-export interface IntegrationReportCoverage {
-  lines: IntegrationReportCoverageMetric
-  functions: IntegrationReportCoverageMetric
-  branches: IntegrationReportCoverageMetric
-}
-
 export interface IntegrationReportFileTotals {
   cases: number
   passed: number
@@ -60,7 +48,6 @@ export interface IntegrationReportFile {
   has_report: boolean
   report_generated_at: string | null
   warning: string
-  coverage: IntegrationReportCoverage | null
   rows: IntegrationReportRow[]
   totals: IntegrationReportFileTotals
 }

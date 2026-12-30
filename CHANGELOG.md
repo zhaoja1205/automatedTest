@@ -7,6 +7,27 @@
 
 ---
 
+## [未发布] — 2026-12-30 — 集成测试套件移除 coverage 与未覆盖报告
+
+### 变更 — 集成测试只保留 build + gtest
+
+- **`backend/app/templates/integration_test/Makefile.template`** — 移除 lcov / genhtml 变量、`--coverage` 编译与链接参数、`coverage` / `html` 目标及相关注释，只保留 build / test / clean / clean-doc
+- **`backend/app/templates/integration_test/run.sh.template`** — 移除 coverage 步骤、coverage 摘要与 HTML 报告输出，改为两步 `[1/2] build`、`[2/2] gtest`
+- **`backend/app/api/integration_routes.py`** — 生成套件时只复制 `tools/gtest`，不再复制 `tools/lcov`；AI 提示词移除覆盖率分析、LCOV 排除标记与 coverage 成功要求；集成扫描 / 运行 / 报告接口不再解析覆盖率与未覆盖报告，忽略残留的覆盖率产物
+- **`backend/app/api/unit_run_routes.py`** — `_parse_case_report` / `_doc_summary` / `_build_case_info` / `_list_artifacts` 增加 `include_coverage` 开关（默认开启，单元测试行为不变），集成测试关闭覆盖率与未覆盖报告解析及产物列出
+- **`backend/app/api/integration_report_routes.py`** — 报告构建不再解析 `coverage_summary.txt` / `coverage_uut.info`，返回数据移除 `coverage` 字段（`1-Test Summary` 的 API 覆盖统计仍按用例表计算）
+- **`backend/tests/test_integration_test_scaffold.py`** / **`backend/tests/test_integration_test_report.py`** — 更新断言：不复制 lcov、Makefile / run.sh / AI 提示词不含 coverage 与未覆盖关键字、集成报告忽略覆盖率产物且不返回 `coverage`
+
+### 变更 — 集成测试页面与文档同步
+
+- **`frontend/src/components/unittest/UnitCaseReport.tsx`** — 新增 `showCoverage` / `showUncovered` 开关（默认开启）；集成测试传入 false 隐藏覆盖率卡片、覆盖率明细与未覆盖报告标签页
+- **`frontend/src/components/unittest/UnitCaseTree.tsx`** — 新增 `runHint` 参数，集成测试运行提示改为 build + gtest
+- **`frontend/src/components/integration/IntegrationCaseDetail.tsx`** — 移除 HTML 覆盖率报告按钮与覆盖率 / 未覆盖提示，集成详情只展示 gtest 结果与日志产物
+- **`frontend/src/pages/integrationtest/IntegrationTestRunPage.tsx`** / **`IntegrationTestReportPage.tsx`** / **`frontend/src/pages/casegen/IntegrationTestGenPage.tsx`** / **`frontend/src/api/integrationApi.ts`** / **`frontend/src/types/integrationReport.ts`** — 移除未覆盖数量 Tag、报告页覆盖率显示与 coverage 类型字段，更新生成目录 / 工具链 / 运行说明为仅 gtest
+- **`scripts/user_manual_content.py`** / **`docs/测试执行管理系统_使用说明.docx`** — 更新集成测试说明并重新生成使用说明文档
+
+---
+
 ## [未发布] — 2026-12-30 — 集成测试报告模板更新为 V2.1 并适配导出结构
 
 ### 变更 — 集成测试模板替换为《Wukong_Software Integration&Test Report 软件集成测试报告 V2.1》

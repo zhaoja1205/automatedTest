@@ -1,8 +1,8 @@
 /**
  * 集成测试用例详情面板：运行 / 清除 / 刷新报告，并展示报告可视化。
  *
- * 与单元测试详情面板一致：展示 gtest 执行结果、lcov 覆盖率、
- * UNCOVERED_REPORT.md 与全部产物，支持产物在线预览与打开 lcov HTML 报告。
+ * 展示 gtest 执行结果与全部产物（日志 / XML），支持产物在线预览。
+ * 集成测试不要求覆盖率与未覆盖报告。
  */
 import {
   Alert,
@@ -21,7 +21,6 @@ import {
 } from 'antd'
 import {
   DeleteOutlined,
-  FolderOpenOutlined,
   PlayCircleOutlined,
   ReloadOutlined,
 } from '@ant-design/icons'
@@ -69,12 +68,7 @@ export function IntegrationCaseDetail({
   onRefreshReport,
 }: IntegrationCaseDetailProps) {
   const hasReport = Boolean(
-    report && (
-      report.test_results
-      || report.coverage
-      || report.uncovered_report.exists
-      || report.html_report.exists
-    )
+    report && (report.test_results || report.artifacts.length > 0)
   )
   const summary = caseInfo.summary
 
@@ -129,14 +123,6 @@ export function IntegrationCaseDetail({
             <Button icon={<ReloadOutlined />} loading={reportLoading} onClick={onRefreshReport}>
               刷新报告
             </Button>
-            {report?.html_report.exists && report.html_report.url ? (
-              <Button
-                icon={<FolderOpenOutlined />}
-                onClick={() => window.open(report.html_report.url as string, '_blank')}
-              >
-                HTML 覆盖率报告
-              </Button>
-            ) : null}
           </Space>
         </div>
 
@@ -254,15 +240,20 @@ export function IntegrationCaseDetail({
           message="doc/ 目录暂无报告产物"
           description={
             !caseInfo.doc_exists
-              ? '该集成测试用例还没有 doc/ 目录，运行 run.sh 后会生成 gtest XML、覆盖率报告与未覆盖报告。'
-              : '运行 run.sh 后会生成 doc/test_results.xml、coverage_summary.txt、coverage/html 与 UNCOVERED_REPORT.md。'
+              ? '该集成测试用例还没有 doc/ 目录，运行 run.sh 后会生成 gtest XML 与执行日志。'
+              : '运行 run.sh 后会生成 doc/test_results.xml、test_execution.log 与 build.log。'
           }
         />
       ) : null}
 
       {report && hasReport ? (
         <Spin spinning={reportLoading}>
-          <UnitCaseReport report={report} loadArtifact={getIntegrationTestArtifactText} />
+          <UnitCaseReport
+            report={report}
+            loadArtifact={getIntegrationTestArtifactText}
+            showCoverage={false}
+            showUncovered={false}
+          />
         </Spin>
       ) : null}
     </Space>

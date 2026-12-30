@@ -498,7 +498,23 @@ def _artifact_kind(path: str) -> str:
     }.get(suffix, "other")
 
 
-def _list_artifacts(doc_dir: str, root: str, token: str) -> list[dict]:
+# 集成测试不需要覆盖率 / 未覆盖报告，列出产物时跳过这些文件
+_COVERAGE_ARTIFACT_NAMES = {
+    "coverage_summary.txt",
+    "coverage_raw.info",
+    "coverage_uut.info",
+    "coverage.log",
+    "genhtml.log",
+    "UNCOVERED_REPORT.md",
+}
+
+
+def _list_artifacts(
+    doc_dir: str,
+    root: str,
+    token: str,
+    include_coverage: bool = True,
+) -> list[dict]:
     artifacts: list[dict] = []
     if not os.path.isdir(doc_dir):
         return artifacts
@@ -509,6 +525,8 @@ def _list_artifacts(doc_dir: str, root: str, token: str) -> list[dict]:
 
     for entry in entries:
         if entry.is_dir(follow_symlinks=False):
+            if not include_coverage and entry.name == "coverage":
+                continue
             coverage_index = os.path.join(entry.path, "html", "index.html")
             if entry.name == "coverage" and os.path.isfile(coverage_index):
                 artifacts.append({
@@ -519,6 +537,8 @@ def _list_artifacts(doc_dir: str, root: str, token: str) -> list[dict]:
                     "kind": "html",
                     "url": _artifact_url(token, root, coverage_index),
                 })
+            continue
+        if not include_coverage and entry.name in _COVERAGE_ARTIFACT_NAMES:
             continue
         try:
             stat = entry.stat()
@@ -536,8 +556,8 @@ def _list_artifacts(doc_dir: str, root: str, token: str) -> list[dict]:
     return artifacts
 
 
-def _doc_summary(doc_dir: str) -> dict:
-    """用例列表用的产物摘要：测试数量、覆盖率百分比、未覆盖条数。"""
+def _doc_summary(doc_dir: str, include_coverage: bool = True) -> dict:
+    """用例列表用的产物摘要：测试数量，可选覆盖率百分比与未覆盖条数。"""
     summary = {
         "has_report": False,
         "generated_at": None,
@@ -567,21 +587,22 @@ def _doc_summary(doc_dir: str) -> dict:
         xml_path = os.path.join(doc_dir, "test_results.xml")
         mtimes.append(os.stat(xml_path).st_mtime)
 
-    coverage = _parse_coverage_summary(os.path.join(doc_dir, "coverage_summary.txt"))
-    if coverage:
-        for key in ("lines", "functions", "branches"):
-            summary[f"{key}_pct"] = coverage["summary"][key]["pct"]
-        summary_path = os.path.join(doc_dir, "coverage_summary.txt")
-        mtimes.append(os.stat(summary_path).st_mtime)
+    if include_coverage:
+        coverage = _parse_coverage_summary(os.path.join(doc_dir, "coverage_summary.txt"))
+        if coverage:
+            for key in ("lines", "functions", "branches"):
+                summary[f"{key}_pct"] = coverage["summary"][key]["pct"]
+            summary_path = os.path.join(doc_dir, "coverage_summary.txt")
+            mtimes.append(os.stat(summary_path).st_mtime)
 
-    uncovered = _parse_uncovered_markdown(os.path.join(doc_dir, "UNCOVERED_REPORT.md"))
-    if uncovered["exists"]:
-        summary["uncovered_count"] = uncovered["count"]
-        if uncovered["modified_at"]:
-            mtimes.append(os.stat(os.path.join(doc_dir, "UNCOVERED_REPORT.md")).st_mtime)
+        uncovered = _parse_uncovered_markdown(os.path.join(doc_dir, "UNCOVERED_REPORT.md"))
+        if uncovered["exists"]:
+            summary["uncovered_count"] = uncovered["count"]
+            if uncovered["modified_at"]:
+                mtimes.append(os.stat(os.path.join(doc_dir, "UNCOVERED_REPORT.md")).st_mtime)
 
-    summary["html_report_exists"] = os.path.isfile(
-        os.path.join(doc_dir, "coverage", "html", "index.html"))
+        summary["html_report_exists"] = os.path.isfile(
+            os.path.join(doc_dir, "coverage", "html", "index.html"))
     summary["has_report"] = bool(mtimes or summary["html_report_exists"])
     if mtimes:
         summary["generated_at"] = _iso(max(mtimes))
@@ -599,6 +620,7 @@ def _build_case_info(
     device_number: str,
     root: str,
     token: str,
+    include_coverage: bool = True,
 ) -> dict:
     name = os.path.basename(case_path)
     number, label = _split_numbered_name(name)
@@ -640,7 +662,7 @@ def _build_case_info(
     except OSError:
         pass
 
-    summary = _doc_summary(doc_dir)
+    summary = _doc_summary(doc_dir, include_coverage=include_coverage)
     last_modified = summary["generated_at"]
     if not last_modified:
         try:
@@ -680,23 +702,30 @@ def _collect_cases(
     root: str,
     token: str,
     depth: int = 0,
+    include_coverage: bool = True,
 ) -> list[dict]:
     cases: list[dict] = []
     for entry in _iter_subdirs(parent):
         if _looks_like_case_dir(entry.path):
             cases.append(_build_case_info(
                 entry.path, category_name, category_number,
-                device_name, device_number, root, token))
+                device_name, device_number, root, token,
+                include_coverage=include_coverage))
         elif depth < _MAX_CASE_DEPTH:
             cases.extend(_collect_cases(
                 entry.path, category_name, category_number,
-                device_name, device_number, root, token, depth + 1))
+                device_name, device_number, root, token, depth + 1,
+                include_coverage=include_coverage))
         if len(cases) >= _MAX_CASES:
             break
     return cases
 
 
-def _scan_test_root(root: str, kind_label: str = "单元") -> dict:
+def _scan_test_root(
+    root: str,
+    kind_label: str = "单元",
+    include_coverage: bool = True,
+) -> dict:
     """扫描测试目录根，返回三级 Module 分层与每个用例的产物摘要。
 
     ``kind_label`` 用于错误提示中的「单元测试 / 集成测试」区分。
@@ -712,7 +741,8 @@ def _scan_test_root(root: str, kind_label: str = "单元") -> dict:
         category_number, category_label = _split_numbered_name(grand_name)
         device_number, device_label = _split_numbered_name(parent_name)
         info = _build_case_info(root, grand_name, category_number,
-                                parent_name, device_number, root, token)
+                                parent_name, device_number, root, token,
+                                include_coverage=include_coverage)
         categories = [{
             "name": grand_name,
             "number": category_number,
@@ -794,16 +824,32 @@ def _scan_test_root(root: str, kind_label: str = "单元") -> dict:
     }
 
 
-def _parse_case_report(case_path: str, root: str, token: str) -> dict:
-    """解析用例目录 doc/ 下的全部报告产物。"""
+def _parse_case_report(
+    case_path: str,
+    root: str,
+    token: str,
+    include_coverage: bool = True,
+) -> dict:
+    """解析用例目录 doc/ 下的全部报告产物；集成测试可关闭覆盖率 / 未覆盖报告解析。"""
     doc_dir = os.path.join(case_path, "doc")
+    uncovered_empty = {
+        "exists": False,
+        "path": os.path.join(doc_dir, "UNCOVERED_REPORT.md"),
+        "columns": [],
+        "rows": [],
+        "count": 0,
+        "text": "",
+        "modified_at": None,
+    }
     report = {
         "case_directory": case_path,
         "generated_at": None,
         "test_results": None,
         "coverage": None,
-        "uncovered_report": _parse_uncovered_markdown(
-            os.path.join(doc_dir, "UNCOVERED_REPORT.md")),
+        "uncovered_report": (
+            _parse_uncovered_markdown(os.path.join(doc_dir, "UNCOVERED_REPORT.md"))
+            if include_coverage else uncovered_empty
+        ),
         "artifacts": [],
         "html_report": {
             "exists": False,
@@ -819,35 +865,37 @@ def _parse_case_report(case_path: str, root: str, token: str) -> dict:
         report["test_results"] = _parse_gtest_results(results_path)
         mtimes.append(os.stat(results_path).st_mtime)
 
-    summary_path = os.path.join(doc_dir, "coverage_summary.txt")
-    info_path = os.path.join(doc_dir, "coverage_uut.info")
-    coverage_summary = None
-    if os.path.isfile(summary_path):
-        coverage_summary = _parse_coverage_summary(summary_path)
-        mtimes.append(os.stat(summary_path).st_mtime)
-    if coverage_summary or os.path.isfile(info_path):
-        files = _parse_lcov_info(info_path) if os.path.isfile(info_path) else []
-        if files:
-            mtimes.append(os.stat(info_path).st_mtime)
-        report["coverage"] = {
-            "summary": (coverage_summary or {}).get("summary"),
-            "summary_text": (coverage_summary or {}).get("summary_text", ""),
-            "files": files,
-        }
+    if include_coverage:
+        summary_path = os.path.join(doc_dir, "coverage_summary.txt")
+        info_path = os.path.join(doc_dir, "coverage_uut.info")
+        coverage_summary = None
+        if os.path.isfile(summary_path):
+            coverage_summary = _parse_coverage_summary(summary_path)
+            mtimes.append(os.stat(summary_path).st_mtime)
+        if coverage_summary or os.path.isfile(info_path):
+            files = _parse_lcov_info(info_path) if os.path.isfile(info_path) else []
+            if files:
+                mtimes.append(os.stat(info_path).st_mtime)
+            report["coverage"] = {
+                "summary": (coverage_summary or {}).get("summary"),
+                "summary_text": (coverage_summary or {}).get("summary_text", ""),
+                "files": files,
+            }
 
-    uncovered_path = os.path.join(doc_dir, "UNCOVERED_REPORT.md")
-    if os.path.isfile(uncovered_path):
-        mtimes.append(os.stat(uncovered_path).st_mtime)
+        uncovered_path = os.path.join(doc_dir, "UNCOVERED_REPORT.md")
+        if os.path.isfile(uncovered_path):
+            mtimes.append(os.stat(uncovered_path).st_mtime)
 
-    html_index = os.path.join(doc_dir, "coverage", "html", "index.html")
-    if os.path.isfile(html_index):
-        report["html_report"] = {
-            "exists": True,
-            "relative_path": _relative_posix(root, html_index),
-            "url": _artifact_url(token, root, html_index),
-        }
+        html_index = os.path.join(doc_dir, "coverage", "html", "index.html")
+        if os.path.isfile(html_index):
+            report["html_report"] = {
+                "exists": True,
+                "relative_path": _relative_posix(root, html_index),
+                "url": _artifact_url(token, root, html_index),
+            }
 
-    report["artifacts"] = _list_artifacts(doc_dir, root, token)
+    report["artifacts"] = _list_artifacts(
+        doc_dir, root, token, include_coverage=include_coverage)
     report["generated_at"] = _iso(max(mtimes)) if mtimes else None
     return report
 

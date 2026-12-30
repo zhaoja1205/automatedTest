@@ -550,7 +550,7 @@ export default function IntegrationTestGenPage() {
               测试目录的 mirror 保留源码相对路径并包含同主文件名头文件。
               目录内的 test_源目录名.cpp 为空白占位，将同目录的 AI_PROMPT.md 作为提示词交给 AI 编程工具，
               按提示词完成文件之间接口、调用链与错误传播的集成测试用例编写。
-              随后可在「集成测试执行」页面运行用例并查看 gtest / 覆盖率结果。
+              随后可在「集成测试执行」页面运行用例并查看 gtest 结果与日志。
               当前编辑内容自动保存在 sessionStorage，刷新页面不会丢失；也可在草稿箱中保存命名快照。
             </Paragraph>
           </div>
@@ -773,9 +773,9 @@ export default function IntegrationTestGenPage() {
                   <Text code>test_源目录名.cpp</Text>（空白占位，按 AI_PROMPT.md 补充集成测试用例）、
                   <Text code>AI_PROMPT.md</Text>（给 AI 工具的集成测试提示词）、
                   <Text code>stubs/</Text>（空目录，供后续按外部依赖补充）、
-                  <Text code>doc/</Text>（测试输出产物：gtest XML、日志与覆盖率报告）、
-                  <Text code>run.sh</Text>（依次执行 build、gtest 与 coverage，产物写入 doc/）。
-                  测试目录下另存一份内置的 <Text code>tools/</Text>（gtest + lcov）。
+                  <Text code>doc/</Text>（测试输出产物：gtest XML 与日志）、
+                  <Text code>run.sh</Text>（依次执行 build 与 gtest，产物写入 doc/）。
+                  测试目录下另存一份内置的 <Text code>tools/</Text>（gtest）。
                   当前阶段只生成固定模板，不分析源代码内容。
                 </Text>
                 <Space.Compact style={{ width: '100%' }}>
@@ -891,7 +891,7 @@ export default function IntegrationTestGenPage() {
                     <Descriptions.Item label="内置工具" span={2}>
                       {scaffoldResult.tools_copied ? (
                         <Tag color="green">
-                          已复制 gtest + lcov（{formatNumber(scaffoldResult.tools_file_count)} 个文件）
+                          已复制 gtest（{formatNumber(scaffoldResult.tools_file_count)} 个文件）
                         </Tag>
                       ) : (
                         <Tag>测试目录中已存在 tools/，未重复复制</Tag>

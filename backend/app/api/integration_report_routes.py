@@ -5,8 +5,8 @@
 用例注释（Test Class / Test API / Test Case ID / Test Case / Test Case Types /
 Test method / Test case design method / precondition / Test Procedure /
 Expect Result / Automation / Test Module），结合 ``doc/test_results.xml``
-的 gtest 执行结果与 ``doc/coverage_uut.info`` 的 API 覆盖率，生成集成测试
-报告数据，并按《软件集成测试报告模板 V2.1》导出 Excel。
+的 gtest 执行结果生成集成测试报告数据，并按《软件集成测试报告模板 V2.1》
+导出 Excel。集成测试不解析 lcov 覆盖率与未覆盖报告。
 """
 from __future__ import annotations
 
@@ -38,9 +38,7 @@ from app.api.unit_report_routes import (
 from app.api.unit_run_routes import (
     _iso,
     _normalize_scan_root,
-    _parse_coverage_summary,
     _parse_gtest_results,
-    _parse_lcov_info,
 )
 
 router = APIRouter(prefix="/integration-report")
@@ -268,52 +266,6 @@ def _count_rows(rows: list[dict]) -> dict:
     return totals
 
 
-def _coverage_metrics(info_files: list[dict]) -> dict:
-    """从 coverage_uut.info 汇总行 / 函数 / 分支覆盖率（格式与 doc 报告一致）。"""
-    line_hit = line_total = func_hit = func_total = branch_hit = branch_total = 0
-    for item in info_files or []:
-        lines = item.get("lines") or {}
-        functions = item.get("functions") or {}
-        branches = item.get("branches") or {}
-        line_hit += int(lines.get("hit") or 0)
-        line_total += int(lines.get("total") or 0)
-        func_hit += int(functions.get("hit") or 0)
-        func_total += int(functions.get("total") or 0)
-        branch_hit += int(branches.get("hit") or 0)
-        branch_total += int(branches.get("total") or 0)
-    if not line_total and not func_total and not branch_total:
-        return {}
-    return {
-        "lines": {
-            "hit": line_hit,
-            "total": line_total,
-            "pct": round(line_hit * 100.0 / line_total, 1) if line_total else None,
-        },
-        "functions": {
-            "hit": func_hit,
-            "total": func_total,
-            "pct": round(func_hit * 100.0 / func_total, 1) if func_total else None,
-        },
-        "branches": {
-            "hit": branch_hit,
-            "total": branch_total,
-            "pct": round(branch_hit * 100.0 / branch_total, 1) if branch_total else None,
-        },
-    }
-
-
-def _parse_lcov_metrics(info_path: str) -> dict:
-    if not os.path.isfile(info_path):
-        return {}
-    try:
-        files = _parse_lcov_info(info_path)
-    except Exception:
-        return {}
-    if not files:
-        return {}
-    return _coverage_metrics(files)
-
-
 def _build_report(req: IntegrationReportRequest, request: Optional[Request] = None) -> dict:
     directory = _resolve_existing_dir(req.directory, "集成测试目录")
     root = _normalize_scan_root(directory)
@@ -340,18 +292,6 @@ def _build_report(req: IntegrationReportRequest, request: Optional[Request] = No
         rows, warning = _build_rows(
             blocks, tests, lookup, report_date, tester, software_version, source_name)
 
-        summary_path = os.path.join(case_dir, "doc", "coverage_summary.txt")
-        info_path = os.path.join(case_dir, "doc", "coverage_uut.info")
-        coverage_summary = (
-            _parse_coverage_summary(summary_path)
-            if os.path.isfile(summary_path) else None
-        )
-        coverage = (
-            (coverage_summary or {}).get("summary")
-            or _parse_lcov_metrics(info_path)
-            or None
-        )
-
         files.append({
             "directory": case_dir,
             "relative_directory": ".",
@@ -365,7 +305,6 @@ def _build_report(req: IntegrationReportRequest, request: Optional[Request] = No
             ),
             "warning": warning,
             "rows": rows,
-            "coverage": coverage,
             "totals": _count_rows(rows),
         })
 

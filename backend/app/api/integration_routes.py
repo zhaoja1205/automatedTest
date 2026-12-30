@@ -9,11 +9,11 @@
 
 - ``mirror/``：所选源文件（保留源码目录下的相对路径）及同主文件名头文件；
 - ``Makefile`` / ``run.sh`` / ``stubs/`` / ``doc/`` / ``AI_PROMPT.md``；
-- ``tools/``：与单元测试模块共用的 gtest / lcov 工具链。
+- ``tools/``：与单元测试模块共用的 gtest 工具链。
 
 用例重点验证所选源文件之间的接口、调用链、数据流与错误传播。
-执行页与单元测试一致：解析 doc/ 下的 gtest XML、lcov 覆盖率、
-UNCOVERED_REPORT.md 与日志产物，并支持在线预览与打开 lcov HTML 报告。
+集成测试不要求覆盖率与未覆盖报告：执行页解析 doc/ 下的 gtest XML
+与日志产物，支持在线预览与打开产物。
 """
 from __future__ import annotations
 
@@ -63,7 +63,7 @@ from app.api.unit_run_routes import (
 router = APIRouter(prefix="/integration-test")
 
 _TEMPLATE_ROOT = os.path.join(_BACKEND_ROOT, "app", "templates", "integration_test")
-# gtest / lcov 工具链与单元测试模块共用，避免重复存放几十 MB 的二进制文件
+# gtest 工具链与单元测试模块共用，避免重复存放几十 MB 的二进制文件
 _TOOLS_TEMPLATE_ROOT = os.path.join(_BACKEND_ROOT, "app", "templates", "unit_test")
 
 # 正在执行的用例目录（避免同一用例被重复点击运行）
@@ -176,7 +176,7 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
 
     return f"""# 集成测试用例生成提示词
 
-你是一名熟悉 C/C++ 集成测试、模块接口验证、桩（stub/mock）设计和覆盖率分析的测试工程师。
+你是一名熟悉 C/C++ 集成测试、模块接口验证和桩（stub/mock）设计的测试工程师。
 请在当前测试目录内，根据 `mirror/` 中已提供的被测代码编写集成测试，验证文件之间的接口、调用链、数据流与错误传播，并保证可以直接构建执行。
 
 ## 1. 任务上下文
@@ -189,7 +189,7 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
 - Makefile：`{test_root_abs}/Makefile`（递归编译 `mirror/` 下全部 .c/.cc/.cpp/.cxx 与 `stubs/*.c`）
 - 构建 / 执行脚本：`{test_root_abs}/run.sh`
 - 测试产物目录：`{test_root_abs}/doc/`
-- 内置工具链：`{test_root_abs}/tools/gtest`、`{test_root_abs}/tools/lcov`
+- 内置工具链：`{test_root_abs}/tools/gtest`
 - 只依据本测试目录内的代码编写用例：不要访问、查找或依赖测试目录之外的任何源码目录；缺少的依赖头文件按第 2 节自行补齐。
 - `mirror/` 中的业务代码必须保持原样；只允许在文件末尾追加 `#ifdef INTEGRATION_TEST_ENABLED` 的 UT Helper 块（如确实需要访问 static 函数）。
 
@@ -211,14 +211,14 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
    - 边界值、空指针、非法参数、资源释放与重复调用；
    - 回调顺序、计数与状态一致性。
 5. 在 `test_{plan['suite_stem']}.cpp` 中编写 gtest 用例。每个用例验证一个明确的集成行为，使用有效的 `EXPECT_*` / `ASSERT_*` 断言；不写空测试，不依赖真实硬件、网络、sleep 或不确定时序。每个 `TEST` / `TEST_F` 正上方必须按第 4 节的固定格式添加用例注释块。
-6. 执行 `bash run.sh`，根据 `doc/build.log`、`doc/test_execution.log`、`doc/test_results.xml` 和 `doc/coverage_summary.txt` 修复编译 / 链接 / 断言问题，并迭代补充用例，直到全部测试通过且覆盖率尽可能高。
-7. 不要通过跳过测试、空断言或伪造输出提高覆盖率。
+6. 执行 `bash run.sh`，根据 `doc/build.log`、`doc/test_execution.log` 与 `doc/test_results.xml` 修复编译 / 链接 / 断言问题，并迭代补充用例，直到全部测试通过。
+7. 不要通过跳过测试或空断言伪造通过结果。
 
 ## 3. static 函数 direct-call wrapper（如需要）
 
 如果某个源文件包含文件作用域 `static` 函数且集成场景必须直接调用，可在对应 `mirror` 源文件末尾追加 UT Helper 块：
 
-- 使用 `#ifdef INTEGRATION_TEST_ENABLED ... #endif` 包裹；块内再加 `/* LCOV_EXCL_START */ ... /* LCOV_EXCL_STOP */`。
+- 使用 `#ifdef INTEGRATION_TEST_ENABLED ... #endif` 包裹。
 - 为每个需要调用的 static 函数提供 `UT_<原函数名>` wrapper，参数与原函数一致，只做参数透传和返回值转换。
 - 多个源文件中的 wrapper 名称必须唯一（可加文件名前缀避免重名）。
 - Makefile 已定义 `-DINTEGRATION_TEST_ENABLED`；wrapper 必须定义在原 static 函数之后。
@@ -261,7 +261,7 @@ TEST_F(ExampleSuite, ExampleCase) {{
 - `mirror/` 中的生产代码不得改动；唯一允许的修改是第 3 节规定的 `INTEGRATION_TEST_ENABLED` UT Helper 块。
 - 不要访问或修改测试目录之外的任何源码 / 文件；不要依赖外部源码目录参与编译。
 - 不要删除 `doc/` 产物，不要改动 `tools/` 工具链。
-- 完成后运行 `bash run.sh`，确认 build、gtest、coverage 全部成功，并在最终回复中给出覆盖率和产物路径。
+- 完成后运行 `bash run.sh`，确认 build 与 gtest 全部成功，并在最终回复中给出测试结果和产物路径。
 """
 
 
@@ -277,8 +277,8 @@ def _generate_integration_test_scaffold(
     tools_created: list[str] = []
     tools_skipped: list[str] = []
 
-    # 1) 把项目内置的 gtest / lcov 工具复制到测试目录根下（与单元测试共用）
-    for tool_name in ("gtest", "lcov"):
+    # 1) 把项目内置的 gtest 工具复制到测试目录根下（与单元测试共用）
+    for tool_name in ("gtest",):
         tool_src = os.path.join(_TOOLS_TEMPLATE_ROOT, tool_name)
         tool_dst = os.path.join(test_root, "tools", tool_name)
         _copy_tree_if_absent(tool_src, tool_dst, test_root, tools_created, tools_skipped)
@@ -427,11 +427,13 @@ def _walk_mirror_files(mirror_dir: str) -> list[str]:
 def _scan_integration_root(root: str) -> dict:
     """扫描单个集成测试目录；兼容旧的 类别/器件/用例 目录结构。"""
     if not _looks_like_case_dir(root):
-        return _scan_test_root(root, "集成")
+        return _scan_test_root(root, "集成", include_coverage=False)
 
     token = _register_root(root)
     suite_name = os.path.basename(root.rstrip(os.sep)) or "integration"
-    info = _build_case_info(root, "集成测试", "", suite_name, "", root, token)
+    info = _build_case_info(
+        root, "集成测试", "", suite_name, "", root, token,
+        include_coverage=False)
     info["source_files"] = _walk_mirror_files(os.path.join(root, "mirror"))
     info["relative_directory"] = "."
 
@@ -444,7 +446,7 @@ def _scan_integration_root(root: str) -> dict:
         "passed": summary["passed"],
         "failed": summary["failed"],
         "skipped": summary["skipped"],
-        "uncovered": summary["uncovered_count"],
+        "uncovered": 0,
     }
     return {
         "directory": root,
@@ -478,7 +480,7 @@ async def scan_integration_test_tree(req: ScanIntegrationTestTreeRequest):
 
 @router.post("/run")
 async def run_integration_test_case(req: RunIntegrationTestCaseRequest):
-    """执行用例目录内的 run.sh（build + gtest + coverage）。"""
+    """执行用例目录内的 run.sh（build + gtest）。"""
     if req.project_id:
         _assert_case_in_project(req.project_id, "integration", "集成", req.case_directory)
     root, case_path = _resolve_case_directory(req.case_directory, "集成")
@@ -502,7 +504,7 @@ async def run_integration_test_case(req: RunIntegrationTestCaseRequest):
 
     token = _register_root(root)
     result["report"] = await loop.run_in_executor(
-        None, _parse_case_report, case_path, root, token)
+        None, _parse_case_report, case_path, root, token, False)
     return result
 
 
@@ -519,20 +521,20 @@ async def clear_integration_test_case(req: ClearIntegrationTestCaseRequest):
     result = await loop.run_in_executor(None, _clear_case_artifacts, case_path)
     token = _register_root(root)
     result["report"] = await loop.run_in_executor(
-        None, _parse_case_report, case_path, root, token)
+        None, _parse_case_report, case_path, root, token, False)
     return result
 
 
 @router.get("/report")
 async def get_integration_test_case_report(case_directory: str, project_id: str = ""):
-    """解析指定用例目录 doc/ 下的 gtest XML 与覆盖率数据。"""
+    """解析指定用例目录 doc/ 下的 gtest XML 与日志产物。"""
     if project_id:
         _assert_case_in_project(project_id, "integration", "集成", case_directory)
     root, case_path = _resolve_case_directory(case_directory, "集成")
     token = _register_root(root)
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
-        None, _parse_case_report, case_path, root, token)
+        None, _parse_case_report, case_path, root, token, False)
 
 
 @router.post("/artifact-text")

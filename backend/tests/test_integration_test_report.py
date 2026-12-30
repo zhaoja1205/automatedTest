@@ -73,27 +73,6 @@ _TEST_FILE = (
     + "TEST_F(CdiDevTest, NotRun_D)\n{\n    EXPECT_TRUE(false);\n}\n"
 )
 
-_COVERAGE_INFO = """TN:
-SF:/src/mirror/lib/cdi_dev.c
-FN:10,dev_init
-FNDA:2,dev_init
-FN:20,dev_power_on
-FNDA:0,dev_power_on
-FNF:2
-FNH:1
-DA:10,2
-DA:11,2
-DA:12,0
-DA:13,1
-LF:4
-LH:3
-BRDA:12,0,0,0
-BRDA:12,0,1,1
-BRF:2
-BRH:1
-end_of_record
-"""
-
 _FALLBACK_FILE = """#include <gtest/gtest.h>
 
 TEST(SecondSuite, OnlyMacro)
@@ -112,7 +91,9 @@ def _make_root(tmp_path: Path) -> Path:
     root = tmp_path / "integration_tests"
     _write(root / "test_integration.cpp", _TEST_FILE)
     _write(root / "doc" / "test_results.xml", _TEST_XML)
-    _write(root / "doc" / "coverage_uut.info", _COVERAGE_INFO)
+    # 集成测试不要求覆盖率 / 未覆盖报告：残留旧产物也不应被解析
+    _write(root / "doc" / "coverage_summary.txt", "  lines......: 75.0% (3 of 4 lines)\n")
+    _write(root / "doc" / "UNCOVERED_REPORT.md", "# legacy\n")
     _write(root / "mirror" / "lib" / "cdi_dev.c", "int dev_init(void) { return 0; }\n")
 
     other = root / "power" / "test_power.cpp"
@@ -142,7 +123,7 @@ def test_parse_integration_source_reads_all_fields(tmp_path):
     assert first["module"] == "cdi_dev"
 
 
-def test_report_parses_blocks_results_and_coverage(tmp_path):
+def test_report_parses_blocks_and_results_without_coverage(tmp_path):
     root = _make_root(tmp_path)
     report = _build_report(IntegrationReportRequest(
         directory=str(root), tester="张三", test_date="2024-05-01",
@@ -180,15 +161,8 @@ def test_report_parses_blocks_results_and_coverage(tmp_path):
     assert rows[3]["conclusion"] == "Not Run"
     assert rows[3]["actual_result"].startswith("未执行")
 
-    # 覆盖率从 coverage_uut.info 汇总
-    coverage = main_file["coverage"]
-    assert coverage["lines"]["hit"] == 3
-    assert coverage["lines"]["total"] == 4
-    assert coverage["lines"]["pct"] == 75.0
-    assert coverage["functions"]["hit"] == 1
-    assert coverage["functions"]["total"] == 2
-    assert coverage["functions"]["pct"] == 50.0
-    assert coverage["branches"]["pct"] == 50.0
+    # 集成测试不解析 lcov 覆盖率
+    assert "coverage" not in main_file
 
 
 def test_report_falls_back_to_test_macros(tmp_path):

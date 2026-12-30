@@ -99,7 +99,8 @@ def test_generate_creates_one_suite_at_test_root_and_is_idempotent(tmp_path):
     assert result["test_directory"] == str(test_root)
     assert result["tools_copied"] is True
     assert (test_root / "tools" / "gtest" / "include" / "gtest" / "gtest.h").is_file()
-    assert (test_root / "tools" / "lcov" / "bin" / "lcov").is_file()
+    # 集成测试不需要覆盖率，只复制 gtest 工具链
+    assert not (test_root / "tools" / "lcov").exists()
 
     # 测试目录根就是集成测试套件，mirror 保留源码相对路径
     assert (test_root / "mirror" / "lib" / "cdi_dev.c").is_file()
@@ -150,8 +151,9 @@ def test_generate_creates_one_suite_at_test_root_and_is_idempotent(tmp_path):
     # 不再出现 Module / 器件划分概念
     assert "Module 类别" not in prompt
     assert "器件：" not in prompt
-    # 集成测试暂不要求生成未覆盖报告
-    assert "UNCOVERED_REPORT" not in prompt
+    # 集成测试不要求覆盖率与未覆盖报告
+    for keyword in ("coverage", "lcov", "LCOV", "UNCOVERED_REPORT", "覆盖率"):
+        assert keyword not in prompt
 
     makefile = (test_root / "Makefile").read_text()
     assert "UT_ROOT   := ." in makefile
@@ -159,9 +161,9 @@ def test_generate_creates_one_suite_at_test_root_and_is_idempotent(tmp_path):
     assert "find $(MIRROR_DIR) -type f -name '*.c'" in makefile
     assert "test_src" in makefile
     assert "$(TOOLS_DIR)/gtest/include" in makefile
-    assert "$(TOOLS_DIR)/lcov/bin/lcov" in makefile
     assert "-DUNIT_TEST_ENABLED -DINTEGRATION_TEST_ENABLED" in makefile
-    assert "*/$(MIRROR_DIR)/*" in makefile
+    for keyword in ("lcov", "LCov", "LCOV", "genhtml", "--coverage", "coverage", "html"):
+        assert keyword not in makefile
     assert "$(OBJ_DIR)/uut_c/%.o" in makefile
     assert "mkdir -p $(dir $@)" in makefile
     assert "SDK_ROOT" not in makefile
@@ -170,11 +172,12 @@ def test_generate_creates_one_suite_at_test_root_and_is_idempotent(tmp_path):
     assert run_script.is_file()
     assert os.access(run_script, os.X_OK)
     run_content = run_script.read_text()
-    assert "build + gtest + coverage" in run_content
+    assert "build + gtest" in run_content
     assert "test_src.cpp" in run_content
     assert 'DOC_DIR="doc"' in run_content
     assert "doc/test_results.xml" in run_content
-    assert "coverage/html/index.html" in run_content
+    for keyword in ("coverage", "lcov", "UNCOVERED_REPORT", "覆盖率"):
+        assert keyword not in run_content
     assert "SDK_ROOT" not in run_content
 
     assert (test_root / "stubs").is_dir()
@@ -276,23 +279,29 @@ def test_report_and_artifact_text_match_unit_test_detail(tmp_path):
         "</testsuite></testsuites>",
         encoding="utf-8",
     )
+    # 即使目录里残留旧的覆盖率 / 未覆盖报告产物，集成测试也不解析、不展示
     (doc / "coverage_summary.txt").write_text(
-        "  lines......: 50.0% (1 of 2 lines)\n"
-        "  functions..: 100.0% (1 of 1 function)\n"
-        "  branches...: 0.0% (0 of 0 branches)\n",
-        encoding="utf-8",
-    )
+        "  lines......: 50.0% (1 of 2 lines)\n", encoding="utf-8")
+    (doc / "UNCOVERED_REPORT.md").write_text("# legacy report\n", encoding="utf-8")
     (doc / "build.log").write_text("compiler output\n", encoding="utf-8")
 
-    asyncio.run(scan_integration_test_tree(
+    tree = asyncio.run(scan_integration_test_tree(
         ScanIntegrationTestTreeRequest(directory=str(test_root))
     ))
+    assert tree["totals"]["uncovered"] == 0
+    case = tree["categories"][0]["devices"][0]["cases"][0]
+    assert case["summary"]["uncovered_count"] == 0
+    assert case["summary"]["lines_pct"] is None
+    assert case["summary"]["html_report_exists"] is False
     report = asyncio.run(get_integration_test_case_report(str(test_root)))
     assert report["test_results"]["totals"]["tests"] == 1
-    assert report["coverage"]["summary"]["lines"]["pct"] == 50.0
-    assert {"test_results.xml", "coverage_summary.txt", "build.log"} <= {
-        item["name"] for item in report["artifacts"]
-    }
+    assert report["coverage"] is None
+    assert report["uncovered_report"]["exists"] is False
+    assert report["html_report"]["exists"] is False
+    artifacts = {item["name"] for item in report["artifacts"]}
+    assert {"test_results.xml", "build.log"} <= artifacts
+    assert "coverage_summary.txt" not in artifacts
+    assert "UNCOVERED_REPORT.md" not in artifacts
 
     text = asyncio.run(get_integration_test_artifact_text(
         IntegrationArtifactTextRequest(case_directory=str(test_root), name="build.log")

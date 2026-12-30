@@ -3,9 +3,9 @@
  *
  * 输入「集成测试用例 → 生成测试目录」创建的测试目录后：
  * - 识别集成测试目录下的单个集成测试套件（集成测试不划分 Module）；
- * - 每个用例可运行（调用用例目录的 run.sh：build + gtest + coverage）
+ * - 每个用例可运行（调用用例目录的 run.sh：build + gtest）
  *   与清除（调用 Makefile 的 clean / clean-doc）；
- * - 解析并可视化 doc/ 下的 gtest XML、lcov 覆盖率、UNCOVERED_REPORT.md 与日志。
+ * - 解析并可视化 doc/ 下的 gtest XML 与日志（集成测试不需要覆盖率与未覆盖报告）。
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -341,7 +341,6 @@ export default function IntegrationTestRunPage() {
             {totals ? <Tag color="blue">{totals.case_count} 个用例</Tag> : null}
             {totals && totals.tests ? <Tag color="green">通过 {totals.passed}</Tag> : null}
             {totals?.failed ? <Tag color="red">失败 {totals.failed}</Tag> : null}
-            {totals?.uncovered ? <Tag color="orange">未覆盖 {totals.uncovered}</Tag> : null}
           </Space>
           {scriptResult ? (
             <Button icon={<SolutionOutlined />} onClick={() => setLogOpen(true)}>
@@ -399,6 +398,7 @@ export default function IntegrationTestRunPage() {
                 onSelect={handleSelect}
                 onRun={caseInfo => requestRun(caseInfo)}
                 onClear={caseInfo => void handleClear(caseInfo)}
+                runHint="运行 run.sh（build + gtest）"
               />
             </Card>
           </Col>

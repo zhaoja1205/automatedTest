@@ -1,8 +1,8 @@
 /**
  * 单元测试用例报告可视化。
  *
- * 展示 doc/ 下的 gtest 执行结果、lcov 覆盖率、UNCOVERED_REPORT.md 与全部产物，
- * 支持产物在线预览与打开 lcov HTML 报告。
+ * 展示 doc/ 下的 gtest 执行结果与全部产物；单元测试额外展示 lcov 覆盖率与
+ * UNCOVERED_REPORT.md，集成测试可通过 showCoverage / showUncovered 关闭。
  */
 import { useState } from 'react'
 import {
@@ -110,11 +110,17 @@ interface UnitCaseReportProps {
   report: UnitTestReport
   /** 读取 doc/ 产物文本；默认使用单元测试接口，集成测试传入自己的接口 */
   loadArtifact?: (caseDirectory: string, name: string) => Promise<{ data: string }>
+  /** 是否展示覆盖率卡片与覆盖率明细标签页（集成测试传 false） */
+  showCoverage?: boolean
+  /** 是否展示未覆盖报告标签页（集成测试传 false） */
+  showUncovered?: boolean
 }
 
 export function UnitCaseReport({
   report,
   loadArtifact = getUnitTestArtifactText,
+  showCoverage = true,
+  showUncovered = true,
 }: UnitCaseReportProps) {
   const [previewOpen, setPreviewOpen] = useState(false)
   const [previewName, setPreviewName] = useState('')
@@ -123,8 +129,8 @@ export function UnitCaseReport({
 
   const results = report.test_results
   const totals = results?.totals
-  const coverageSummary = report.coverage?.summary
-  const coverageFiles = report.coverage?.files ?? []
+  const coverageSummary = showCoverage ? report.coverage?.summary : undefined
+  const coverageFiles = showCoverage ? report.coverage?.files ?? [] : []
   const uncovered = report.uncovered_report
 
   const openPreview = async (name: string) => {
@@ -490,16 +496,20 @@ export function UnitCaseReport({
               />
             ),
           },
-          {
-            key: 'coverage',
-            label: `覆盖率明细 (${coverageFiles.length})`,
-            children: coverageTab,
-          },
-          {
-            key: 'uncovered',
-            label: `未覆盖报告 (${uncovered.count})`,
-            children: uncoveredTab,
-          },
+          ...(showCoverage
+            ? [{
+                key: 'coverage',
+                label: `覆盖率明细 (${coverageFiles.length})`,
+                children: coverageTab,
+              }]
+            : []),
+          ...(showUncovered
+            ? [{
+                key: 'uncovered',
+                label: `未覆盖报告 (${uncovered.count})`,
+                children: uncoveredTab,
+              }]
+            : []),
           {
             key: 'artifacts',
             label: `产物与日志 (${report.artifacts.length})`,
