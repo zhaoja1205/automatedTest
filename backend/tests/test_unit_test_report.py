@@ -14,6 +14,7 @@ from app.api.unit_report_routes import (  # noqa: E402
     UnitReportRequest,
     _build_report,
     _comprehensive_conclusion,
+    _build_uncovered_report,
     _export_workbook,
     _source_function_names,
     _unit_test_conclusion,
@@ -81,6 +82,45 @@ _COVERAGE_SUMMARY = """Summary coverage rate:
   branches...: 88.5% (23 of 26 branches)
 """
 
+_UNCOVERED_DEMO = """# 未覆盖部分报告
+
+## 概要
+- 源文件: demo.cpp
+- 覆盖率摘要: 行 100.0% / 函数 100.0% / 分支 88.5%
+- 未覆盖行数: 1
+- 未覆盖分支数: 1
+- 未覆盖函数数: 0
+- 生成时间: 2024-05-01 10:00:00
+
+## 未覆盖明细
+
+<!-- UNCOVERED_REPORT_BEGIN -->
+| 序号 | 范围类型 | 文件 | 函数 | 行号 | 分支/条件 | 未覆盖代码或条件 | 未覆盖原因 | 建议补充用例 | 优先级 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 行 | mirror/demo.cpp | Run | 42 | N/A | if (x < 0) return -1; | 缺少用例：未测试负值输入 | 增加 x=-1 的输入用例 | P1 |
+| 2 | 分支 | mirror/demo.cpp | Run | 50 | if (flag) 真分支 | N/A | 缺少用例：flag 未置真 | 增加 flag=true 的用例 | P2 |
+<!-- UNCOVERED_REPORT_END -->
+"""
+
+_UNCOVERED_FALLBACK = """# 未覆盖部分报告
+
+## 概要
+- 源文件: fallback.cpp
+- 覆盖率摘要: 行 100.0% / 函数 100.0% / 分支 100.0%
+- 未覆盖行数: 0
+- 未覆盖分支数: 0
+- 未覆盖函数数: 0
+- 生成时间: 2024-05-01 10:05:00
+
+## 未覆盖明细
+
+<!-- UNCOVERED_REPORT_BEGIN -->
+| 序号 | 范围类型 | 文件 | 函数 | 行号 | 分支/条件 | 未覆盖代码或条件 | 未覆盖原因 | 建议补充用例 | 优先级 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | N/A | N/A | N/A | N/A | N/A | 无未覆盖项 | 覆盖率 100% | N/A | N/A |
+<!-- UNCOVERED_REPORT_END -->
+"""
+
 _FALLBACK_FILE = """#include <gtest/gtest.h>
 
 TEST(FallbackTest, OnlyMacro)
@@ -102,10 +142,12 @@ def _make_root(tmp_path: Path) -> Path:
     _write(case / "doc" / "test_results.xml", _TEST_XML)
     _write(case / "doc" / "coverage_summary.txt", _COVERAGE_SUMMARY)
     _write(case / "mirror" / "demo.cpp", "int Run() { return 0; }\n")
+    _write(case / "doc" / "UNCOVERED_REPORT.md", _UNCOVERED_DEMO)
 
     fallback = root / "1_Demo" / "1.1_dev" / "1.1.2_fallback"
     _write(fallback / "test_fallback.cpp", _FALLBACK_FILE)
     _write(fallback / "doc" / "test_results.xml", _TEST_XML)
+    _write(fallback / "doc" / "UNCOVERED_REPORT.md", _UNCOVERED_FALLBACK)
 
     empty = root / "1_Demo" / "1.1_dev" / "1.1.3_empty"
     _write(empty / "test_empty.cpp", "")
@@ -255,13 +297,14 @@ def test_report_export_uses_project_template(tmp_path):
     assert Path(_TEMPLATE_PATH).is_file()
     workbook = load_workbook(buffer)
 
-    # 模板原有页面保留
-    assert workbook.sheetnames[:8] == [
+    # 模板原有页面保留，「模板修改版本」始终排在最后
+    assert workbook.sheetnames[:7] == [
         "文件封面Cover", "文件修改控制Document Change Control",
         "Introduction 简介", "Outline", "Summary results of software",
         "Software Unit Verfication A",
-        "覆盖率结果统计Coverage Statistics", "模板修改版本",
+        "覆盖率结果统计Coverage Statistics",
     ]
+    assert workbook.sheetnames[-1] == "模板修改版本"
     cover = workbook["文件封面Cover"]
     assert cover["A15"].value == "Software Unit Test Case软件单元测试用例"
 
@@ -573,8 +616,9 @@ def test_export_cases_only_removes_summary_sheets(tmp_path):
     assert workbook.sheetnames == [
         "文件封面Cover", "文件修改控制Document Change Control",
         "Introduction 简介", "Outline",
-        "覆盖率结果统计Coverage Statistics", "模板修改版本",
+        "覆盖率结果统计Coverage Statistics",
         "M01_demo.cpp", "M02_fallback.cpp", "M03_empty.cpp",
+        "模板修改版本",
     ]
     case_sheet = workbook["M01_demo.cpp"]
     assert case_sheet["A12"].value == 1
@@ -631,3 +675,53 @@ def test_export_endpoint_is_exempt_from_session_header(tmp_path):
     )
     assert build.status_code == 400
     assert "X-Session-ID" in build.json()["detail"]
+
+
+def test_uncovered_report_merges_all_units(tmp_path):
+    root = _make_root(tmp_path)
+    report = _build_report(UnitReportRequest(directory=str(root)))
+    text = _build_uncovered_report(report)
+
+    assert text.startswith("# 未覆盖部分报告（全部单元）")
+    assert f"- 测试目录: {root}" in text
+    assert "- 单元数: 3" in text
+    assert "- 已生成未覆盖报告单元数: 2" in text
+    assert "- 未生成未覆盖报告单元数: 1" in text
+    assert "- 未覆盖条目总数: 2" in text
+
+    # 单元概要：覆盖率、有效未覆盖条数、报告状态
+    assert "| 1 | demo.cpp | 1_Demo/1.1_dev/1.1.1_demo | 100.0% | 100.0% | 88.5% | 2 | 已生成 |" in text
+    assert "| 2 | fallback.cpp | 1_Demo/1.1_dev/1.1.2_fallback | N/A | N/A | N/A | 0 | 已生成 |" in text
+    assert "| 3 | empty.cpp | 1_Demo/1.1_dev/1.1.3_empty | N/A | N/A | N/A | - | 未生成 |" in text
+
+    # 各单元原始报告内容合并，标题降级
+    assert "## 1. demo.cpp" in text
+    assert "### 未覆盖部分报告" in text
+    assert "| 1 | 行 | mirror/demo.cpp | Run | 42 |" in text
+    assert "| 2 | 分支 | mirror/demo.cpp | Run | 50 |" in text
+    assert "## 2. fallback.cpp" in text
+    assert "| 1 | N/A | N/A | N/A | N/A | N/A | 无未覆盖项 |" in text
+
+    # 没有未覆盖报告的单元也列出并提示
+    assert "## 3. empty.cpp" in text
+    assert "未找到 `doc/UNCOVERED_REPORT.md`，该单元尚未生成未覆盖报告。" in text
+
+
+def test_export_uncovered_endpoint_returns_markdown(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    root = _make_root(tmp_path)
+    client = TestClient(app)
+    response = client.post(
+        "/api/casegen/unit-report/export-uncovered",
+        json={"directory": str(root)},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/markdown")
+    assert "attachment" in response.headers["content-disposition"]
+    assert "uncovered_report.md" in response.headers["content-disposition"]
+    body = response.content.decode("utf-8")
+    assert "# 未覆盖部分报告（全部单元）" in body
+    assert "## 1. demo.cpp" in body
+    assert "## 3. empty.cpp" in body

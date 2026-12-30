@@ -145,6 +145,14 @@ export const exportUnitTestReport = (data: UnitReportRequest) =>
     { timeout: 300000, responseType: 'blob' },
   )
 
+/** 下载未覆盖报告：整合所有单元的 doc/UNCOVERED_REPORT.md 为一份 Markdown。 */
+export const exportUncoveredReport = (data: UnitReportRequest) =>
+  api.post<Blob>(
+    '/casegen/unit-report/export-uncovered',
+    data,
+    { timeout: 300000, responseType: 'blob' },
+  )
+
 /** 导出请求体 */
 export interface ExportCasesPayload {
   platform_name: string

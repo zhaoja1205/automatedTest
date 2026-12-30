@@ -37,6 +37,7 @@ import dayjs, { type Dayjs } from 'dayjs'
 import { useNavigate } from 'react-router-dom'
 import {
   buildUnitTestReport,
+  exportUncoveredReport,
   exportUnitTestReport,
 } from '../../api/casegenApi'
 import { useStore } from '../../stores/useStore'
@@ -255,6 +256,7 @@ export default function UnitTestReportPage() {
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [exportingCases, setExportingCases] = useState(false)
+  const [exportingUncovered, setExportingUncovered] = useState(false)
   const [error, setError] = useState('')
   const [keyword, setKeyword] = useState('')
   const [conclusionFilter, setConclusionFilter] = useState('all')
@@ -362,6 +364,30 @@ export default function UnitTestReportPage() {
     }
   }
 
+  const handleExportUncovered = async () => {
+    if (!report) return
+    setExportingUncovered(true)
+    try {
+      const res = await exportUncoveredReport({
+        directory: report.directory,
+        tester,
+        test_date: testDate,
+        environment,
+      })
+      const url = URL.createObjectURL(res.data)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `未覆盖报告_${dayjs().format('YYYYMMDD_HHmm')}.md`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      message.success('已下载未覆盖报告')
+    } catch (err) {
+      message.error(errorText(err, '下载未覆盖报告失败'))
+    } finally {
+      setExportingUncovered(false)
+    }
+  }
+
   const normalizedKeyword = keyword.trim().toLowerCase()
 
   const visibleFiles = useMemo(() => {
@@ -413,6 +439,16 @@ export default function UnitTestReportPage() {
                 onClick={() => void handleExportCases()}
               >
                 下载用例
+              </Button>
+            </Tooltip>
+            <Tooltip title="整合所有单元的 doc/UNCOVERED_REPORT.md 为一份 Markdown 报告">
+              <Button
+                icon={<DownloadOutlined />}
+                disabled={!report}
+                loading={exportingUncovered}
+                onClick={() => void handleExportUncovered()}
+              >
+                下载未覆盖报告
               </Button>
             </Tooltip>
             <Button

@@ -24,6 +24,7 @@ from app.api.unit_run_routes import (
     _normalize_scan_root,
     _parse_coverage_summary,
     _parse_gtest_results,
+    _parse_uncovered_markdown,
     _resolve_existing_dir,
 )
 
@@ -1120,6 +1121,17 @@ _CASES_ONLY_REMOVED_SHEETS = (
 )
 
 _CHANGE_CONTROL_SHEET_NAME = "文件修改控制Document Change Control"
+_TEMPLATE_VERSION_SHEET_NAME = "模板修改版本"
+
+
+def _move_sheet_to_end(workbook, name: str) -> None:
+    """把指定 sheet 移到工作簿最后，用例下载与完整报告都保持它在末尾。"""
+    if name not in workbook.sheetnames:
+        return
+    index = workbook.sheetnames.index(name)
+    last = len(workbook.sheetnames) - 1
+    if index != last:
+        workbook.move_sheet(workbook[name], offset=last - index)
 _CHANGE_CONTROL_FIRST_ROW = 4  # 第一行版本记录（B~H 列）
 
 
@@ -1192,11 +1204,136 @@ def _export_workbook(report: dict, cases_only: bool = False) -> io.BytesIO:
         _fill_verification_sheet(workbook, items)
     # 覆盖率统计只为有用例 / 有覆盖率数据的文件生成数据行
     _fill_coverage_sheet(workbook, [item for item in items if item.get("rows")])
+    # 模板修改版本始终放在最后（用例下载与完整报告一致）
+    _move_sheet_to_end(workbook, _TEMPLATE_VERSION_SHEET_NAME)
 
     buffer = io.BytesIO()
     workbook.save(buffer)
     buffer.seek(0)
     return buffer
+
+
+_UNCOVERED_REPORT_FILENAME = "UNCOVERED_REPORT.md"
+_UNCOVERED_SCOPE_TYPES = {"函数", "行", "分支", "条件"}
+
+
+def _uncovered_valid_count(parsed: dict) -> int:
+    """统计有效未覆盖条目数；100% 覆盖时 AI 写的占位行（范围类型 N/A）不计入。"""
+    rows = parsed.get("rows") or []
+    return sum(
+        1 for row in rows
+        if str(row.get("范围类型", "")).strip() in _UNCOVERED_SCOPE_TYPES
+    )
+
+
+def _markdown_cell(value) -> str:
+    text = str(value if value is not None else "").strip()
+    return text.replace("|", "\\|").replace("\r", " ").replace("\n", " ")
+
+
+def _demote_markdown_headings(text: str, levels: int = 2) -> str:
+    """把各单元原始报告的一级标题降级，便于合并到同一份报告里。"""
+    output: list[str] = []
+    in_fence = False
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            output.append(line)
+            continue
+        if not in_fence:
+            matched = re.match(r"^(#{1,6})(\s+.*)$", line)
+            if matched:
+                level = min(len(matched.group(1)) + levels, 6)
+                line = "#" * level + matched.group(2)
+        output.append(line)
+    return "\n".join(output)
+
+
+def _coverage_percent_text(coverage: Optional[dict], key: str) -> str:
+    if not coverage:
+        return "N/A"
+    metric = coverage.get(key) or {}
+    pct = metric.get("pct")
+    if pct is None:
+        return "N/A"
+    try:
+        return f"{float(pct):.1f}%"
+    except (TypeError, ValueError):
+        return "N/A"
+
+
+def _build_uncovered_report(report: dict) -> str:
+    """把报告目录下所有单元的 doc/UNCOVERED_REPORT.md 整合为一份 Markdown。"""
+    items = list(report.get("files") or [])
+    overview_rows: list[str] = []
+    sections: list[str] = []
+    generated = 0
+    total_uncovered = 0
+
+    for index, item in enumerate(items, 1):
+        unit = item.get("source_file") or item.get("unit") or ""
+        relative = item.get("relative_directory") or "."
+        case_dir = item.get("directory") or ""
+        uncovered_path = os.path.join(case_dir, "doc", _UNCOVERED_REPORT_FILENAME)
+        parsed = _parse_uncovered_markdown(uncovered_path)
+        exists = bool(parsed.get("exists"))
+        count = _uncovered_valid_count(parsed) if exists else None
+        if exists:
+            generated += 1
+            total_uncovered += count or 0
+        coverage = item.get("coverage")
+        overview_rows.append(
+            "| {index} | {unit} | {directory} | {lines} | {functions} | {branches} | {count} | {status} |".format(
+                index=index,
+                unit=_markdown_cell(unit),
+                directory=_markdown_cell(relative),
+                lines=_coverage_percent_text(coverage, "lines"),
+                functions=_coverage_percent_text(coverage, "functions"),
+                branches=_coverage_percent_text(coverage, "branches"),
+                count=count if exists else "-",
+                status="已生成" if exists else "未生成",
+            )
+        )
+
+        lines = [
+            f"## {index}. {unit}",
+            "",
+            f"> 测试目录：{relative}",
+            f"> 未覆盖报告：doc/{_UNCOVERED_REPORT_FILENAME}（"
+            + (f"已生成，有效未覆盖条目 {count} 条" if exists else "未生成")
+            + "）",
+            "",
+        ]
+        if not exists:
+            lines.append("未找到 `doc/UNCOVERED_REPORT.md`，该单元尚未生成未覆盖报告。")
+        elif parsed.get("text"):
+            lines.append(_demote_markdown_headings(parsed["text"].strip(), levels=2))
+        else:
+            lines.append("`doc/UNCOVERED_REPORT.md` 内容为空。")
+        sections.append("\n".join(lines))
+
+    header = [
+        "# 未覆盖部分报告（全部单元）",
+        "",
+        "## 概要",
+        "",
+        f"- 测试目录: {report.get('directory') or '-'}",
+        f"- 生成时间: {report.get('generated_at') or '-'}",
+        f"- 单元数: {len(items)}",
+        f"- 已生成未覆盖报告单元数: {generated}",
+        f"- 未生成未覆盖报告单元数: {len(items) - generated}",
+        f"- 未覆盖条目总数: {total_uncovered}",
+        "",
+        "## 单元概要",
+        "",
+        "| 序号 | 单元 | 测试目录 | 行覆盖率 | 函数覆盖率 | 分支覆盖率 | 未覆盖条目数 | 报告状态 |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        *overview_rows,
+        "",
+    ]
+    body = "\n\n".join(sections)
+    return "\n".join(header) + body + "\n"
 
 
 @router.post("/build")
@@ -1221,5 +1358,25 @@ def export_unit_test_report(payload: UnitReportRequest, request: Request):
     return StreamingResponse(
         buffer,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers=headers,
+    )
+
+
+@router.post("/export-uncovered")
+def export_uncovered_report(payload: UnitReportRequest, request: Request):
+    """下载未覆盖报告：整合测试目录下所有单元的 doc/UNCOVERED_REPORT.md。"""
+    report = _build_report(payload, request)
+    content = _build_uncovered_report(report)
+    buffer = io.BytesIO(content.encode("utf-8"))
+    filename = f"未覆盖报告_{datetime.now().strftime('%Y%m%d_%H%M')}.md"
+    quoted = urllib.parse.quote(filename)
+    headers = {
+        "Content-Disposition": (
+            f"attachment; filename=\"uncovered_report.md\"; filename*=UTF-8''{quoted}"
+        )
+    }
+    return StreamingResponse(
+        buffer,
+        media_type="text/markdown; charset=utf-8",
         headers=headers,
     )

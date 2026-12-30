@@ -235,6 +235,7 @@ async def inject_session_state(request, call_next):
         # 供脚本 / 外部工具下载，无需 session
         if request.url.path in (
             "/api/casegen/unit-report/export",
+            "/api/casegen/unit-report/export-uncovered",
             "/api/casegen/integration-report/export",
             "/api/casegen/unit-test/archive",
             "/api/casegen/integration-test/archive",

@@ -7,6 +7,27 @@
 
 ---
 
+## [未发布] — 2026-12-30 — 新增「下载未覆盖报告」整合所有单元未覆盖报告
+
+### 新增 — 单元测试报告页面可下载合并后的未覆盖报告
+
+- **`backend/app/api/unit_report_routes.py`** — 新增 `POST /api/casegen/unit-report/export-uncovered`（及 `_build_uncovered_report()` / `_demote_markdown_headings()` / `_uncovered_valid_count()`）：读取报告涉及的每个单元目录下的 `doc/UNCOVERED_REPORT.md`，合并为一份 Markdown（`未覆盖报告_<时间>.md`）；包含总览概要、所有单元的覆盖率与有效未覆盖条目数 / 报告状态表（未生成的单元标「未生成」）、以及各单元原始报告（标题自动降级，缺失报告的单元给出提示）。有效未覆盖条目统计会排除 100% 覆盖时 AI 写入的 `N/A` 占位行
+- **`backend/app/main.py`** — 将 `/api/casegen/unit-report/export-uncovered` 加入免 `X-Session-ID` 放行列表（与 `/export` 一致）
+- **`frontend/src/api/casegenApi.ts` / `frontend/src/pages/unittest/UnitTestReportPage.tsx`** — 新增 `exportUncoveredReport()` 与「下载未覆盖报告」按钮（带提示：整合所有单元的 doc/UNCOVERED_REPORT.md 为一份 Markdown 报告），下载 `未覆盖报告_<时间>.md`
+- **`backend/tests/test_unit_test_report.py`** — 新增合并内容测试（总览、覆盖率、有效条目数、占位行不计入、缺失报告提示、标题降级）与接口测试（返回 `text/markdown` 附件）
+- **`backend/app/templates/unit_test/README.md`** — 补充未覆盖报告下载说明
+
+---
+
+## [未发布] — 2026-12-30 — 「模板修改版本」sheet 移到最后
+
+### 变更 — 用例下载与完整报告都把「模板修改版本」放在工作簿末尾
+
+- **`backend/app/api/unit_report_routes.py`** — 新增 `_move_sheet_to_end()`：导出复制 Module 表（`M01_...`）后把 `模板修改版本` 移到工作簿最后，`cases_only` 用例下载与完整报告导出顺序一致
+- **`backend/tests/test_unit_test_report.py`** — 更新 sheet 顺序断言：完整报告前 7 个模板页后接 `M01_...` 用例表，`模板修改版本` 为最后一个；`cases_only` 导出同样以 `模板修改版本` 结尾
+
+---
+
 ## [未发布] — 2026-12-30 — 文件修改控制表第一行按实际填写
 
 ### 变更 — Document Change Control 首行写 V0.1 / 草稿/Draft / 实际日期 / 修改人
