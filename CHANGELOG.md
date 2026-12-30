@@ -9,10 +9,10 @@
 
 ## [未发布] — 2026-12-30 — 集成测试提示词限定用例字段与用例数量
 
-### 变更 — 每个接口只需一条正常用例与一条异常用例，Test Class 填类名或 model 名
+### 变更 — 每个接口只需一条正常用例与一条异常用例，Test Class 填类名或按文件名推测的 model 名
 
-- **`backend/app/api/integration_routes.py`** — 集成测试 AI 提示词要求每个对外接口只需要一条正常用例（`功能/Function`）和一条异常用例（`异常/Exception`），不额外增加同类用例；`Test Class` 填被测代码的类名，没有类时填 model 名（被测模块名），不再填 gtest 测试套件名；`Test Case Types` 只能填写 `功能/Function` 或 `异常/Exception`；`Test method` 统一填写 `Interface test/接口测试`；`Test case design method` 按用例类型填写（功能测试填 `Requirements-based test/基于需求的测试`，异常测试填 `Analysis of boundary values/边界值分析`）；`Test Module` 只能从 `Serializer`、`Deserializer`、`EEPROM`、`Camera Module`、`PMIC`、`LED`、`nvsipl_camera`、`Camera Security` 中选择
-- **`backend/tests/test_integration_test_scaffold.py`** — 增加提示词断言：每个接口一条正常用例与一条异常用例，`Test Class` 填类名或 model 名，用例类型、测试方法、设计方法与被测模块均按固定选项填写
+- **`backend/app/api/integration_routes.py`** — 集成测试 AI 提示词要求每个对外接口只需要一条正常用例（`功能/Function`）和一条异常用例（`异常/Exception`），不额外增加同类用例；`Test Class` 填被测代码的类名，没有类时填 model 名（被测模块名），且 model 名必须根据被测源文件名和所属路径推测，不得根据接口 / 函数名称推测，不再填 gtest 测试套件名；`Test Case Types` 只能填写 `功能/Function` 或 `异常/Exception`；`Test method` 统一填写 `Interface test/接口测试`；`Test case design method` 按用例类型填写（功能测试填 `Requirements-based test/基于需求的测试`，异常测试填 `Analysis of boundary values/边界值分析`）；`Test Module` 必须根据被测源文件名和所属路径推测（不得根据接口 / 函数名称推测），且只能从 `Serializer`、`Deserializer`、`EEPROM`、`Camera Module`、`PMIC`、`LED`、`nvsipl_camera`、`Camera Security` 中选择
+- **`backend/tests/test_integration_test_scaffold.py`** — 增加提示词断言：每个接口一条正常用例与一条异常用例，`Test Class` 填类名或按源文件名推测的 model 名（不得按接口名称推测），用例类型、测试方法、设计方法与被测模块均按固定选项填写
 
 ---
 

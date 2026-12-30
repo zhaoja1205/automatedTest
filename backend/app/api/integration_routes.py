@@ -226,7 +226,7 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
 
 ```cpp
 // CASE_BEGIN
-// Test Class: <被测代码的类名；没有类则填 model 名>
+// Test Class: <被测代码的类名；没有类则按被测源文件名和所属路径推测 model 名>
 // Test API: <测试接口>
 // Test Case ID: <测试用例 ID>
 // Test Case: <测试用例名称>
@@ -237,7 +237,7 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
 // Test Procedure: <测试步骤，单行；必要时用 \\n 表示换行>
 // Expect Result: <预期结果，单行；必要时用 \\n 表示换行>
 // Automation: <是否可以自动化，如 是 / 否 / 部分>
-// Test Module: <被测模块，只能从 Serializer / Deserializer / EEPROM / Camera Module / PMIC / LED / nvsipl_camera / Camera Security 中选择>
+// Test Module: <被测模块，根据被测源文件名和所属路径推测，只能从 Serializer / Deserializer / EEPROM / Camera Module / PMIC / LED / nvsipl_camera / Camera Security 中选择>
 // CASE_END
 TEST_F(ExampleSuite, ExampleCase) {{
     // ...
@@ -246,8 +246,9 @@ TEST_F(ExampleSuite, ExampleCase) {{
 
 - 字段顺序固定为：`Test Class` → `Test API` → `Test Case ID` → `Test Case` → `Test Case Types` → `Test method` → `Test case design method` → `precondition` → `Test Procedure` → `Expect Result` → `Automation` → `Test Module`，不得增删、改名或调换顺序。
 - `Test Class` 填被测代码的类名；如果没有类，填 model 名（被测模块名），不要再填 gtest 测试套件名。`Test Case` 填测试用例名称（`TEST` / `TEST_F` 的第二个参数），要与实际的 `TEST` / `TEST_F` 名称一致。
+- model 名必须根据被测源文件名和所属路径推测，不得根据接口 / 函数名称推测。
 - `Test API` 填该用例验证的对外接口 / 函数名。
-- `Test Module` 只能从以下列表中选择：`Serializer`、`Deserializer`、`EEPROM`、`Camera Module`、`PMIC`、`LED`、`nvsipl_camera`、`Camera Security`，不得填写其他值。
+- `Test Module` 必须根据被测源文件名和所属路径推测，不得根据接口 / 函数名称推测，且只能从以下列表中选择：`Serializer`、`Deserializer`、`EEPROM`、`Camera Module`、`PMIC`、`LED`、`nvsipl_camera`、`Camera Security`，不得填写其他值。
 - `Test Case ID` 在同一文件中必须唯一，建议按 `TC_<模块或文件名>_<序号>` 编号，例如 `TC_cdi_dev_001`。
 - `precondition` 填用例执行前需要满足的条件；`Test Procedure` 填主要测试步骤，多个步骤用 `；` 或字面量 `\\n` 连接，保持单行。
 - 对于每个接口，`Test Case Types` 只允许填写两种值：`功能/Function` 或 `异常/Exception`，不得填写其他值。
