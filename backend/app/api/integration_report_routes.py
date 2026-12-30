@@ -6,7 +6,7 @@
 Test method / Test case design method / precondition / Test Procedure /
 Expect Result / Automation / Test Module），结合 ``doc/test_results.xml``
 的 gtest 执行结果与 ``doc/coverage_uut.info`` 的 API 覆盖率，生成集成测试
-报告数据，并按《软件集成测试用例模板.xlsx》导出 Excel。
+报告数据，并按《软件集成测试报告模板 V2.1》导出 Excel。
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import os
 import re
 import urllib.parse
 from copy import copy
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -73,7 +73,7 @@ _BLOCK_FIELDS = {
     "被测试模块": "module",
 }
 
-# 报告列（顺序与 Excel 模板「2-测试用例」B~R 列一致）
+# 报告列（顺序与 Excel 模板「2.1-Test Results」B~T 列对应）
 REPORT_COLUMNS = [
     ("Test Class", "suite"),
     ("Test API", "api"),
@@ -396,15 +396,23 @@ _TEMPLATE_PATH = os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
     "templates", "integration_test", "软件集成测试用例模板.xlsx",
 )
-_CASE_SHEET_NAME = "2-测试用例"
-_STATS_SHEET_NAME = "1-测试用例统计"
+_CASE_SHEET_NAME = "2.1-Test Results"
+_STATS_SHEET_NAME = "1-Test Summary"
 _INTRO_SHEET_NAME = "Introduction 简介"
-_CASE_FIRST_DATA_ROW = 3
-_CASE_TEMPLATE_DATA_ROWS = 4       # 模板在 3~6 行预留了带样式的数据行
-_CASE_COLUMN_COUNT = 18            # A~R（B~R 为 17 个用例字段）
-_STATS_FIRST_DATA_ROW = 4
-_STATS_TEMPLATE_DATA_ROWS = 13     # 模板在 4~16 行预留了带样式的数据行
-_STATS_COLUMN_COUNT = 10           # B~J
+_CASE_FIRST_DATA_ROW = 11
+_CASE_TEMPLATE_DATA_ROWS = 8       # 模板在 11~18 行预留了带样式的数据行
+_CASE_COLUMN_COUNT = 20            # A~T（B~T 为 19 个用例字段）
+_CASE_RESULT_STATUS_MAP = {
+    "Pass": "PASS",
+    "Fail": "FAIL",
+    "Skip": "N/A",
+    "Not Run": "N/A",
+    "Block": "Block",
+}
+_STATS_FIRST_DATA_ROW = 9
+_STATS_TEMPLATE_DATA_ROWS = 8      # 模板在 9~16 行预留了带样式的数据行
+_STATS_COLUMN_COUNT = 19           # A~S（B~S 为 18 个统计字段）
+_INTRO_FIRST_DATA_ROW = 30         # 模板在 29 行是表头，30 行是带样式的数据行
 
 
 def _copy_row_style(sheet, source_row: int, target_row: int, max_column: int) -> None:
@@ -417,14 +425,27 @@ def _copy_row_style(sheet, source_row: int, target_row: int, max_column: int) ->
         sheet.row_dimensions[target_row].height = height
 
 
+def _excel_date(value: object) -> object:
+    """把 YYYY-MM-DD 字符串转为 Excel 日期对象；无法解析时保持原值。"""
+    if isinstance(value, (datetime, date)):
+        return value
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        return datetime.strptime(text, "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        return text
+
+
 def _fill_case_sheet(sheet, rows: list[dict]) -> None:
-    """把用例行写入「2-测试用例」B~R 列，按需扩展 / 裁剪模板数据行。"""
+    """把用例行写入「2.1-Test Results」B~T 列，按需扩展 / 裁剪模板数据行。"""
     total_rows = len(rows)
     if total_rows > _CASE_TEMPLATE_DATA_ROWS:
         for offset in range(_CASE_TEMPLATE_DATA_ROWS, total_rows):
             excel_row = _CASE_FIRST_DATA_ROW + offset
             _copy_row_style(sheet, _CASE_FIRST_DATA_ROW, excel_row, _CASE_COLUMN_COUNT)
-    elif total_rows < _CASE_TEMPLATE_DATA_ROWS:
+    else:
         # 保留至少一行带边框的空数据行，保证空白报告也有完整表格
         keep = max(total_rows, 1)
         if keep < _CASE_TEMPLATE_DATA_ROWS:
@@ -435,19 +456,52 @@ def _fill_case_sheet(sheet, rows: list[dict]) -> None:
 
     # 模板列顺序：B Test Class/C Test API/D Test Case ID/E Test Case/F Test Case Types/
     # G Test method/H Test case design method/I precondition/J Test Procedure/
-    # K Version Change Record/L Expect Result/M Actual Result/N Created By/
-    # O Automation/P Test Module/Q Architecture ID/R Comments
-    column_keys = (
-        "suite", "api", "case_id", "case_name", "case_type", "test_method",
-        "design_method", "precondition", "procedure", "version_record",
-        "expected_result", "actual_result", "created_by", "automation",
-        "module", "architecture_id", "comments",
-    )
+    # K Version Change Record/L Expect Result/M Actual Result/N Status/O Tester/
+    # P Automation/Q Testing Time/R Test Module/S Architecture ID/T Comments
     for index, row in enumerate(rows):
         excel_row = _CASE_FIRST_DATA_ROW + index
-        sheet.cell(excel_row, 1, index + 1)
-        for offset, key in enumerate(column_keys):
-            sheet.cell(excel_row, 2 + offset, row.get(key, ""))
+        conclusion = str(row.get("conclusion") or "")
+        values = (
+            row.get("suite", ""),
+            row.get("api", ""),
+            row.get("case_id", ""),
+            row.get("case_name", ""),
+            row.get("case_type", ""),
+            row.get("test_method", ""),
+            row.get("design_method", ""),
+            row.get("precondition", ""),
+            row.get("procedure", ""),
+            row.get("version_record", ""),
+            row.get("expected_result", ""),
+            row.get("actual_result", ""),
+            _CASE_RESULT_STATUS_MAP.get(conclusion, conclusion),
+            row.get("tester") or row.get("created_by") or "N/A",
+            row.get("automation", ""),
+            _excel_date(row.get("test_date")),
+            row.get("module", ""),
+            row.get("architecture_id", ""),
+            row.get("comments", ""),
+        )
+        for offset, value in enumerate(values):
+            sheet.cell(excel_row, 2 + offset, value)
+
+
+def _fill_result_summary_formulas(sheet, total_rows: int) -> None:
+    """按实际保留的数据行更新「2.1-Test Results」右上角统计公式。"""
+    first = _CASE_FIRST_DATA_ROW
+    last = first + max(total_rows, 1) - 1
+    status_range = f"N{first}:N{last}"
+    sheet["N2"] = f'=COUNTIF({status_range},"*")'
+    sheet["N3"] = f'=COUNTIF({status_range},"PASS")'
+    sheet["O3"] = "=IF(N2=0,0,N3/N2)"
+    sheet["N4"] = f'=COUNTIF({status_range},"FAIL")'
+    sheet["O4"] = "=IF(N2=0,0,N4/N2)"
+    sheet["N5"] = f'=COUNTIF({status_range},"N/A")'
+    sheet["O5"] = "=IF(N2=0,0,N5/N2)"
+    sheet["N6"] = f'=COUNTIF({status_range},"Block")'
+    sheet["O6"] = "=IF(N2=0,0,N6/N2)"
+    sheet["N7"] = "=SUM(N3,N4,N5,N6)"
+    sheet["O7"] = "=IF(N2=0,0,N7/N2)"
 
 
 def _first_module(row: dict) -> str:
@@ -481,47 +535,85 @@ def _module_stats(rows: list[dict]) -> list[dict]:
             if api and api.upper() != "N/A" and api not in covered_apis:
                 covered_apis.append(api)
         passed = sum(1 for row in group if row.get("conclusion") == "Pass")
+        failed = sum(1 for row in group if row.get("conclusion") == "Fail")
+        executed = len(executed_rows)
+        cases = len(group)
         stats.append({
             "module": module,
             "api_total": len(apis),
             "api_covered": len(covered_apis),
-            "cases": len(group),
-            "executed": len(executed_rows),
+            "cases": cases,
+            "executed": executed,
             "passed": passed,
+            "failed": failed,
+            "not_tested": max(cases - executed, 0),
+            "pass_rate": passed / executed if executed else 0,
+            "run_rate": executed / cases if cases else 0,
         })
     return stats
 
 
 def _fill_stats_sheet(sheet, stats: list[dict]) -> None:
+    """把模块统计写入「1-Test Summary」B~S 列，按需扩展 / 裁剪模板数据行。"""
+    # 模板 R9:R16 为合并的 Dev Owner 单元格，增删行前先解除合并
+    for rng in list(sheet.merged_cells.ranges):
+        if rng.min_row >= _STATS_FIRST_DATA_ROW:
+            try:
+                sheet.unmerge_cells(str(rng))
+            except (ValueError, KeyError):
+                pass
+
     total_rows = len(stats)
+    keep = max(total_rows, 1)
     if total_rows > _STATS_TEMPLATE_DATA_ROWS:
         for offset in range(_STATS_TEMPLATE_DATA_ROWS, total_rows):
             excel_row = _STATS_FIRST_DATA_ROW + offset
             _copy_row_style(sheet, _STATS_FIRST_DATA_ROW, excel_row, _STATS_COLUMN_COUNT)
-    elif total_rows < _STATS_TEMPLATE_DATA_ROWS:
-        keep = max(total_rows, 1)
-        if keep < _STATS_TEMPLATE_DATA_ROWS:
-            sheet.delete_rows(
-                _STATS_FIRST_DATA_ROW + keep,
-                _STATS_TEMPLATE_DATA_ROWS - keep,
-            )
+    else:
+        # 模板 9~16 行为数据行，17 行为尾部空白行，一并裁剪
+        sheet.delete_rows(
+            _STATS_FIRST_DATA_ROW + keep,
+            _STATS_TEMPLATE_DATA_ROWS - keep + 1,
+        )
+
+    last_row = _STATS_FIRST_DATA_ROW + keep - 1
+    if last_row > _STATS_FIRST_DATA_ROW:
+        sheet.merge_cells(
+            start_row=_STATS_FIRST_DATA_ROW, start_column=18,
+            end_row=last_row, end_column=18)
 
     for index, item in enumerate(stats):
         excel_row = _STATS_FIRST_DATA_ROW + index
         api_total = item["api_total"]
         api_covered = item["api_covered"]
-        cases = item["cases"]
-        executed = item["executed"]
-        passed = item["passed"]
         sheet.cell(excel_row, 2, item["module"])
-        sheet.cell(excel_row, 3, api_total)
-        sheet.cell(excel_row, 4, api_covered)
-        sheet.cell(excel_row, 5, api_covered / api_total if api_total else 0)
-        sheet.cell(excel_row, 6, cases)
-        sheet.cell(excel_row, 7, executed)
-        sheet.cell(excel_row, 8, passed)
-        sheet.cell(excel_row, 9, executed / cases if cases else 0)
-        sheet.cell(excel_row, 10, passed / executed if executed else 0)
+        sheet.cell(excel_row, 3, item["cases"])
+        sheet.cell(excel_row, 4, item["passed"])
+        sheet.cell(excel_row, 5, item["failed"])
+        sheet.cell(excel_row, 6, item["not_tested"])
+        sheet.cell(excel_row, 7, item["pass_rate"])
+        sheet.cell(excel_row, 8, item["run_rate"])
+        # Bug Summary（I~N）：当前报告数据源不包含缺陷信息，统一填 0
+        sheet.cell(excel_row, 9, 0)
+        sheet.cell(excel_row, 10, 0)
+        sheet.cell(excel_row, 11, 0)
+        sheet.cell(excel_row, 12, 0)
+        sheet.cell(excel_row, 13, 0)
+        sheet.cell(excel_row, 14, 0)
+        sheet.cell(excel_row, 15, api_total)
+        sheet.cell(excel_row, 16, api_covered)
+        sheet.cell(excel_row, 17, api_covered / api_total if api_total else 0)
+
+
+def _fill_summary_basic_info(sheet, report: dict) -> None:
+    """在「1-Test Summary」测试基本信息写入软件版本。"""
+    version = str(report.get("software_version") or "N/A")
+    sheet["C2"] = (
+        "操作系统/Operating System：N/A\n"
+        f"软件版本/Software Version：{version}\n"
+        "软件版本发布内容/Software Release Notes：N/A\n"
+        "测试报告/Test Report：N/A"
+    )
 
 
 def _fill_intro_sheet(sheet, report: dict) -> None:
@@ -539,10 +631,12 @@ def _fill_intro_sheet(sheet, report: dict) -> None:
             modules[module].append(api)
 
     if not order:
+        for column in (2, 3, 6):
+            sheet.cell(_INTRO_FIRST_DATA_ROW, column).value = None
         return
     version = str(report.get("software_version") or "N/A")
-    # 模板在 28 行是表头，29 行是带样式的数据行；写入多行时按 29 行样式扩展
-    first_row = 29
+    # 模板在 29 行是表头，30 行是带样式的数据行；写入多行时按 30 行样式扩展
+    first_row = _INTRO_FIRST_DATA_ROW
     extra = len(order) - 1
     if extra > 0:
         for rng in list(sheet.merged_cells.ranges):
@@ -572,7 +666,7 @@ def _fill_intro_sheet(sheet, report: dict) -> None:
 
 
 def _export_workbook(report: dict) -> io.BytesIO:
-    """把集成测试报告数据填写到项目内的软件集成测试用例模板。"""
+    """把集成测试报告数据填写到项目内的软件集成测试报告模板（V2.1）。"""
     from openpyxl import load_workbook
 
     if not os.path.isfile(_TEMPLATE_PATH):
@@ -589,18 +683,20 @@ def _export_workbook(report: dict) -> io.BytesIO:
     rows = list(report.get("rows") or [])
     case_sheet = workbook[_CASE_SHEET_NAME]
     _fill_case_sheet(case_sheet, rows)
+    _fill_result_summary_formulas(case_sheet, len(rows))
 
     stats_sheet = workbook[_STATS_SHEET_NAME]
     _fill_stats_sheet(stats_sheet, _module_stats(rows))
+    _fill_summary_basic_info(stats_sheet, report)
 
     intro = workbook[_INTRO_SHEET_NAME]
     _fill_intro_sheet(intro, report)
 
-    # 封面日期与测试日期保持一致
+    # 封面日期与测试日期保持一致（V2.1 模板版本号在 A17、日期在 A18）
     cover = workbook["Cover文件封面"]
     try:
         test_date = datetime.strptime(str(report.get("test_date") or ""), "%Y-%m-%d")
-        cover["A17"] = test_date
+        cover["A18"] = test_date
     except (ValueError, TypeError):
         pass
 
@@ -618,7 +714,7 @@ def build_integration_test_report(payload: IntegrationReportRequest, request: Re
 
 @router.post("/export")
 def export_integration_test_report(payload: IntegrationReportRequest, request: Request):
-    """导出 Excel：按《软件集成测试用例模板》填写用例表与统计表。"""
+    """导出 Excel：按《软件集成测试报告模板 V2.1》填写用例表与统计表。"""
     report = _build_report(payload, request)
     buffer = _export_workbook(report)
     filename = f"集成测试报告_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"

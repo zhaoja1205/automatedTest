@@ -7,6 +7,17 @@
 
 ---
 
+## [未发布] — 2026-12-30 — 集成测试报告模板更新为 V2.1 并适配导出结构
+
+### 变更 — 集成测试模板替换为《Wukong_Software Integration&Test Report 软件集成测试报告 V2.1》
+
+- **`backend/app/templates/integration_test/软件集成测试用例模板.xlsx`** — 替换为 V2.1 报告模板：页签变为 `Cover文件封面` / `File Change Control文件修改控制` / `Introduction 简介` / `1-Test Summary` / `2.1-Test Results` / `3-Bug List` / `模板修改控制`（封面版本号在 A17、日期在 A18）
+- **`backend/app/api/integration_report_routes.py`** — 适配 V2.1 模板导出：`2.1-Test Results` 第 11 行起写入 B~T 列（新增 Status / Tester / Testing Time，Status 按 `Pass→PASS`、`Fail→FAIL`、`Skip/Not Run→N/A` 填写，Testing Time 写日期值），按用例数扩展 / 裁剪 11~18 行模板数据行并更新右上角 N2:O7 统计公式引用范围；`1-Test Summary` 第 9 行起按模块写入 Total / Pass / Fail / NT / Pass Rate / Run Rate / Bug Summary（0）/ API Total / Coveraged / Coverage Rate，扩展 / 裁剪 9~16 行数据行并同步 R 列合并单元格，C2 写入软件版本；`Introduction 简介` 测试对象起始行由 29 调整为 30；封面日期写 A18
+- **`backend/tests/test_integration_test_report.py`** — 更新导出测试断言：新页签名称、封面 A18 日期、`2.1-Test Results` B~T 列与状态映射 / 日期值 / 动态统计公式、`1-Test Summary` 9~18 行统计与行扩展裁剪、`Introduction 简介` 第 30 行起测试对象
+- **`frontend/src/pages/integrationtest/IntegrationTestReportPage.tsx`** / **`scripts/user_manual_content.py`** / **`docs/测试执行管理系统_使用说明.docx`** — 更新导出说明中的页签名称并重新生成使用说明文档
+
+---
+
 ## [未发布] — 2026-12-30 — 完整测试报告封面标题改为「软件单元测试报告」
 
 ### 变更 — 封面 A15 标题按导出类型区分

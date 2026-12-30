@@ -367,8 +367,8 @@ export default function IntegrationTestReportPage() {
           </Col>
         </Row>
         <Text type="secondary" style={{ display: 'block', fontSize: 12, marginTop: 12 }}>
-          导出使用《软件集成测试用例模板.xlsx》，按 Test Module 汇总到「1-测试用例统计」，
-          用例明细写入「2-测试用例」。
+          导出使用《软件集成测试报告模板 V2.1》，按 Test Module 汇总到「1-Test Summary」，
+          用例明细写入「2.1-Test Results」。
         </Text>
       </Card>
 

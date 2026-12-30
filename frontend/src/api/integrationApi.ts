@@ -93,7 +93,7 @@ export const buildIntegrationTestReport = (data: IntegrationReportRequest) =>
     { timeout: 120000 },
   )
 
-/** 导出集成测试报告 Excel（按软件集成测试用例模板填写）。 */
+/** 导出集成测试报告 Excel（按软件集成测试报告模板 V2.1 填写）。 */
 export const exportIntegrationTestReport = (data: IntegrationReportRequest) =>
   api.post<Blob>(
     '/casegen/integration-report/export',
