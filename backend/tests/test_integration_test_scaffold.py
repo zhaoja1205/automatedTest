@@ -154,6 +154,27 @@ def test_generate_creates_one_suite_at_test_root_and_is_idempotent(tmp_path):
     # 集成测试不要求覆盖率与未覆盖报告
     for keyword in ("coverage", "lcov", "LCOV", "UNCOVERED_REPORT", "覆盖率"):
         assert keyword not in prompt
+    # 每个接口的用例类型只允许「功能/Function」与「异常/Exception」
+    assert "// Test Case Types: <用例类型，只能是 功能/Function 或 异常/Exception>" in prompt
+    assert "`Test Case Types` 只允许填写两种值：`功能/Function` 或 `异常/Exception`" in prompt
+    # 测试方法统一为「Interface test/接口测试」
+    assert "// Test method: <固定填写 Interface test/接口测试>" in prompt
+    assert "`Test method` 统一填写 `Interface test/接口测试`" in prompt
+    # 被测模块只能从固定列表中选择
+    modules = [
+        "Serializer", "Deserializer", "EEPROM", "Camera Module",
+        "PMIC", "LED", "nvsipl_camera", "Camera Security",
+    ]
+    assert "// Test Module: <被测模块，只能从 " + " / ".join(modules) + " 中选择>" in prompt
+    assert "`Test Module` 只能从以下列表中选择：" + "、".join(f"`{item}`" for item in modules) in prompt
+    # 设计方法按用例类型固定取值
+    assert "// Test case design method: <异常测试填 Analysis of boundary values/边界值分析，功能测试填 Requirements-based test/基于需求的测试>" in prompt
+    assert "`功能/Function` 填 `Requirements-based test/基于需求的测试`；`异常/Exception` 填 `Analysis of boundary values/边界值分析`" in prompt
+    # 每个接口只需要一条正常用例和一条异常用例
+    assert "对每个对外接口，只需要有一条正常用例（`功能/Function`）和一条异常用例（`异常/Exception`）" in prompt
+    # Test Class 填类名，没有类时填 model 名
+    assert "// Test Class: <被测代码的类名；没有类则填 model 名>" in prompt
+    assert "`Test Class` 填被测代码的类名；如果没有类，填 model 名（被测模块名），不要再填 gtest 测试套件名" in prompt
 
     makefile = (test_root / "Makefile").read_text()
     assert "UT_ROOT   := ." in makefile

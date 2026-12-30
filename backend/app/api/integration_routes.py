@@ -204,12 +204,9 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
    - 其余头文件按代码中的使用方式在 `stubs/` 中建立同名 shadow 头文件，声明被测代码实际用到的类型、宏与函数原型；保持与 `#include` 相同的相对路径结构，必要时调整 `EXTRA_INCLUDES` / `INCLUDES` 中的 `-I` 参数。
    - 不得把测试目录外的源码或头文件复制进测试目录以外的位置，也不要修改源码项目中的任何文件。
 3. 对外部依赖（硬件寄存器、OS 调用、SDK、其它模块函数等）在 `stubs/` 中编写最小可用桩；所选源文件之间的调用应尽量使用真实实现。
-4. 设计并编写集成测试用例，重点覆盖：
-   - 初始化 → 配置 → 正常处理 → 关闭的完整链路；
-   - 所选源文件之间的接口契约：参数校验、返回值、输出参数、共享状态；
-   - 错误码与失败分支在文件之间的传播；
-   - 边界值、空指针、非法参数、资源释放与重复调用；
-   - 回调顺序、计数与状态一致性。
+4. 设计并编写集成测试用例。对每个对外接口，只需要有一条正常用例（`功能/Function`）和一条异常用例（`异常/Exception`），不要为同一接口额外增加同类用例，也不要遗漏正常或异常用例。用例编写时重点验证：
+   - 正常用例验证初始化 → 配置 → 正常处理 → 关闭等完整链路，以及所选源文件之间的接口契约（返回值、输出参数、共享状态、回调顺序与计数）；
+   - 异常用例验证参数校验、边界值、空指针、非法参数、错误码与失败分支在文件之间的传播，以及资源释放与重复调用。
 5. 在 `test_{plan['suite_stem']}.cpp` 中编写 gtest 用例。每个用例验证一个明确的集成行为，使用有效的 `EXPECT_*` / `ASSERT_*` 断言；不写空测试，不依赖真实硬件、网络、sleep 或不确定时序。每个 `TEST` / `TEST_F` 正上方必须按第 4 节的固定格式添加用例注释块。
 6. 执行 `bash run.sh`，根据 `doc/build.log`、`doc/test_execution.log` 与 `doc/test_results.xml` 修复编译 / 链接 / 断言问题，并迭代补充用例，直到全部测试通过。
 7. 不要通过跳过测试或空断言伪造通过结果。
@@ -229,18 +226,18 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
 
 ```cpp
 // CASE_BEGIN
-// Test Class: <测试类名>
+// Test Class: <被测代码的类名；没有类则填 model 名>
 // Test API: <测试接口>
 // Test Case ID: <测试用例 ID>
 // Test Case: <测试用例名称>
-// Test Case Types: <用例类型，如 正常 / 边界 / 异常 / 错误处理 等>
-// Test method: <测试方法，如 集成测试 / 接口测试 / 桩测试 等>
-// Test case design method: <测试用例设计方法，如 等价类划分 / 边界值分析 / 错误推测 / 白盒覆盖 等>
+// Test Case Types: <用例类型，只能是 功能/Function 或 异常/Exception>
+// Test method: <固定填写 Interface test/接口测试>
+// Test case design method: <异常测试填 Analysis of boundary values/边界值分析，功能测试填 Requirements-based test/基于需求的测试>
 // precondition: <前置条件，单行>
 // Test Procedure: <测试步骤，单行；必要时用 \\n 表示换行>
 // Expect Result: <预期结果，单行；必要时用 \\n 表示换行>
 // Automation: <是否可以自动化，如 是 / 否 / 部分>
-// Test Module: <被测试模块>
+// Test Module: <被测模块，只能从 Serializer / Deserializer / EEPROM / Camera Module / PMIC / LED / nvsipl_camera / Camera Security 中选择>
 // CASE_END
 TEST_F(ExampleSuite, ExampleCase) {{
     // ...
@@ -248,11 +245,15 @@ TEST_F(ExampleSuite, ExampleCase) {{
 ```
 
 - 字段顺序固定为：`Test Class` → `Test API` → `Test Case ID` → `Test Case` → `Test Case Types` → `Test method` → `Test case design method` → `precondition` → `Test Procedure` → `Expect Result` → `Automation` → `Test Module`，不得增删、改名或调换顺序。
-- `Test Class` 填 gtest 测试套件名（`TEST` / `TEST_F` 的第一个参数），`Test Case` 填测试用例名称（第二个参数），两者要与实际的 `TEST` / `TEST_F` 名称一致。
-- `Test API` 填该用例验证的对外接口 / 函数名；`Test Module` 填被测模块（可用被测源文件名或模块名）。
+- `Test Class` 填被测代码的类名；如果没有类，填 model 名（被测模块名），不要再填 gtest 测试套件名。`Test Case` 填测试用例名称（`TEST` / `TEST_F` 的第二个参数），要与实际的 `TEST` / `TEST_F` 名称一致。
+- `Test API` 填该用例验证的对外接口 / 函数名。
+- `Test Module` 只能从以下列表中选择：`Serializer`、`Deserializer`、`EEPROM`、`Camera Module`、`PMIC`、`LED`、`nvsipl_camera`、`Camera Security`，不得填写其他值。
 - `Test Case ID` 在同一文件中必须唯一，建议按 `TC_<模块或文件名>_<序号>` 编号，例如 `TC_cdi_dev_001`。
 - `precondition` 填用例执行前需要满足的条件；`Test Procedure` 填主要测试步骤，多个步骤用 `；` 或字面量 `\\n` 连接，保持单行。
-- `Test Case Types`、`Test method`、`Test case design method`、`Automation` 按实际情况填写，取值保持简短。
+- 对于每个接口，`Test Case Types` 只允许填写两种值：`功能/Function` 或 `异常/Exception`，不得填写其他值。
+- `Test method` 统一填写 `Interface test/接口测试`，不得填写其他值。
+- `Test case design method` 按 `Test Case Types` 填写：`功能/Function` 填 `Requirements-based test/基于需求的测试`；`异常/Exception` 填 `Analysis of boundary values/边界值分析`，不得填写其他值。
+- `Automation` 按实际情况填写，取值保持简短。
 - `Test Procedure` 和 `Expect Result` 如果包含换行，请用字面量 `\\n` 转义，保证字段仍然只有一行。
 
 ## 5. 修改范围
