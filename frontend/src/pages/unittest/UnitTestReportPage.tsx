@@ -254,6 +254,7 @@ export default function UnitTestReportPage() {
   const [report, setReport] = useState<UnitReport | null>(null)
   const [loading, setLoading] = useState(false)
   const [exporting, setExporting] = useState(false)
+  const [exportingCases, setExportingCases] = useState(false)
   const [error, setError] = useState('')
   const [keyword, setKeyword] = useState('')
   const [conclusionFilter, setConclusionFilter] = useState('all')
@@ -336,6 +337,31 @@ export default function UnitTestReportPage() {
     }
   }
 
+  const handleExportCases = async () => {
+    if (!report) return
+    setExportingCases(true)
+    try {
+      const res = await exportUnitTestReport({
+        directory: report.directory,
+        tester,
+        test_date: testDate,
+        environment,
+        cases_only: true,
+      })
+      const url = URL.createObjectURL(res.data)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `单元测试用例_${dayjs().format('YYYYMMDD_HHmm')}.xlsx`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      message.success('已下载单元测试用例表')
+    } catch (err) {
+      message.error(errorText(err, '下载单元测试用例表失败'))
+    } finally {
+      setExportingCases(false)
+    }
+  }
+
   const normalizedKeyword = keyword.trim().toLowerCase()
 
   const visibleFiles = useMemo(() => {
@@ -379,6 +405,16 @@ export default function UnitTestReportPage() {
             >
               导出 Excel
             </Button>
+            <Tooltip title="只下载用例表格（不含 Summary results of software、Software Unit Verfication A）">
+              <Button
+                icon={<DownloadOutlined />}
+                disabled={!report}
+                loading={exportingCases}
+                onClick={() => void handleExportCases()}
+              >
+                下载用例
+              </Button>
+            </Tooltip>
             <Button
               type="primary"
               icon={<ReloadOutlined />}

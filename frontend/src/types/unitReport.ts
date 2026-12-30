@@ -80,4 +80,6 @@ export interface UnitReportRequest {
   tester?: string
   test_date?: string
   environment?: string
+  /** 只下载用例表格：去掉 Summary results of software 与 Software Unit Verfication A */
+  cases_only?: boolean
 }

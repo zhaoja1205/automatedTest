@@ -7,6 +7,35 @@
 
 ---
 
+## [未发布] — 2026-12-30 — 文件修改控制表第一行按实际填写
+
+### 变更 — Document Change Control 首行写 V0.1 / 草稿/Draft / 实际日期 / 修改人
+
+- **`backend/app/api/unit_report_routes.py`** — 新增 `_fill_change_control_sheet()`（及 `_report_revision_date()`）：导出时向 `文件修改控制Document Change Control` 第一行（第 4 行）写入 `V0.1`、`草稿/Draft`、报告日期（`test_date`，无法解析时取今天）与测试人员（作为修改者）；正常导出与 `cases_only` 导出都会填写
+- **`backend/tests/test_unit_test_report.py`** — 新增断言：修改控制表第 4 行 B~E 列分别为 `V0.1`、`草稿/Draft`、`2024-05-01`、`张三`，F~H 列保持为空；`cases_only` 导出同样填写
+
+---
+
+## [未发布] — 2026-12-30 — 单元测试导出留空实测列、覆盖率统计只填文件名称
+
+### 变更 — 用例表的实测填写列留空，覆盖率统计表只写文件名称
+
+- **`backend/app/api/unit_report_routes.py`** — `_fill_module_sheet()` 导出时跳过 `actual_output / conclusion / remark / tester / test_date` 五个字段，即「实际输出/Actual output」「判定结论/Test conclusion」「备注/Remark」「测试人员/Tester」「测试日期/Test date」（O~S 列）留空，由测试人员手工填写；`_fill_coverage_sheet()` 在 `覆盖率结果统计Coverage Statistics` 填写 Number（A 列序号）与 B 列文件名称，C~H 列覆盖率 / 命中数留空
+- **`backend/tests/test_unit_test_report.py`** — 更新导出断言：Module 表 O~S 列为空、覆盖率统计表填 Number 与文件名称
+
+---
+
+## [未发布] — 2026-12-30 — 单元测试报告页面新增「下载用例」按钮
+
+### 新增 — 只下载用例表格的 Excel（去掉 Summary / Verification 两个 sheet）
+
+- **`backend/app/api/unit_report_routes.py`** — `UnitReportRequest` 新增 `cases_only` 字段；`_export_workbook(report, cases_only=True)` 仍填写用例表 / Outline / 覆盖率统计，但移除 `Summary results of software` 与 `Software Unit Verfication A` 两个 sheet；`POST /export` 传入 `cases_only: true` 时按此模式导出，附件名改为 `单元测试用例_<时间>.xlsx`
+- **`frontend/src/api/casegenApi.ts` / `frontend/src/types/unitReport.ts`** — `UnitReportRequest` 新增可选 `cases_only`
+- **`frontend/src/pages/unittest/UnitTestReportPage.tsx`** — 新增「下载用例」按钮（带提示：不含 Summary results of software、Software Unit Verfication A），下载 `单元测试用例_<时间>.xlsx`
+- **`backend/tests/test_unit_test_report.py`** — 新增 `cases_only` 导出与接口测试：两个汇总 sheet 被移除、用例表 / Outline / 覆盖率统计仍正确
+
+---
+
 ## [未发布] — 2026-12-30 — Software Unit Verfication A 单元数按实际填写
 
 ### 变更 — Test result statistics 表的 Number of units 不再保留模板示例值 40

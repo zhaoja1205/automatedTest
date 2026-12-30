@@ -88,6 +88,7 @@ class UnitReportRequest(BaseModel):
     tester: str = ""
     test_date: str = ""
     environment: str = ""
+    cases_only: bool = False  # 只下载用例表格：去掉 Summary / Verification 两个 sheet
 
 
 # ---------------------------------------------------------------------------
@@ -425,6 +426,10 @@ _MODULE_FIRST_DATA_ROW = 12
 _MODULE_TEMPLATE_DATA_ROWS = 22  # 模板在 12~33 行预留了带样式的数据行
 _MODULE_TABLE_COLUMNS = 21      # A~U：19 个用例字段 + 测试日志链接 + BugID
 _MODULE_COLUMN_KEYS = [key for _, key in REPORT_COLUMNS]
+# 导出时留空、由测试人员手工填写的列：实际输出 / 判定结论 / 备注 / 测试人员 / 测试日期
+_MODULE_BLANK_KEYS = {
+    "actual_output", "conclusion", "remark", "tester", "test_date",
+}
 _MIN_TABLE_ROWS = 5             # 各数据表最少保留的数据行数（无数据也保留 5 行）
 
 
@@ -481,6 +486,8 @@ def _fill_module_sheet(sheet, item: dict, title: str) -> None:
             _copy_row_style(
                 sheet, _MODULE_FIRST_DATA_ROW, excel_row, _MODULE_TABLE_COLUMNS)
         for column, key in enumerate(_MODULE_COLUMN_KEYS, 1):
+            if key in _MODULE_BLANK_KEYS:
+                continue
             value = row.get(key, "")
             if key == "case_no" and isinstance(value, str) and value.isdigit():
                 value = int(value)
@@ -971,27 +978,13 @@ def _fill_coverage_sheet(workbook, items: list[dict]) -> None:
             sheet.cell(_COVERAGE_FIRST_DATA_ROW, column).value = None
         return
 
+    # 覆盖率统计只填 Number（A 列序号）与文件名称（B 列），覆盖率列留空由测试人员填写
     for index, item in enumerate(items):
         row_index = _COVERAGE_FIRST_DATA_ROW + index
-        coverage = item.get("coverage") or {}
-        lines = coverage.get("lines") or {}
-        functions = coverage.get("functions") or {}
-        branches = coverage.get("branches") or {}
-
+        for column in range(1, _COVERAGE_COLUMNS + 1):
+            sheet.cell(row_index, column).value = None
         sheet.cell(row_index, 1, index + 1)
         sheet.cell(row_index, 2, item.get("unit", ""))
-        sheet.cell(row_index, 3,
-                   f"{lines.get('pct')}%" if lines.get("pct") is not None else "")
-        sheet.cell(row_index, 4,
-                   f"{lines.get('hit', 0)}/{lines.get('total', 0)}" if lines else "")
-        sheet.cell(row_index, 5,
-                   f"{functions.get('pct')}%" if functions.get("pct") is not None else "")
-        sheet.cell(row_index, 6,
-                   f"{functions.get('hit', 0)}/{functions.get('total', 0)}" if functions else "")
-        sheet.cell(row_index, 7,
-                   f"{branches.get('pct')}%" if branches.get("pct") is not None else "")
-        sheet.cell(row_index, 8,
-                   f"{branches.get('hit', 0)}/{branches.get('total', 0)}" if branches else "")
 
 
 _SUMMARY_SHEET_NAME = "Summary results of software"
@@ -1121,8 +1114,46 @@ def _fill_verification_sheet(workbook, items: list[dict]) -> None:
         sheet.cell(row, _VERIFICATION_UNIT_COLUMN, count)
 
 
-def _export_workbook(report: dict) -> io.BytesIO:
-    """把报告数据填写到项目内的单元测试用例模板，而不是新建工作簿。"""
+_CASES_ONLY_REMOVED_SHEETS = (
+    _SUMMARY_SHEET_NAME,
+    _VERIFICATION_SHEET_NAME,
+)
+
+_CHANGE_CONTROL_SHEET_NAME = "文件修改控制Document Change Control"
+_CHANGE_CONTROL_FIRST_ROW = 4  # 第一行版本记录（B~H 列）
+
+
+def _report_revision_date(value) -> date:
+    """把报告日期字符串解析为日期，无法解析时取今天。"""
+    text = str(value or "").strip()
+    for fmt in ("%Y-%m-%d", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(text[:10], fmt).date()
+        except ValueError:
+            continue
+    return date.today()
+
+
+def _fill_change_control_sheet(workbook, report: dict) -> None:
+    """文件修改控制：第一行填 V0.1、草稿/Draft、实际报告日期与测试人员。"""
+    if _CHANGE_CONTROL_SHEET_NAME not in workbook.sheetnames:
+        return
+    sheet = workbook[_CHANGE_CONTROL_SHEET_NAME]
+    row = _CHANGE_CONTROL_FIRST_ROW
+    sheet.cell(row, 2, "V0.1")
+    sheet.cell(row, 3, "草稿/Draft")
+    sheet.cell(row, 4, _report_revision_date(report.get("test_date")))
+    tester = str(report.get("tester") or "").strip()
+    if tester:
+        sheet.cell(row, 5, tester)
+
+
+def _export_workbook(report: dict, cases_only: bool = False) -> io.BytesIO:
+    """把报告数据填写到项目内的单元测试用例模板，而不是新建工作簿。
+
+    ``cases_only`` 为 True 时只保留用例表格，去掉 Summary results of software
+    与 Software Unit Verfication A 两个汇总 sheet。
+    """
     from openpyxl import load_workbook
 
     if not os.path.isfile(_TEMPLATE_PATH):
@@ -1151,8 +1182,14 @@ def _export_workbook(report: dict) -> io.BytesIO:
         _fill_module_sheet(sheet, item, title)
 
     _fill_outline_sheet(workbook, items, titles)
-    _fill_summary_sheet(workbook, items, titles)
-    _fill_verification_sheet(workbook, items)
+    _fill_change_control_sheet(workbook, report)
+    if cases_only:
+        for name in _CASES_ONLY_REMOVED_SHEETS:
+            if name in workbook.sheetnames:
+                workbook.remove(workbook[name])
+    else:
+        _fill_summary_sheet(workbook, items, titles)
+        _fill_verification_sheet(workbook, items)
     # 覆盖率统计只为有用例 / 有覆盖率数据的文件生成数据行
     _fill_coverage_sheet(workbook, [item for item in items if item.get("rows")])
 
@@ -1170,10 +1207,11 @@ def build_unit_test_report(payload: UnitReportRequest, request: Request):
 
 @router.post("/export")
 def export_unit_test_report(payload: UnitReportRequest, request: Request):
-    """导出 Excel：汇总页 + 每个源文件一张用例表。"""
+    """导出 Excel：汇总页 + 每个源文件一张用例表；cases_only 时去掉两个汇总 sheet。"""
     report = _build_report(payload, request)
-    buffer = _export_workbook(report)
-    filename = f"单元测试报告_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
+    buffer = _export_workbook(report, cases_only=payload.cases_only)
+    prefix = "单元测试用例" if payload.cases_only else "单元测试报告"
+    filename = f"{prefix}_{datetime.now().strftime('%Y%m%d_%H%M')}.xlsx"
     quoted = urllib.parse.quote(filename)
     headers = {
         "Content-Disposition": (

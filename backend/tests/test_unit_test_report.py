@@ -265,6 +265,16 @@ def test_report_export_uses_project_template(tmp_path):
     cover = workbook["文件封面Cover"]
     assert cover["A15"].value == "Software Unit Test Case软件单元测试用例"
 
+    # 文件修改控制第一行：V0.1 / 草稿/Draft / 报告日期 / 测试人员
+    control = workbook["文件修改控制Document Change Control"]
+    assert control["B4"].value == "V0.1"
+    assert control["C4"].value == "草稿/Draft"
+    assert control["D4"].value.date().isoformat() == "2024-05-01"
+    assert control["E4"].value == "张三"
+    assert control["F4"].value is None
+    assert control["G4"].value is None
+    assert control["H4"].value is None
+
     # 每个源文件对应一张模板 Module 表（M01_<源文件>），没有测试的文件也导出空表
     module_sheets = [name for name in workbook.sheetnames if name.startswith("M")]
     assert module_sheets == [
@@ -285,16 +295,11 @@ def test_report_export_uses_project_template(tmp_path):
     assert sheet["A12"].value == 1
     assert sheet["B12"].value == "DD-001"
     assert sheet["F12"].value == "Pass_A"
-    assert sheet["P12"].value == "Pass"
-    assert sheet["R12"].value == "张三"
-    assert sheet["S12"].value == "2024-05-01"
     assert sheet["A15"].value == 4
-    assert sheet["P15"].value == "Not Run"
-    # 备注列（Q）：Pass 留空，Fail / Skip / Not Run 才填写
-    assert sheet["Q12"].value is None
-    assert sheet["Q13"].value == "Assertion"
-    assert sheet["Q14"].value == "gtest 跳过"
-    assert sheet["Q15"].value == "尚未运行"
+    # 实际输出 / 判定结论 / 备注 / 测试人员 / 测试日期（O~S 列）导出时留空
+    for row in range(12, 16):
+        for column in range(15, 20):
+            assert sheet.cell(row, column).value is None
     # 只有 4 条用例，但数据表最少保留 5 行（第 12~16 行）
     assert sheet.max_row == 16
 
@@ -315,11 +320,13 @@ def test_report_export_uses_project_template(tmp_path):
     assert sheet["P8"].value == "=P3"
 
     coverage = workbook["覆盖率结果统计Coverage Statistics"]
+    # 覆盖率统计填 Number（A 列序号）与文件名称（B 列），覆盖率列留空
     assert coverage["A3"].value == 1
     assert coverage["B3"].value == "demo.cpp"
-    assert coverage["C3"].value == "100.0%"
-    assert coverage["D3"].value == "22/22"
-    assert coverage["G3"].value == "88.5%"
+    assert coverage["A4"].value == 2
+    assert coverage["B4"].value == "fallback.cpp"
+    for column in (3, 4, 5, 6, 7, 8):
+        assert coverage.cell(3, column).value is None
     # 只有 2 个有用例的文件，模板多余空行已删除，最少保留 5 行（第 3~7 行）
     assert coverage.max_row == 7
 
@@ -412,6 +419,10 @@ def test_export_fills_coverage_rows_for_multiple_files(tmp_path):
     assert [coverage.cell(row, 2).value for row in (3, 4, 5)] == [
         "demo.cpp", "fallback.cpp", "third.cpp",
     ]
+    # 覆盖率统计填序号与文件名称，C~H 列覆盖率留空
+    for row in (3, 4, 5):
+        for column in range(3, 9):
+            assert coverage.cell(row, column).value is None
     # 新模板覆盖率统计表没有脚注行，按 3 个文件内容行自动裁掉多余空行并保留最少 5 行
     assert coverage.max_row == 7
     assert coverage.cell(7, 8).value is None
@@ -531,6 +542,7 @@ def test_export_extends_coverage_and_summary_rows_beyond_template(tmp_path):
     assert coverage.max_row == 43
     assert coverage.cell(43, 1).value == 41
     assert coverage.cell(43, 2).value == expected_units[-1]
+    assert coverage.cell(43, 8).value is None
     assert coverage.cell(43, 8).border.bottom.style == "thin"
 
     summary = workbook["Summary results of software"]
@@ -548,6 +560,53 @@ def test_export_extends_coverage_and_summary_rows_beyond_template(tmp_path):
     assert verification["C13"].value == "=SUM('Summary results of software'!O4:O44)"
     assert verification["D13"].value == "=SUM('Summary results of software'!P4:P44)"
     assert [verification.cell(row, 5).value for row in (4, 5, 6, 7, 8)] == [41] * 5
+
+
+def test_export_cases_only_removes_summary_sheets(tmp_path):
+    root = _make_root(tmp_path)
+    report = _build_report(UnitReportRequest(directory=str(root)))
+    buffer = _export_workbook(report, cases_only=True)
+    workbook = __import__("openpyxl").load_workbook(buffer)
+
+    assert "Summary results of software" not in workbook.sheetnames
+    assert "Software Unit Verfication A" not in workbook.sheetnames
+    assert workbook.sheetnames == [
+        "文件封面Cover", "文件修改控制Document Change Control",
+        "Introduction 简介", "Outline",
+        "覆盖率结果统计Coverage Statistics", "模板修改版本",
+        "M01_demo.cpp", "M02_fallback.cpp", "M03_empty.cpp",
+    ]
+    case_sheet = workbook["M01_demo.cpp"]
+    assert case_sheet["A12"].value == 1
+    assert case_sheet["F12"].value == "Pass_A"
+    assert workbook["Outline"]["I10"].value == "M01_demo.cpp"
+    assert workbook["覆盖率结果统计Coverage Statistics"]["B3"].value == "demo.cpp"
+    # 修改控制表第一行同样填写
+    control = workbook["文件修改控制Document Change Control"]
+    assert control["B4"].value == "V0.1"
+    assert control["C4"].value == "草稿/Draft"
+    assert control["D4"].value is not None
+
+
+def test_export_endpoint_cases_only_flag(tmp_path):
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    root = _make_root(tmp_path)
+    client = TestClient(app)
+    response = client.post(
+        "/api/casegen/unit-report/export",
+        json={"directory": str(root), "cases_only": True},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+    )
+    import io
+    workbook = __import__("openpyxl").load_workbook(io.BytesIO(response.content))
+    assert "Summary results of software" not in workbook.sheetnames
+    assert "Software Unit Verfication A" not in workbook.sheetnames
+    assert "M01_demo.cpp" in workbook.sheetnames
 
 
 def test_export_endpoint_is_exempt_from_session_header(tmp_path):
