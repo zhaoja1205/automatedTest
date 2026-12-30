@@ -158,7 +158,8 @@ def test_generate_creates_fixed_template_and_is_idempotent(tmp_path):
     assert "// 测试环境:" in prompt
     assert "// Case Type: <有效输入 / 无效输入 等>" in prompt
     assert "`Case Type` 填写输入类型描述" in prompt
-    assert "// Priority:" in prompt
+    assert "// Priority: <1 / 2 / 3 等>" in prompt
+    assert "`Priority` 填写数字序号" in prompt
     assert "// Test Input:" in prompt
     assert "// Expected Result:" in prompt
     assert "// CASE_END" in prompt
