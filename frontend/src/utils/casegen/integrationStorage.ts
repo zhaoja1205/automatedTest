@@ -2,7 +2,7 @@
  * 集成测试用例模块的 sessionStorage 持久化与草稿箱工具。
  *
  * - 自动保存：页面全部编辑状态（源码路径、扫描结果、被测文件勾选、
- *   测试目录与生成结果）防抖写入 sessionStorage，刷新页面后自动恢复。
+ *   头文件复制开关、额外头文件扫描路径、测试目录与生成结果）防抖写入 sessionStorage，刷新页面后自动恢复。
  * - 草稿箱：手动保存的命名快照，可恢复、重命名、删除。
  *
  * 与单元测试模块使用独立的存储 key，两者草稿互不影响。
@@ -29,6 +29,10 @@ export interface IntegrationAutoSaveData {
   keyword: string
   selectedPaths: string[]
   expandedKeys: string[]
+  /** 是否在生成套件时扫描并复制头文件（默认 true） */
+  copyHeaders?: boolean
+  /** 手动添加的额外头文件扫描路径（头文件与源码不在同一仓库时使用） */
+  headerScanPaths?: string[]
   testDirectory: string
   scaffoldResult: IntegrationTestScaffoldResult | null
   timestamp: number

@@ -6,6 +6,7 @@
  */
 import api from './axios'
 import type {
+  IntegrationHeaderScanResult,
   IntegrationTestScaffoldResult,
   SourceScanResult,
 } from '../types/casegen'
@@ -28,13 +29,28 @@ export const scanIntegrationSourceDirectory = (path: string) =>
   )
 
 /**
+ * 校验手动添加的额外头文件扫描路径，返回规范化后的路径与头文件数量。
+ * 头文件与源码不在同一仓库时，在生成套件前用该接口确认路径有效。
+ */
+export const scanIntegrationHeaderPaths = (paths: string[]) =>
+  api.post<IntegrationHeaderScanResult>(
+    '/casegen/integration-test/header-scan',
+    { paths },
+    { timeout: 60000 },
+  )
+
+/**
  * 把所选源文件作为一个集成测试套件，生成到指定测试目录。
- * mirror 保留源文件相对路径，并包含同主文件名头文件。
+ * mirror 保留源文件相对路径，并包含同主文件名头文件及 #include 命中的头文件；
+ * 额外头文件扫描路径中的头文件复制到 mirror/extra_headers/ 下。
  */
 export const generateIntegrationTestScaffold = (data: {
   source_directory: string
   test_directory: string
   files: string[]
+  /** 是否扫描并复制头文件（默认 true；关闭后 mirror 只包含所选源文件） */
+  copy_headers?: boolean
+  header_scan_paths?: string[]
 }) =>
   api.post<IntegrationTestScaffoldResult>(
     '/casegen/integration-test/generate-scaffold',

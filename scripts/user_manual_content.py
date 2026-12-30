@@ -384,6 +384,12 @@ BODY: list[tuple] = [
 
     ("h2", "7.4  集成测试"),
     ("p", "集成测试不划分 Module：在「集成测试用例」勾选参与集成的源文件后生成一个集成测试目录，"
+          "mirror 会保留源码相对路径；向导第 3 步「头文件处理」开关可控制是否复制头文件（默认开启）："
+          "开启时会复制所选源文件的同主文件名头文件以及代码 `#include` 引用且在源码目录下找到的全部头文件（递归扫描，含头文件之间的相互引用）；"
+          "关闭后 mirror 仅包含所选源文件，不扫描也不复制任何头文件，所有缺失头文件由 AI 按提示词在 stubs/ 中建立 shadow 头文件。"
+          "开启头文件复制时，头文件与源码不在同一仓库的，可再手动添加额外头文件扫描路径（最多 20 个），"
+          "生成时会递归扫描这些目录，把被 `#include` 命中的头文件复制到 mirror/extra_headers/ 下，并自动加入 Makefile 的 -I 搜索路径；"
+          "源码目录内的同名头文件优先使用。"
           "在「集成测试执行」运行 run.sh 并查看 gtest 结果与日志。"
           "集成测试不需要覆盖率和未覆盖报告：生成的套件只内置 gtest，run.sh 只执行 build 与 gtest，"
           "产物为 doc/test_results.xml 与执行日志。"),
@@ -693,6 +699,9 @@ BODY: list[tuple] = [
             ["POST", "/api/unit-run/clear", "清除用例产物"],
             ["POST", "/api/unit-report/build", "生成单元测试报告"],
             ["POST", "/api/unit-report/export", "导出单元测试报告"],
+            ["POST", "/api/casegen/integration-test/source-scan", "扫描集成测试源码目录"],
+            ["POST", "/api/casegen/integration-test/header-scan", "校验手动添加的额外头文件扫描路径并统计头文件数量"],
+            ["POST", "/api/casegen/integration-test/generate-scaffold", "生成集成测试套件（支持 copy_headers 与 header_scan_paths）"],
             ["POST", "/api/casegen/integration-report/build", "生成集成测试报告"],
             ["POST", "/api/casegen/integration-report/export", "导出集成测试报告"],
             ["POST", "/api/merge/preview", "预览合并"],

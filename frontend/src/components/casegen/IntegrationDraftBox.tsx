@@ -32,7 +32,11 @@ function describeDraft(data: IntegrationAutoSaveData): string {
   const selected = data.selectedPaths?.length ?? 0
   const directory = data.scanResult?.path || data.path || '未选择目录'
   const scaffold = data.scaffoldResult ? ' · 已生成集成测试目录' : ''
-  return `步骤 ${step}/${INTEGRATION_GEN_STEP_COUNT} · 识别 ${scanned} 个文件 · 已选 ${selected} 个${scaffold}\n${directory}${data.testDirectory ? `\n测试目录：${data.testDirectory}` : ''}`
+  const copy = data.copyHeaders === false ? ' · 不复制头文件' : ''
+  const extraScan = data.copyHeaders !== false && data.headerScanPaths?.length
+    ? ` · 额外扫描路径 ${data.headerScanPaths.length} 个`
+    : ''
+  return `步骤 ${step}/${INTEGRATION_GEN_STEP_COUNT} · 识别 ${scanned} 个文件 · 已选 ${selected} 个${scaffold}${copy}${extraScan}\n${directory}${data.testDirectory ? `\n测试目录：${data.testDirectory}` : ''}`
 }
 
 export default function IntegrationDraftBox({ currentData, onRestore, onSaveCallback }: Props) {

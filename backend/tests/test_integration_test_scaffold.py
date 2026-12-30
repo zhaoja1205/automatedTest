@@ -1,7 +1,7 @@
 """集成测试用例：不划分 Module，把所有所选源文件生成到一个测试目录。
 
 覆盖：测试目录根即集成测试套件 / mirror 保留源码相对路径（含同名文件）/
-同主文件名头文件 / Makefile 递归编译 mirror 全部源文件 / 空白 test 文件 /
+同主文件名头文件与 #include 扫描到的源码目录头文件（递归）/ Makefile 递归编译 mirror 全部源文件 / 空白 test 文件 /
 空的 stubs / doc 产物目录 / run.sh / 内置 tools 复用 / 已存在文件不覆盖 /
 扫描识别为单个集成测试用例。
 """
@@ -20,13 +20,16 @@ sys.path.insert(0, str(_BACKEND_DIR))
 from app.api.integration_routes import (  # noqa: E402
     GenerateIntegrationScaffoldRequest,
     IntegrationArtifactTextRequest,
+    ScanHeaderPathsRequest,
     ScanIntegrationTestTreeRequest,
+    _MAX_HEADER_SCAN_PATHS,
     _generate_integration_test_scaffold,
     _plan_integration_suite,
     _scan_integration_root,
     generate_integration_test_scaffold,
     get_integration_test_artifact_text,
     get_integration_test_case_report,
+    scan_integration_header_paths,
     scan_integration_test_tree,
 )
 
@@ -67,6 +70,299 @@ def test_plan_is_single_suite_with_relative_paths_and_headers(tmp_path):
         "lib/cdi_dev.h",
         "power/cdi_dev.h",
     ]
+
+
+def test_plan_scans_included_headers_transitively(tmp_path):
+    source = tmp_path / "src"
+    (source / "lib").mkdir(parents=True)
+    (source / "include" / "common").mkdir(parents=True)
+    (source / "sdk").mkdir()
+    (source / "build").mkdir()
+
+    (source / "lib" / "cdi_dev.c").write_text(
+        '#include "cdi_dev.h"\n'
+        '#include "common/types.h"\n'
+        '#include <hal.h>\n'
+        '#include <stdio.h>\n'
+        '// #include "ignored.h"\n'
+        '/* #include "ignored.h" */\n'
+        'int dev_init(void) { return 0; }\n',
+        encoding="utf-8",
+    )
+    (source / "lib" / "cdi_dev.h").write_text('#include "detail.h"\n', encoding="utf-8")
+    (source / "lib" / "detail.h").write_text("\n", encoding="utf-8")
+    (source / "lib" / "ignored.h").write_text("\n", encoding="utf-8")
+    (source / "include" / "common" / "types.h").write_text(
+        '#include "common/util.h"\n', encoding="utf-8")
+    (source / "include" / "common" / "util.h").write_text(
+        '#include "../../lib/shared.h"\n', encoding="utf-8")
+    (source / "lib" / "shared.h").write_text('#include <defs.h>\n', encoding="utf-8")
+    (source / "include" / "hal.h").write_text("\n", encoding="utf-8")
+    (source / "sdk" / "defs.h").write_text("\n", encoding="utf-8")
+    # 跳过目录（build）与系统中不存在的头文件不应进入套件
+    (source / "build" / "stdio.h").write_text("\n", encoding="utf-8")
+
+    plan = _plan_integration_suite(str(source), ["lib/cdi_dev.c"])
+    headers = [entry["relative"] for entry in plan["header_entries"]]
+    assert headers[0] == "lib/cdi_dev.h"
+    assert set(headers) == {
+        "lib/cdi_dev.h",
+        "include/common/types.h",
+        "include/hal.h",
+        "lib/detail.h",
+        "include/common/util.h",
+        "lib/shared.h",
+        "sdk/defs.h",
+    }
+    assert len(headers) == 7
+
+    test_root = tmp_path / "tests"
+    result = _generate_integration_test_scaffold(str(source), str(test_root), plan)
+    assert result["header_count"] == 7
+    for relative in headers:
+        assert (test_root / "mirror" / relative).is_file()
+    assert not (test_root / "mirror" / "lib" / "ignored.h").exists()
+    assert not (test_root / "mirror" / "build" / "stdio.h").exists()
+    makefile = (test_root / "Makefile").read_text(encoding="utf-8")
+    assert "-I$(MIRROR_DIR)/include" in makefile
+    assert "-I$(MIRROR_DIR)/include/common" in makefile
+    assert "-I$(MIRROR_DIR)/sdk" in makefile
+    prompt = (test_root / "AI_PROMPT.md").read_text(encoding="utf-8")
+    assert "已复制的头文件（共 7 个" in prompt
+    assert "mirror/include/common/types.h" in prompt
+    assert "已包含同主文件名头文件以及 `#include` 扫描到的源码目录内头文件" in prompt
+
+
+def test_plan_prefers_header_next_to_including_file(tmp_path):
+    source = tmp_path / "src"
+    (source / "lib" / "sub").mkdir(parents=True)
+    (source / "include").mkdir()
+    (source / "lib" / "sub" / "module.c").write_text(
+        '#include "config.h"\n', encoding="utf-8")
+    (source / "lib" / "sub" / "config.h").write_text("\n", encoding="utf-8")
+    (source / "lib" / "config.h").write_text("\n", encoding="utf-8")
+    (source / "include" / "config.h").write_text("\n", encoding="utf-8")
+
+    plan = _plan_integration_suite(str(source), ["lib/sub/module.c"])
+    assert [entry["relative"] for entry in plan["header_entries"]] == [
+        "lib/sub/config.h",
+    ]
+
+
+def test_plan_scans_headers_from_manual_scan_paths(tmp_path):
+    source = tmp_path / "src"
+    (source / "lib").mkdir(parents=True)
+    (source / "lib" / "main.c").write_text(
+        '#include "local.h"\n'
+        '#include <sdk/api.h>\n'
+        '#include "common/types.h"\n',
+        encoding="utf-8",
+    )
+    (source / "lib" / "local.h").write_text(
+        '#include <sdk/detail.h>\n', encoding="utf-8")
+
+    extra = tmp_path / "sdk_repo" / "include"
+    (extra / "sdk").mkdir(parents=True)
+    (extra / "common").mkdir()
+    (extra / "sdk" / "api.h").write_text(
+        '#include "common/types.h"\n', encoding="utf-8")
+    (extra / "common" / "types.h").write_text(
+        '#include "../sdk/detail.h"\n', encoding="utf-8")
+    (extra / "sdk" / "detail.h").write_text("\n", encoding="utf-8")
+
+    plan = _plan_integration_suite(
+        str(source), ["lib/main.c"], header_scan_paths=[str(extra)])
+    headers = [entry["relative"] for entry in plan["header_entries"]]
+    assert set(headers) == {
+        "lib/local.h",
+        "extra_headers/1_include/sdk/api.h",
+        "extra_headers/1_include/common/types.h",
+        "extra_headers/1_include/sdk/detail.h",
+    }
+    assert plan["header_scan_paths"] == [str(extra)]
+    assert plan["extra_header_count"] == 3
+
+    test_root = tmp_path / "tests"
+    result = _generate_integration_test_scaffold(str(source), str(test_root), plan)
+    assert result["header_count"] == 4
+    assert result["extra_header_count"] == 3
+    assert result["header_scan_paths"] == [str(extra)]
+    for relative in headers:
+        assert (test_root / "mirror" / relative).is_file()
+    makefile = (test_root / "Makefile").read_text(encoding="utf-8")
+    assert "-I$(MIRROR_DIR)/extra_headers/1_include" in makefile
+    assert "-I$(MIRROR_DIR)/extra_headers/1_include/sdk" in makefile
+    assert "-I$(MIRROR_DIR)/extra_headers/1_include/common" in makefile
+    prompt = (test_root / "AI_PROMPT.md").read_text(encoding="utf-8")
+    assert "已复制的头文件（共 4 个" in prompt
+    assert "额外扫描路径命中的头文件" in prompt
+    assert "mirror/extra_headers/1_include/sdk/api.h" in prompt
+    assert str(extra) not in prompt
+
+
+def test_plan_prefers_source_header_and_dedupes_scan_paths(tmp_path):
+    source = tmp_path / "src"
+    (source / "lib").mkdir(parents=True)
+    (source / "include" / "common").mkdir(parents=True)
+    (source / "lib" / "main.c").write_text(
+        '#include "common/types.h"\n', encoding="utf-8")
+    (source / "include" / "common" / "types.h").write_text(
+        "\n", encoding="utf-8")
+
+    extra = tmp_path / "external" / "include"
+    (extra / "common").mkdir(parents=True)
+    (extra / "common" / "types.h").write_text("\n", encoding="utf-8")
+
+    plan = _plan_integration_suite(
+        str(source),
+        ["lib/main.c"],
+        header_scan_paths=[str(extra), str(extra), str(source) + os.sep],
+    )
+    assert [entry["relative"] for entry in plan["header_entries"]] == [
+        "include/common/types.h",
+    ]
+    assert plan["extra_header_count"] == 0
+    # 与源码目录相同的路径和重复路径会被忽略
+    assert plan["header_scan_paths"] == [str(extra)]
+
+
+def test_manual_scan_path_validation_and_header_scan_endpoint(tmp_path):
+    extra = tmp_path / "headers"
+    (extra / "sdk").mkdir(parents=True)
+    (extra / "sdk" / "a.h").write_text("\n", encoding="utf-8")
+    (extra / "sdk" / "b.h").write_text("\n", encoding="utf-8")
+    (extra / "readme.txt").write_text("not a header\n", encoding="utf-8")
+
+    result = asyncio.run(scan_integration_header_paths(
+        ScanHeaderPathsRequest(
+            paths=[str(extra), str(tmp_path / "missing")]
+        )
+    ))
+    assert result["valid_paths"] == [str(extra)]
+    assert result["header_count"] == 2
+    assert result["paths"][0]["header_count"] == 2
+    assert result["paths"][0]["error"] == ""
+    assert "扫描路径不存在" in result["paths"][1]["error"]
+
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    client = TestClient(app)
+    response = client.post(
+        "/api/casegen/integration-test/header-scan",
+        json={"paths": [str(extra), str(tmp_path / "missing")]},
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["valid_paths"] == [str(extra)]
+    assert payload["header_count"] == 2
+    assert "扫描路径不存在" in payload["paths"][1]["error"]
+
+    source = tmp_path / "src"
+    (source / "lib").mkdir(parents=True)
+    (source / "lib" / "main.c").write_text(
+        '#include <sdk/a.h>\n', encoding="utf-8")
+    with pytest.raises(HTTPException) as missing:
+        _plan_integration_suite(
+            str(source),
+            ["lib/main.c"],
+            header_scan_paths=[str(tmp_path / "missing")],
+        )
+    assert missing.value.status_code == 404
+    assert "扫描路径不存在" in missing.value.detail
+
+    with pytest.raises(HTTPException) as too_many:
+        _plan_integration_suite(
+            str(source),
+            ["lib/main.c"],
+            header_scan_paths=[str(extra)] * (_MAX_HEADER_SCAN_PATHS + 1),
+        )
+    assert too_many.value.status_code == 400
+    assert "最多" in too_many.value.detail
+
+    # 生成接口支持 header_scan_paths 字段
+    test_root = tmp_path / "out"
+    request = GenerateIntegrationScaffoldRequest(
+        source_directory=str(source),
+        test_directory=str(test_root),
+        files=["lib/main.c"],
+        header_scan_paths=[str(extra)],
+    )
+    generated = asyncio.run(generate_integration_test_scaffold(request))
+    assert generated["extra_header_count"] == 1
+    assert generated["header_count"] == 1
+    assert (test_root / "mirror" / "extra_headers" / "1_headers"
+            / "sdk" / "a.h").is_file()
+
+    api_root = tmp_path / "api_out"
+    response = client.post(
+        "/api/casegen/integration-test/generate-scaffold",
+        json={
+            "source_directory": str(source),
+            "test_directory": str(api_root),
+            "files": ["lib/main.c"],
+            "header_scan_paths": [str(extra)],
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["extra_header_count"] == 1
+    assert body["header_scan_paths"] == [str(extra)]
+    assert (api_root / "mirror" / "extra_headers" / "1_headers"
+            / "sdk" / "a.h").is_file()
+
+
+def test_plan_can_disable_header_copying(tmp_path):
+    source = tmp_path / "src"
+    (source / "lib").mkdir(parents=True)
+    (source / "lib" / "main.c").write_text(
+        '#include "main.h"\n#include <sdk/api.h>\nint main_api(void) { return 0; }\n',
+        encoding="utf-8",
+    )
+    (source / "lib" / "main.h").write_text("\n", encoding="utf-8")
+
+    extra = tmp_path / "sdk" / "include"
+    (extra / "sdk").mkdir(parents=True)
+    (extra / "sdk" / "api.h").write_text("\n", encoding="utf-8")
+
+    # 关闭头文件复制后不扫描 / 复制任何头文件，额外扫描路径也不会校验或生效
+    plan = _plan_integration_suite(
+        str(source),
+        ["lib/main.c"],
+        header_scan_paths=[str(extra), str(tmp_path / "missing")],
+        copy_headers=False,
+    )
+    assert plan["copy_headers"] is False
+    assert plan["header_entries"] == []
+    assert plan["extra_header_count"] == 0
+    assert plan["header_scan_paths"] == []
+
+    test_root = tmp_path / "tests"
+    request = GenerateIntegrationScaffoldRequest(
+        source_directory=str(source),
+        test_directory=str(test_root),
+        files=["lib/main.c"],
+        header_scan_paths=[str(extra)],
+        copy_headers=False,
+    )
+    result = asyncio.run(generate_integration_test_scaffold(request))
+    assert result["copy_headers"] is False
+    assert result["header_count"] == 0
+    assert result["extra_header_count"] == 0
+    assert result["header_scan_paths"] == []
+    assert (test_root / "mirror" / "lib" / "main.c").is_file()
+    assert not (test_root / "mirror" / "lib" / "main.h").exists()
+    assert not (test_root / "mirror" / "extra_headers").exists()
+
+    makefile = (test_root / "Makefile").read_text(encoding="utf-8")
+    assert "extra_headers" not in makefile
+    assert "-I$(MIRROR_DIR)/lib" not in makefile
+    prompt = (test_root / "AI_PROMPT.md").read_text(encoding="utf-8")
+    assert "未开启头文件复制" in prompt
+    assert "已复制的头文件（共" not in prompt
+    assert "mirror/lib/main.h" not in prompt
+    assert "stubs/" in prompt
+    assert "同名 shadow 头文件" in prompt
 
 
 def test_plan_rejects_empty_and_missing_files(tmp_path):
@@ -231,6 +527,7 @@ def test_endpoint_generates_and_rejects_test_dir_inside_source(tmp_path):
     assert result["test_directory"] == str(test_root)
     assert result["prompt_file"] == "AI_PROMPT.md"
     assert result["file_count"] == 2
+    assert result["header_count"] == 2
     assert result["directory_count"] == 1
     assert result["source_directory"] == str(source)
     assert result["test_file"] == "test_src.cpp"

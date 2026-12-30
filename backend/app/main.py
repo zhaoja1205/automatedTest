@@ -243,8 +243,11 @@ async def inject_session_state(request, call_next):
         ):
             response = await call_next(request)
             return response
-        # 集成测试套件生成供脚本 / 外部工具直接调用，无需 session
-        if request.url.path == "/api/casegen/integration-test/generate-scaffold":
+        # 集成测试套件生成与额外头文件扫描路径校验供脚本 / 外部工具直接调用，无需 session
+        if request.url.path in (
+            "/api/casegen/integration-test/generate-scaffold",
+            "/api/casegen/integration-test/header-scan",
+        ):
             response = await call_next(request)
             return response
         # 合并结果下载按 uuid token 定位文件，<a>/window.open 无法携带自定义 header

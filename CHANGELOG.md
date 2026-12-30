@@ -7,12 +7,49 @@
 
 ---
 
+## [未发布] — 2026-12-30 — 集成测试新增头文件复制开关
+
+### 变更 — 可选择是否扫描并复制头文件到 mirror/
+
+- **`backend/app/api/integration_routes.py`** — `GenerateIntegrationScaffoldRequest` / `_plan_integration_suite` 新增 `copy_headers`（默认 `true`）；关闭后不扫描、不校验额外扫描路径，`mirror/` 只复制所选源文件，`header_count` / `extra_header_count` 为 0，生成结果返回 `copy_headers` 字段；`AI_PROMPT.md` 在关闭时明确说明未复制任何头文件，要求 AI 在 `stubs/` 中为全部依赖建立同名 shadow 头文件
+- **`backend/tests/test_integration_test_scaffold.py`** — 新增关闭头文件复制测试：同主文件名与 `#include` 头文件不复制、额外扫描路径不校验且不生效、Makefile 不生成头文件 `-I`、AI 提示词给出 stubs 补齐要求
+- **`frontend/src/pages/casegen/IntegrationTestGenPage.tsx`** / **`frontend/src/api/integrationApi.ts`** / **`frontend/src/types/casegen.ts`** — 生成页第 3 步新增「头文件处理」开关（默认开启，关闭后隐藏并停用额外扫描路径输入）；生成请求携带 `copy_headers`，生成计划与结果展示复制开关状态，关闭时提示未复制头文件
+- **`frontend/src/utils/casegen/integrationStorage.ts`** / **`frontend/src/components/casegen/IntegrationDraftBox.tsx`** — 自动保存 / 草稿箱保存开关状态（兼容旧快照默认开启），草稿摘要显示「不复制头文件」
+- **`scripts/user_manual_content.py`** / **`docs/测试执行管理系统_使用说明.docx`** — 更新头文件复制开关说明与接口参数说明，重新生成使用说明文档
+
+---
+
+## [未发布] — 2026-12-30 — 集成测试支持手动添加额外头文件扫描路径
+
+### 变更 — 头文件与源码不在同一仓库时可手动添加扫描路径
+
+- **`backend/app/api/integration_routes.py`** — `GenerateIntegrationScaffoldRequest` 新增 `header_scan_paths`（最多 20 个，后端解析为绝对路径、校验存在 / 可读、去重并忽略源码目录本身）；新增 `POST /api/casegen/integration-test/header-scan` 接口校验手动添加的路径并返回每个路径识别到的头文件数量；头文件解析改为「源码根优先，再按添加顺序扫描额外路径」，额外路径命中的头文件保留各自根内相对路径复制到 `mirror/extra_headers/<序号_目录名>/`，递归解析头文件之间的 `#include`；生成结果新增 `extra_header_count` 与规范化后的 `header_scan_paths`；Makefile 自动把复制头文件所在目录及其祖先目录（额外路径只追溯到各自的 `mirror_root`）加入 `-I`，AI 提示词列出额外路径来源的头文件且不暴露本地绝对路径
+- **`backend/app/main.py`** — `/api/casegen/integration-test/header-scan` 与 `generate-scaffold` 一样无需 session，供脚本 / 外部工具直接调用
+- **`backend/tests/test_integration_test_scaffold.py`** — 新增测试：额外扫描路径中的头文件递归解析与复制、`extra_headers` 目录与 Makefile `-I` / `AI_PROMPT.md` 内容、源码目录同名头文件优先、重复路径与源码目录去重、路径不存在 / 数量上限校验、`header-scan` 与生成接口的 HTTP 调用
+- **`frontend/src/pages/casegen/IntegrationTestGenPage.tsx`** / **`frontend/src/api/integrationApi.ts`** / **`frontend/src/types/casegen.ts`** — 生成页第 3 步新增「额外头文件扫描路径（可选）」输入、添加 / 删除标签与后端校验；生成请求携带 `header_scan_paths`，生成计划与结果展示额外扫描路径与命中头文件数量；自动保存与草稿同步保存额外扫描路径；草稿摘要显示额外扫描路径数量
+- **`frontend/src/utils/casegen/integrationStorage.ts`** — 自动保存 / 草稿快照新增可选 `headerScanPaths` 字段（兼容旧快照）
+- **`scripts/user_manual_content.py`** / **`docs/测试执行管理系统_使用说明.docx`** — 更新集成测试额外头文件扫描路径说明与接口列表，重新生成使用说明文档
+
+---
+
 ## [未发布] — 2026-12-30 — 集成测试提示词限定用例字段与用例数量
 
 ### 变更 — 每个接口只需一条正常用例与一条异常用例，Test Class 填类名或按文件名推测的 model 名
 
 - **`backend/app/api/integration_routes.py`** — 集成测试 AI 提示词要求每个对外接口只需要一条正常用例（`功能/Function`）和一条异常用例（`异常/Exception`），不额外增加同类用例；`Test Class` 填被测代码的类名，没有类时填 model 名（被测模块名），且 model 名必须根据被测源文件名和所属路径推测，不得根据接口 / 函数名称推测，不再填 gtest 测试套件名；`Test Case Types` 只能填写 `功能/Function` 或 `异常/Exception`；`Test method` 统一填写 `Interface test/接口测试`；`Test case design method` 按用例类型填写（功能测试填 `Requirements-based test/基于需求的测试`，异常测试填 `Analysis of boundary values/边界值分析`）；`Test Module` 必须根据被测源文件名和所属路径推测（不得根据接口 / 函数名称推测），且只能从 `Serializer`、`Deserializer`、`EEPROM`、`Camera Module`、`PMIC`、`LED`、`nvsipl_camera`、`Camera Security` 中选择
 - **`backend/tests/test_integration_test_scaffold.py`** — 增加提示词断言：每个接口一条正常用例与一条异常用例，`Test Class` 填类名或按源文件名推测的 model 名（不得按接口名称推测），用例类型、测试方法、设计方法与被测模块均按固定选项填写
+
+---
+
+## [未发布] — 2026-12-30 — 集成测试套件自动扫描并复制 #include 头文件
+
+### 变更 — 生成集成测试目录时递归收集源码目录内头文件
+
+- **`backend/app/api/integration_routes.py`** — 新增 `#include` 扫描与头文件解析：生成计划阶段解析所选源文件（含复制的头文件）中的 `#include "..."` / `#include <...>`，按「相对当前文件目录 → 相对源码根目录 → 路径后缀匹配 → 文件名匹配」在源码目录内定位头文件（同主文件名头文件仍始终复制），递归扫描头文件之间的引用；跳过注释、字面量与 `build/` 等扫描忽略目录，源码目录中不存在的系统 / SDK 头文件不加入（由 AI 在 `stubs/` 补齐）；命中的头文件保留源码相对路径复制到 `mirror/`
+- **`backend/app/api/integration_routes.py`** / **`backend/app/templates/integration_test/Makefile.template`** — 生成结果新增 `header_count`，`AI_PROMPT.md` 列出已复制头文件并说明 `mirror/` 已包含 `#include` 命中的源码头文件，仅缺失的外部头文件在 `stubs/` 建 shadow 头文件；Makefile 自动把复制头文件所在目录加入 `-I` 搜索路径（`MIRROR_INCLUDE_FLAGS`）
+- **`backend/tests/test_integration_test_scaffold.py`** — 新增测试：递归扫描 `#include`、相对路径 / 后缀 / 文件名解析、同目录优先、忽略注释与跳过目录、`mirror/` 实际复制与提示词内容
+- **`frontend/src/pages/casegen/IntegrationTestGenPage.tsx`** / **`frontend/src/types/casegen.ts`** — 生成页说明与生成结果展示「复制头文件」数量
+- **`scripts/user_manual_content.py`** / **`docs/测试执行管理系统_使用说明.docx`** — 更新集成测试头文件扫描说明并重新生成使用说明文档
 
 ---
 

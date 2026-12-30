@@ -754,7 +754,7 @@ export interface UnitTestScaffoldItem {
   prompt_file: string
   makefile: string
   stubs_directory: string
-  /** 测试输出产物目录（gtest XML / 日志 / 覆盖率报告），相对测试目录根 */
+  /** 测试输出产物目录（gtest XML / 日志），相对测试目录根 */
   doc_directory: string
   script: string
 }
@@ -796,6 +796,22 @@ export interface GeneratedCase {
   sheet_name?: string
 }
 
+/** 手动添加的额外头文件扫描路径校验结果（单条路径） */
+export interface IntegrationHeaderScanPathResult {
+  path: string
+  /** 该扫描目录下识别到的头文件数量 */
+  header_count: number
+  /** 非空表示路径无效（不存在 / 无权限） */
+  error: string
+}
+
+/** 手动添加的额外头文件扫描路径校验结果 */
+export interface IntegrationHeaderScanResult {
+  paths: IntegrationHeaderScanPathResult[]
+  valid_paths: string[]
+  header_count: number
+}
+
 /** 集成测试用例：所选源文件视为一个集成测试套件，直接生成到测试目录根 */
 export interface IntegrationTestScaffoldResult {
   test_directory: string
@@ -808,12 +824,20 @@ export interface IntegrationTestScaffoldResult {
   file_count: number
   /** 参与集成的源文件（相对源码目录） */
   files: string[]
-  /** mirror 下已复制的源文件 / 头文件（相对测试目录根，保留源码相对路径） */
+  /** 本次生成是否开启了头文件复制 */
+  copy_headers?: boolean
+  /** 随套件复制的头文件数量（同主文件名头文件 + #include 命中的源码目录 / 额外扫描路径头文件） */
+  header_count?: number
+  /** 其中来自手动添加的额外扫描路径的头文件数量 */
+  extra_header_count?: number
+  /** 本次实际使用的额外头文件扫描路径（已解析去重） */
+  header_scan_paths?: string[]
+  /** mirror 下已复制的源文件 / 头文件（相对测试目录根，保留源码相对路径；外部头文件位于 mirror/extra_headers/ 下） */
   mirror_files: string[]
   test_file: string
   makefile: string
   stubs_directory: string
-  /** 测试输出产物目录（gtest XML / 日志 / 覆盖率报告），相对测试目录根 */
+  /** 测试输出产物目录（gtest XML / 日志），相对测试目录根 */
   doc_directory: string
   script: string
   tools_directory: string

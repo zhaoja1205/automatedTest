@@ -7,7 +7,9 @@
 
 测试目录直接使用用户指定的路径，目录内包含：
 
-- ``mirror/``：所选源文件（保留源码目录下的相对路径）及同主文件名头文件；
+- ``mirror/``：所选源文件（保留源码目录下的相对路径）、同主文件名头文件，
+  以及代码中 ``#include`` 引用且在源码目录或手动添加的额外扫描路径中
+  找到的全部头文件（递归扫描；额外扫描路径的头文件放在 ``mirror/extra_headers/``）；
 - ``Makefile`` / ``run.sh`` / ``stubs/`` / ``doc/`` / ``AI_PROMPT.md``；
 - ``tools/``：与单元测试模块共用的 gtest 工具链。
 
@@ -19,9 +21,11 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import threading
 import time
 import urllib.parse
+from collections import deque
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import PlainTextResponse, StreamingResponse
@@ -30,6 +34,10 @@ from pydantic import BaseModel
 from app.api.casegen_routes import (
     _BACKEND_ROOT,
     _MAX_DIVIDE_FILES,
+    _MAX_SCAN_DIR_DEPTH,
+    _MAX_SCAN_FILES,
+    _SCAFFOLD_HEADER_EXTS,
+    _SKIP_DIR_NAMES,
     _collect_divide_files,
     _copy_file_if_absent,
     _copy_tree_if_absent,
@@ -97,6 +105,15 @@ class GenerateIntegrationScaffoldRequest(BaseModel):
     source_directory: str
     test_directory: str
     files: list[str] = []
+    # 是否在生成套件时扫描并复制头文件（默认开启；关闭后 mirror 只包含所选源文件）
+    copy_headers: bool = True
+    # 头文件与源码不在同一仓库时，可手动添加额外的头文件扫描目录
+    header_scan_paths: list[str] = []
+
+
+class ScanHeaderPathsRequest(BaseModel):
+    """手动添加 / 校验额外头文件扫描路径的请求。"""
+    paths: list[str] = []
 
 
 def _render_integration_template(name: str, replacements: dict[str, str]) -> str:
@@ -111,8 +128,370 @@ def _render_integration_template(name: str, replacements: dict[str, str]) -> str
     return content
 
 
-def _plan_integration_suite(root: str, selected_files: list[str]) -> dict:
-    """校验所选源文件，返回单个集成测试目录的生成计划。"""
+# ---------------------------------------------------------------------------
+# 头文件扫描：解析 #include 并在源码目录及手动添加的额外扫描路径内定位头文件
+# ---------------------------------------------------------------------------
+_INCLUDE_SCAN_MAX_BYTES = 2 * 1024 * 1024
+_INCLUDE_DIRECTIVE_RE = re.compile(
+    r'^[ \t]*#[ \t]*include[ \t]*(?:<([^>"\n]+)>|"([^"\n]+)")',
+    re.MULTILINE,
+)
+_PREFERRED_INCLUDE_DIRS = frozenset({"include", "inc", "interface", "interfaces"})
+
+
+def _strip_cpp_comments(text: str) -> str:
+    """移除 C/C++ 注释，保留字符串 / 字符字面量与换行，避免注释里的 #include 被误扫描。"""
+    result: list[str] = []
+    index = 0
+    length = len(text)
+    while index < length:
+        char = text[index]
+        if char in ('"', "'"):
+            quote = char
+            result.append(char)
+            index += 1
+            while index < length:
+                current = text[index]
+                result.append(current)
+                index += 1
+                if current == "\\" and index < length:
+                    result.append(text[index])
+                    index += 1
+                elif current == quote:
+                    break
+            continue
+        if char == "/" and index + 1 < length and text[index + 1] == "/":
+            index += 2
+            while index < length and text[index] != "\n":
+                index += 1
+            continue
+        if char == "/" and index + 1 < length and text[index + 1] == "*":
+            index += 2
+            while index + 1 < length and not (
+                text[index] == "*" and text[index + 1] == "/"
+            ):
+                if text[index] == "\n":
+                    result.append("\n")
+                index += 1
+            index = min(index + 2, length)
+            continue
+        result.append(char)
+        index += 1
+    return "".join(result)
+
+
+def _extract_cpp_includes(path: str) -> list[str]:
+    """提取文件中的 #include 目标（去掉尖括号 / 引号，保留原始写法）。"""
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+            text = handle.read(_INCLUDE_SCAN_MAX_BYTES)
+    except OSError:
+        return []
+    if "#" not in text:
+        return []
+    # 合并行续接，避免 `#include \` + 换行 的多行写法漏扫
+    text = re.sub(r"\\\r?\n", " ", text)
+    text = _strip_cpp_comments(text)
+    includes: list[str] = []
+    for angle_name, quote_name in _INCLUDE_DIRECTIVE_RE.findall(text):
+        name = (angle_name or quote_name or "").strip()
+        if name:
+            includes.append(name)
+    return includes
+
+
+def _index_source_headers(root: str) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """建立扫描目录内全部头文件的索引：相对路径 -> 绝对路径、文件名 -> 相对路径列表。"""
+    by_relative: dict[str, str] = {}
+    by_basename: dict[str, list[str]] = {}
+    for current, dirs, names in os.walk(root):
+        rel_dir = os.path.relpath(current, root)
+        depth = 0 if rel_dir == "." else len(rel_dir.split(os.sep))
+        dirs[:] = sorted(
+            name
+            for name in dirs
+            if name not in _SKIP_DIR_NAMES
+            and not name.startswith(".")
+            and not os.path.islink(os.path.join(current, name))
+        )
+        if depth >= _MAX_SCAN_DIR_DEPTH:
+            dirs[:] = []
+        for name in sorted(names):
+            if os.path.splitext(name)[1].lower() not in _SCAFFOLD_HEADER_EXTS:
+                continue
+            abs_path = os.path.join(current, name)
+            if os.path.islink(abs_path) or not os.path.isfile(abs_path):
+                continue
+            relative = _relative_posix(root, abs_path)
+            by_relative[relative] = abs_path
+            by_basename.setdefault(name, []).append(relative)
+            if len(by_relative) >= _MAX_SCAN_FILES:
+                return by_relative, by_basename
+    return by_relative, by_basename
+
+
+def _pick_header_match(matches: list[str], including_relative: str) -> str:
+    """同一名头文件存在多个候选时，优先与当前文件同目录 / 同前缀的路径。"""
+    inc_dir = os.path.dirname(including_relative)
+    inc_parts = inc_dir.split("/") if inc_dir else []
+
+    def rank(relative: str) -> tuple:
+        parts = relative.split("/")
+        common = 0
+        for left, right in zip(parts[:-1], inc_parts):
+            if left == right:
+                common += 1
+            else:
+                break
+        has_preferred_dir = any(
+            part.lower() in _PREFERRED_INCLUDE_DIRS for part in parts[:-1]
+        )
+        return (
+            -common,
+            0 if has_preferred_dir else 1,
+            len(parts),
+            relative,
+        )
+
+    return min(matches, key=rank)
+
+
+_MAX_HEADER_SCAN_PATHS = 20
+
+
+def _resolve_header_scan_path(raw: str) -> tuple[str, int, str]:
+    """解析一条额外头文件扫描路径，返回 (绝对路径, 错误状态码, 错误信息)。"""
+    text = str(raw or "").strip()
+    if not text:
+        return "", 400, "扫描路径不能为空"
+    path = os.path.expanduser(text)
+    if not os.path.isabs(path):
+        path = os.path.join(_BACKEND_ROOT, path)
+    path = os.path.abspath(path)
+    if not os.path.isdir(path):
+        return path, 404, f"扫描路径不存在: {path}"
+    if not os.access(path, os.R_OK):
+        return path, 403, f"没有权限读取扫描路径: {path}"
+    return path, 0, ""
+
+
+def _normalize_header_scan_paths(root: str, raw_paths: list[str] | None) -> list[str]:
+    """校验并去重额外头文件扫描路径；与源码目录相同的路径会被忽略。"""
+    cleaned = [str(item) for item in (raw_paths or []) if str(item).strip()]
+    if len(cleaned) > _MAX_HEADER_SCAN_PATHS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"额外扫描路径最多 {_MAX_HEADER_SCAN_PATHS} 个，"
+                f"当前传入 {len(cleaned)} 个"
+            ),
+        )
+    seen = {os.path.realpath(root)}
+    resolved: list[str] = []
+    for raw in cleaned:
+        path, status_code, error = _resolve_header_scan_path(raw)
+        if error:
+            raise HTTPException(status_code=status_code, detail=error)
+        real = os.path.realpath(path)
+        if real in seen:
+            continue
+        seen.add(real)
+        resolved.append(path)
+    return resolved
+
+
+def _build_header_roots(root: str, extra_roots: list[str]) -> list[dict]:
+    """构建头文件解析根列表：源码根优先，其后按顺序追加额外扫描路径。"""
+    roots: list[dict] = [{
+        "root": root,
+        "is_extra": False,
+        "key": "",
+        "mirror_root": "",
+        "index": None,
+    }]
+    for index, extra_root in enumerate(extra_roots, start=1):
+        basename = os.path.basename(os.path.normpath(extra_root)) or "headers"
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", basename).strip("._-")
+        safe_name = (safe_name or "headers")[:48]
+        key = f"{index}_{safe_name}"
+        roots.append({
+            "root": extra_root,
+            "is_extra": True,
+            "key": key,
+            "mirror_root": f"extra_headers/{key}",
+            "index": None,
+        })
+    return roots
+
+
+def _get_header_root_index(
+    root_info: dict,
+) -> tuple[dict[str, str], dict[str, list[str]]]:
+    """按需建立某个扫描根的头文件索引。"""
+    index = root_info.get("index")
+    if index is None:
+        index = _index_source_headers(root_info["root"])
+        root_info["index"] = index
+    return index
+
+
+def _relative_inside_root(abs_path: str, root: str) -> str | None:
+    """返回 abs_path 相对 root 的 POSIX 路径；不在 root 内时返回 None。"""
+    try:
+        relative = os.path.relpath(abs_path, root)
+    except ValueError:
+        return None
+    if relative == os.pardir or relative.startswith(os.pardir + os.sep):
+        return None
+    if os.path.isabs(relative):
+        return None
+    return relative.replace(os.sep, "/")
+
+
+def _resolve_header_in_root(
+    root_info: dict,
+    including_abs: str,
+    include_name: str,
+) -> str | None:
+    """在单个扫描根中解析 #include，返回该根内的头文件相对路径。"""
+    raw = str(include_name or "").strip().replace("\\", "/")
+    if not raw or "\x00" in raw or raw.startswith("/"):
+        return None
+    if re.match(r"^[A-Za-z]:/", raw):
+        return None
+
+    headers_by_relative, headers_by_basename = _get_header_root_index(root_info)
+    root = root_info["root"]
+    including_relative = _relative_inside_root(including_abs, root)
+    rank_relative = including_relative or os.path.basename(including_abs)
+
+    # 1) 相对于包含该指令的文件所在目录（仅当该文件也在当前扫描根内）
+    if including_relative is not None:
+        inc_dir = os.path.dirname(including_relative)
+        relative_candidate = os.path.normpath(
+            os.path.join(inc_dir, raw)
+        ).replace(os.sep, "/")
+        if relative_candidate in headers_by_relative:
+            return relative_candidate
+
+    # 2) 相对于当前扫描根
+    normalized = os.path.normpath(raw).replace(os.sep, "/")
+    if normalized in headers_by_relative:
+        return normalized
+
+    # 3) 带子路径的 include：按路径后缀匹配（如 include "common/foo.h"）
+    if "/" in normalized and not normalized.startswith(".."):
+        suffix = "/" + normalized.lstrip("/")
+        matches = [
+            relative for relative in headers_by_relative
+            if relative.endswith(suffix)
+        ]
+        if matches:
+            return _pick_header_match(matches, rank_relative)
+
+    # 4) 仅文件名（如 include "foo.h"）：按文件名索引匹配
+    basename = os.path.basename(normalized)
+    if basename and not normalized.startswith(".."):
+        matches = headers_by_basename.get(basename) or []
+        if matches:
+            return _pick_header_match(matches, rank_relative)
+    return None
+
+
+def _resolve_included_header(
+    root_infos: list[dict],
+    including_abs: str,
+    include_name: str,
+) -> tuple[dict, str] | None:
+    """在源码根与额外扫描根中查找 #include，返回 (所属根信息, 根内相对路径)。"""
+    for root_info in root_infos:
+        relative = _resolve_header_in_root(root_info, including_abs, include_name)
+        if relative is not None:
+            return root_info, relative
+    return None
+
+
+def _collect_integration_headers(
+    root: str,
+    source_entries: list[dict],
+    extra_roots: list[str] | None = None,
+) -> list[dict]:
+    """收集集成套件需要的头文件。
+
+    包含同主文件名头文件，以及从所选源文件出发递归 #include 命中的
+    源码目录 / 额外扫描路径头文件。源码根内头文件保留源码相对路径；
+    额外扫描路径的头文件复制到 ``mirror/extra_headers/<序号_目录名>/``。
+    """
+    root_infos = _build_header_roots(root, extra_roots or [])
+    source_root = root_infos[0]
+    header_entries: list[dict] = []
+    queued: set[str] = set()
+    processed: set[str] = set()
+    queue: deque[str] = deque()
+
+    def enqueue_header(abs_path: str, root_info: dict, source_relative: str) -> None:
+        abs_path = os.path.abspath(abs_path)
+        real_path = os.path.realpath(abs_path)
+        if real_path in processed:
+            return
+        processed.add(real_path)
+        if root_info["is_extra"]:
+            mirror_relative = f"{root_info['mirror_root']}/{source_relative}"
+        else:
+            mirror_relative = source_relative
+        if mirror_relative in queued:
+            return
+        queued.add(mirror_relative)
+        entry = {
+            "relative": mirror_relative,
+            "path": abs_path,
+            "source_relative": source_relative,
+            "source_root": root_info["root"],
+            "external": root_info["is_extra"],
+        }
+        if root_info["is_extra"]:
+            entry["mirror_root"] = root_info["mirror_root"]
+        header_entries.append(entry)
+        queue.append(abs_path)
+
+    for entry in source_entries:
+        abs_path = os.path.abspath(entry["path"])
+        processed.add(os.path.realpath(abs_path))
+        queued.add(entry["relative"])
+        queue.append(abs_path)
+        for header_path in _same_stem_headers(abs_path):
+            header_abs = os.path.abspath(header_path)
+            relative = _relative_posix(root, header_abs)
+            enqueue_header(header_abs, source_root, relative)
+
+    while queue:
+        current_abs = queue.popleft()
+        includes = _extract_cpp_includes(current_abs)
+        if not includes:
+            continue
+        for include_name in includes:
+            resolved = _resolve_included_header(root_infos, current_abs, include_name)
+            if not resolved:
+                continue
+            root_info, source_relative = resolved
+            resolved_abs = os.path.abspath(
+                os.path.join(root_info["root"], source_relative)
+            )
+            enqueue_header(resolved_abs, root_info, source_relative)
+
+    return header_entries
+
+
+def _plan_integration_suite(
+    root: str,
+    selected_files: list[str],
+    header_scan_paths: list[str] | None = None,
+    copy_headers: bool = True,
+) -> dict:
+    """校验所选源文件，返回单个集成测试目录的生成计划。
+
+    copy_headers 为 False 时跳过全部头文件扫描与复制，mirror 只包含所选源文件。
+    """
     if not selected_files:
         raise HTTPException(
             status_code=400,
@@ -137,18 +516,20 @@ def _plan_integration_suite(root: str, selected_files: list[str]) -> dict:
         )
 
     source_entries: list[dict] = []
-    header_entries: list[dict] = []
-    seen_headers: set[str] = set()
     for item in valid_files:
         relative = item["relative_path"]
         source_path = os.path.join(root, relative)
         source_entries.append({"relative": relative, "path": source_path})
-        for header_path in _same_stem_headers(source_path):
-            header_relative = _relative_posix(root, header_path)
-            if header_relative in seen_headers:
-                continue
-            seen_headers.add(header_relative)
-            header_entries.append({"relative": header_relative, "path": header_path})
+
+    if copy_headers:
+        extra_header_roots = _normalize_header_scan_paths(root, header_scan_paths)
+        header_entries = _collect_integration_headers(
+            root, source_entries, extra_header_roots
+        )
+    else:
+        # 关闭头文件复制时不做任何头文件扫描 / 校验，额外扫描路径也不会生效
+        extra_header_roots = []
+        header_entries = []
 
     suite_name = os.path.basename(root.rstrip(os.sep)) or "integration"
     suite_stem = _sanitize_path_component(
@@ -161,6 +542,11 @@ def _plan_integration_suite(root: str, selected_files: list[str]) -> dict:
         "files": [item["relative"] for item in source_entries],
         "source_entries": source_entries,
         "header_entries": header_entries,
+        "copy_headers": bool(copy_headers),
+        "header_scan_paths": extra_header_roots,
+        "extra_header_count": sum(
+            1 for entry in header_entries if entry.get("external")
+        ),
         "file_count": len(source_entries),
     }
 
@@ -173,6 +559,46 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
         f"- `mirror/{entry['relative']}`"
         for entry in plan["source_entries"]
     )
+    header_entries = plan.get("header_entries") or []
+    header_limit = 100
+    header_rows = "\n".join(
+        f"- `mirror/{entry['relative']}`"
+        for entry in header_entries[:header_limit]
+    )
+    if len(header_entries) > header_limit:
+        header_rows += f"\n- ……其余 {len(header_entries) - header_limit} 个头文件均已复制到 `mirror/`"
+    if not header_rows:
+        header_rows = "- 无"
+
+    header_origin_note = "同主文件名头文件及源码 `#include` 命中头文件"
+    if plan.get("extra_header_count"):
+        header_origin_note += "、额外扫描路径命中的头文件"
+
+    copy_headers = bool(plan.get("copy_headers", True))
+    if copy_headers:
+        header_context = (
+            f"已复制的头文件（共 {len(header_entries)} 个，"
+            f"{header_origin_note}，均位于 `mirror/` 下）：\n{header_rows}"
+        )
+        header_fill_steps = (
+            "   - `mirror/` 中已包含同主文件名头文件以及 `#include` 扫描到的"
+            "源码目录内头文件，直接使用；Makefile 已自动把这些头文件所在目录"
+            "加入 `-I` 搜索路径，若仍有路径差异可再调整 `EXTRA_INCLUDES` / `INCLUDES`。\n"
+            "   - 源码目录中不存在的头文件（系统 / SDK / 外部依赖头文件）"
+            "按代码中的使用方式在 `stubs/` 中建立同名 shadow 头文件，"
+            "声明被测代码实际用到的类型、宏与函数原型；保持与 `#include` 相同的相对路径结构。"
+        )
+    else:
+        header_context = (
+            "头文件复制：未开启（`mirror/` 仅包含所选源文件），"
+            "同主文件名头文件与 `#include` 引用的头文件均未复制。"
+        )
+        header_fill_steps = (
+            "   - 本次生成未开启头文件复制，`mirror/` 中只有所选源文件；"
+            "所有构建需要的头文件（包括同主文件名头文件和外部依赖头文件）"
+            "都必须按代码中的 `#include` 在 `stubs/` 中建立同名 shadow 头文件，"
+            "声明被测代码实际用到的类型、宏与函数原型；保持与 `#include` 相同的相对路径结构。"
+        )
 
     return f"""# 集成测试用例生成提示词
 
@@ -184,6 +610,7 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
 - 测试套件：`{plan['suite_name']}`
 - 被测源文件（共 {plan['file_count']} 个，均位于本测试目录的 `mirror/` 下）：
 {file_rows}
+- {header_context}
 - 目标测试文件：`{test_root_abs}/test_{plan['suite_stem']}.cpp`（当前为空）
 - 桩 / mock 目录：`{test_root_abs}/stubs/`（当前为空）
 - Makefile：`{test_root_abs}/Makefile`（递归编译 `mirror/` 下全部 .c/.cc/.cpp/.cxx 与 `stubs/*.c`）
@@ -195,13 +622,12 @@ def _build_integration_ai_prompt(test_root: str, plan: dict) -> str:
 
 ## 2. 工作步骤
 
-1. 通读 `mirror/` 中的全部源文件及同目录头文件，识别：
+1. 通读 `mirror/` 中的全部源文件及已复制的头文件（如有），识别：
    - 每个源文件对外暴露的函数 / 接口；
    - 源文件之间的调用链、共享数据结构、回调与状态流转；
    - 对外部硬件、OS、SDK、其它模块的依赖点。
 2. 根据 `#include` 与实际调用关系补齐缺失的头文件，**所有构建需要的头文件都必须位于本测试目录内**，不能引用测试目录之外的路径：
-   - `mirror/` 中已有同主文件名头文件的直接使用。
-   - 其余头文件按代码中的使用方式在 `stubs/` 中建立同名 shadow 头文件，声明被测代码实际用到的类型、宏与函数原型；保持与 `#include` 相同的相对路径结构，必要时调整 `EXTRA_INCLUDES` / `INCLUDES` 中的 `-I` 参数。
+{header_fill_steps}
    - 不得把测试目录外的源码或头文件复制进测试目录以外的位置，也不要修改源码项目中的任何文件。
 3. 对外部依赖（硬件寄存器、OS 调用、SDK、其它模块函数等）在 `stubs/` 中编写最小可用桩；所选源文件之间的调用应尽量使用真实实现。
 4. 设计并编写集成测试用例。对每个对外接口，只需要有一条正常用例（`功能/Function`）和一条异常用例（`异常/Exception`），不要为同一接口额外增加同类用例，也不要遗漏正常或异常用例。用例编写时重点验证：
@@ -302,11 +728,34 @@ def _generate_integration_test_scaffold(
             skipped.append(_relative_posix(test_root, target))
         mirror_files.append(_relative_posix(test_root, target))
 
+    # 把复制头文件所在目录及其祖先目录加入 -I 搜索路径，
+    # 保证 #include "common/foo.h" 与 #include "foo.h" 都能按 mirror 路径解析。
+    # 额外扫描路径的头文件只向上追溯到各自的 mirror_root，避免跨根误匹配。
+    header_dirs: set[str] = set()
+    for entry in plan.get("header_entries") or []:
+        relative = entry["relative"].replace(os.sep, "/")
+        directory = relative.rsplit("/", 1)[0] if "/" in relative else ""
+        floor = str(entry.get("mirror_root") or "").replace(os.sep, "/")
+        while directory:
+            header_dirs.add(directory)
+            if floor and directory == floor:
+                break
+            directory = directory.rsplit("/", 1)[0] if "/" in directory else ""
+        if floor:
+            header_dirs.add(floor)
+    header_dirs_sorted = sorted(
+        header_dirs,
+        key=lambda directory: (directory.count("/"), directory),
+    )
+    mirror_include_flags = " ".join(
+        f"-I$(MIRROR_DIR)/{directory}" for directory in header_dirs_sorted
+    )
     makefile_path = os.path.join(test_root, "Makefile")
     makefile_content = _render_integration_template("Makefile.template", {
         "SUITE_NAME": plan["suite_name"],
         "SUITE_STEM": plan["suite_stem"],
         "SOURCE_COUNT": str(plan["file_count"]),
+        "MIRROR_INCLUDE_FLAGS": mirror_include_flags,
     })
     _write_text_if_absent(makefile_path, makefile_content, test_root, created, skipped)
 
@@ -334,6 +783,10 @@ def _generate_integration_test_scaffold(
         "source_directory": root,
         "suite_name": plan["suite_name"],
         "file_count": plan["file_count"],
+        "copy_headers": bool(plan.get("copy_headers", True)),
+        "header_count": len(plan.get("header_entries") or []),
+        "extra_header_count": int(plan.get("extra_header_count") or 0),
+        "header_scan_paths": list(plan.get("header_scan_paths") or []),
         "directory_count": 1,
         "files": plan["files"],
         "mirror_files": mirror_files,
@@ -347,6 +800,48 @@ def _generate_integration_test_scaffold(
         "tools_file_count": len(tools_created),
         "created_files": created,
         "skipped_files": skipped,
+    }
+
+
+@router.post("/header-scan")
+async def scan_integration_header_paths(req: ScanHeaderPathsRequest):
+    """校验手动添加的额外头文件扫描路径，返回每个路径的头文件数量。"""
+    paths = [str(item) for item in req.paths if str(item).strip()]
+    if len(paths) > _MAX_HEADER_SCAN_PATHS:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"额外扫描路径最多 {_MAX_HEADER_SCAN_PATHS} 个，"
+                f"当前传入 {len(paths)} 个"
+            ),
+        )
+
+    results: list[dict] = []
+    valid_paths: list[str] = []
+    total_header_count = 0
+    for raw in paths:
+        path, _status_code, error = _resolve_header_scan_path(raw)
+        if error:
+            results.append({
+                "path": path or raw,
+                "header_count": 0,
+                "error": error,
+            })
+            continue
+        headers_by_relative, _headers_by_basename = _index_source_headers(path)
+        header_count = len(headers_by_relative)
+        results.append({
+            "path": path,
+            "header_count": header_count,
+            "error": "",
+        })
+        valid_paths.append(path)
+        total_header_count += header_count
+
+    return {
+        "paths": results,
+        "valid_paths": valid_paths,
+        "header_count": total_header_count,
     }
 
 
@@ -364,7 +859,9 @@ async def generate_integration_test_scaffold(req: GenerateIntegrationScaffoldReq
     except ValueError:
         pass
 
-    plan = _plan_integration_suite(root, req.files)
+    plan = _plan_integration_suite(
+        root, req.files, req.header_scan_paths, req.copy_headers
+    )
 
     loop = asyncio.get_running_loop()
     try:
