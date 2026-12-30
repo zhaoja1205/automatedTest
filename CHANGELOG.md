@@ -7,6 +7,18 @@
 
 ---
 
+## [未发布] — 2026-12-30 — 新增「下载产物」压缩包（用例/报告文档 + coverage HTML + 未覆盖报告）
+
+### 新增 — 单元测试报告页面一键下载产物压缩包
+
+- **`backend/app/api/unit_report_routes.py`** — 新增 `POST /api/casegen/unit-report/export-artifacts`（及 `_write_artifact_archive()` / `_write_coverage_html()` / `_artifact_unit_relative()`）：产物压缩包 `单元测试产物_<时间>.zip` 只包含三部分——`01_测试用例与测试报告/`（`单元测试用例_<时间>.xlsx` 与 `单元测试报告_<时间>.xlsx`）、`02_coverage_html/<单元相对目录>/...`（各单元 `doc/coverage/html` 下的全部覆盖率文件，跳过符号链接，无覆盖率报告的单元不生成目录）、`03_未覆盖报告/未覆盖报告.md`（所有单元整合后的未覆盖说明）；压缩包写入临时文件，超过 64MB 自动落盘
+- **`backend/app/main.py`** — 将 `/api/casegen/unit-report/export-artifacts` 加入免 `X-Session-ID` 放行列表
+- **`frontend/src/api/casegenApi.ts` / `frontend/src/pages/unittest/UnitTestReportPage.tsx`** — 新增 `exportUnitTestArtifacts()` 与「下载产物」按钮（提示：测试用例文档 + 测试报告文档、coverage HTML 覆盖率文件、未覆盖报告说明文档），下载 `单元测试产物_<时间>.zip`
+- **`backend/tests/test_unit_test_report.py`** — 新增产物压缩包内容测试（仅三个顶层目录、两个 xlsx 可解析且汇总 sheet 正确、coverage HTML 保留单元相对路径、未覆盖报告为整合版）与接口测试（返回 zip 附件）
+- **`backend/app/templates/unit_test/README.md`** — 补充产物压缩包说明
+
+---
+
 ## [未发布] — 2026-12-30 — 新增「下载未覆盖报告」整合所有单元未覆盖报告
 
 ### 新增 — 单元测试报告页面可下载合并后的未覆盖报告

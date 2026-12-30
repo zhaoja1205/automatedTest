@@ -236,6 +236,7 @@ async def inject_session_state(request, call_next):
         if request.url.path in (
             "/api/casegen/unit-report/export",
             "/api/casegen/unit-report/export-uncovered",
+            "/api/casegen/unit-report/export-artifacts",
             "/api/casegen/integration-report/export",
             "/api/casegen/unit-test/archive",
             "/api/casegen/integration-test/archive",

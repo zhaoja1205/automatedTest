@@ -153,6 +153,14 @@ export const exportUncoveredReport = (data: UnitReportRequest) =>
     { timeout: 300000, responseType: 'blob' },
   )
 
+/** 下载产物压缩包：测试用例/报告文档、coverage HTML 覆盖率文件、未覆盖报告。 */
+export const exportUnitTestArtifacts = (data: UnitReportRequest) =>
+  api.post<Blob>(
+    '/casegen/unit-report/export-artifacts',
+    data,
+    { timeout: 300000, responseType: 'blob' },
+  )
+
 /** 导出请求体 */
 export interface ExportCasesPayload {
   platform_name: string

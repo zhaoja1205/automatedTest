@@ -38,6 +38,7 @@ import { useNavigate } from 'react-router-dom'
 import {
   buildUnitTestReport,
   exportUncoveredReport,
+  exportUnitTestArtifacts,
   exportUnitTestReport,
 } from '../../api/casegenApi'
 import { useStore } from '../../stores/useStore'
@@ -257,6 +258,7 @@ export default function UnitTestReportPage() {
   const [exporting, setExporting] = useState(false)
   const [exportingCases, setExportingCases] = useState(false)
   const [exportingUncovered, setExportingUncovered] = useState(false)
+  const [exportingArtifacts, setExportingArtifacts] = useState(false)
   const [error, setError] = useState('')
   const [keyword, setKeyword] = useState('')
   const [conclusionFilter, setConclusionFilter] = useState('all')
@@ -388,6 +390,30 @@ export default function UnitTestReportPage() {
     }
   }
 
+  const handleExportArtifacts = async () => {
+    if (!report) return
+    setExportingArtifacts(true)
+    try {
+      const res = await exportUnitTestArtifacts({
+        directory: report.directory,
+        tester,
+        test_date: testDate,
+        environment,
+      })
+      const url = URL.createObjectURL(res.data)
+      const anchor = document.createElement('a')
+      anchor.href = url
+      anchor.download = `单元测试产物_${dayjs().format('YYYYMMDD_HHmm')}.zip`
+      anchor.click()
+      URL.revokeObjectURL(url)
+      message.success('已下载产物压缩包')
+    } catch (err) {
+      message.error(errorText(err, '下载产物压缩包失败'))
+    } finally {
+      setExportingArtifacts(false)
+    }
+  }
+
   const normalizedKeyword = keyword.trim().toLowerCase()
 
   const visibleFiles = useMemo(() => {
@@ -449,6 +475,16 @@ export default function UnitTestReportPage() {
                 onClick={() => void handleExportUncovered()}
               >
                 下载未覆盖报告
+              </Button>
+            </Tooltip>
+            <Tooltip title="打包下载产物：测试用例文档 + 测试报告文档、coverage HTML 覆盖率文件、未覆盖报告说明文档">
+              <Button
+                icon={<DownloadOutlined />}
+                disabled={!report}
+                loading={exportingArtifacts}
+                onClick={() => void handleExportArtifacts()}
+              >
+                下载产物
               </Button>
             </Tooltip>
             <Button

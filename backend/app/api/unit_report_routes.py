@@ -10,7 +10,9 @@ from __future__ import annotations
 import io
 import os
 import re
+import tempfile
 import urllib.parse
+import zipfile
 from datetime import date, datetime
 from typing import Optional
 
@@ -1379,4 +1381,117 @@ def export_uncovered_report(payload: UnitReportRequest, request: Request):
         buffer,
         media_type="text/markdown; charset=utf-8",
         headers=headers,
+    )
+
+
+_ARTIFACT_TIME_FORMAT = "%Y%m%d_%H%M"
+_ARTIFACT_CHUNK_BYTES = 1024 * 1024
+_ARTIFACT_SPOOL_BYTES = 64 * 1024 * 1024
+_ARTIFACT_CASE_DIR = "01_测试用例与测试报告"
+_ARTIFACT_COVERAGE_DIR = "02_coverage_html"
+_ARTIFACT_UNCOVERED_DIR = "03_未覆盖报告"
+
+
+def _artifact_unit_relative(item: dict) -> str:
+    """coverage HTML 在压缩包内的单元子目录：优先相对测试目录，兜底单元名。"""
+    relative = (item.get("relative_directory") or "").strip().strip("/")
+    if relative and relative != ".":
+        return relative
+    return item.get("source_file") or item.get("unit") or "unit"
+
+
+def _write_coverage_html(zf: zipfile.ZipFile, item: dict, prefix: str) -> None:
+    """把单个单元 doc/coverage/html 下的全部文件写入压缩包（保留目录结构）。"""
+    html_dir = os.path.join(item.get("directory") or "", "doc", "coverage", "html")
+    if not os.path.isdir(html_dir):
+        return
+    html_real = os.path.realpath(html_dir)
+    for current, dirs, names in os.walk(html_dir, topdown=True):
+        dirs[:] = sorted(
+            name for name in dirs
+            if not os.path.islink(os.path.join(current, name))
+        )
+        rel_dir = os.path.relpath(current, html_dir).replace(os.sep, "/")
+        arc_dir = prefix if rel_dir == "." else f"{prefix}/{rel_dir}"
+        for name in sorted(names):
+            full = os.path.join(current, name)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            try:
+                if os.path.commonpath([html_real, os.path.realpath(full)]) != html_real:
+                    continue
+            except ValueError:
+                continue
+            zf.write(full, arcname=f"{arc_dir}/{name}")
+
+
+def _write_artifact_archive(report: dict) -> io.BytesIO | tempfile.SpooledTemporaryFile:
+    """生成产物压缩包：只包含三部分 —— 测试用例/测试报告文档、coverage HTML、未覆盖报告。"""
+    stamp = datetime.now().strftime(_ARTIFACT_TIME_FORMAT)
+    archive = tempfile.SpooledTemporaryFile(max_size=_ARTIFACT_SPOOL_BYTES)
+    try:
+        with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
+            # 三部分目录始终存在（即使某一类内容为空）
+            for folder in (
+                _ARTIFACT_CASE_DIR, _ARTIFACT_COVERAGE_DIR, _ARTIFACT_UNCOVERED_DIR,
+            ):
+                zf.writestr(folder + "/", b"")
+
+            # 1) 测试用例文档 + 测试报告文档
+            cases_buffer = _export_workbook(report, cases_only=True)
+            zf.writestr(
+                f"{_ARTIFACT_CASE_DIR}/单元测试用例_{stamp}.xlsx",
+                cases_buffer.getvalue(),
+            )
+            report_buffer = _export_workbook(report, cases_only=False)
+            zf.writestr(
+                f"{_ARTIFACT_CASE_DIR}/单元测试报告_{stamp}.xlsx",
+                report_buffer.getvalue(),
+            )
+
+            # 2) 各单元 coverage HTML 覆盖率文件
+            for item in report.get("files") or []:
+                prefix = (
+                    f"{_ARTIFACT_COVERAGE_DIR}/{_artifact_unit_relative(item)}"
+                )
+                _write_coverage_html(zf, item, prefix)
+
+            # 3) 整合后的未覆盖说明文档
+            zf.writestr(
+                f"{_ARTIFACT_UNCOVERED_DIR}/未覆盖报告.md",
+                _build_uncovered_report(report).encode("utf-8"),
+            )
+        archive.seek(0)
+        return archive
+    except Exception:
+        archive.close()
+        raise
+
+
+@router.post("/export-artifacts")
+def export_unit_test_artifacts(payload: UnitReportRequest, request: Request):
+    """下载产物压缩包：测试用例/报告文档 + coverage HTML + 未覆盖报告。"""
+    report = _build_report(payload, request)
+    archive = _write_artifact_archive(report)
+    filename = f"单元测试产物_{datetime.now().strftime(_ARTIFACT_TIME_FORMAT)}.zip"
+    quoted = urllib.parse.quote(filename)
+    headers = {
+        "Content-Disposition": (
+            f"attachment; filename=\"unit_test_artifacts.zip\"; filename*=UTF-8''{quoted}"
+        ),
+        "Cache-Control": "no-store",
+    }
+
+    def _iter_archive():
+        try:
+            while True:
+                chunk = archive.read(_ARTIFACT_CHUNK_BYTES)
+                if not chunk:
+                    break
+                yield chunk
+        finally:
+            archive.close()
+
+    return StreamingResponse(
+        _iter_archive(), media_type="application/zip", headers=headers,
     )

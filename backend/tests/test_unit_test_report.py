@@ -143,6 +143,8 @@ def _make_root(tmp_path: Path) -> Path:
     _write(case / "doc" / "coverage_summary.txt", _COVERAGE_SUMMARY)
     _write(case / "mirror" / "demo.cpp", "int Run() { return 0; }\n")
     _write(case / "doc" / "UNCOVERED_REPORT.md", _UNCOVERED_DEMO)
+    _write(case / "doc" / "coverage" / "html" / "index.html", "<html>demo</html>\n")
+    _write(case / "doc" / "coverage" / "html" / "style.css", "body { color: #000; }\n")
 
     fallback = root / "1_Demo" / "1.1_dev" / "1.1.2_fallback"
     _write(fallback / "test_fallback.cpp", _FALLBACK_FILE)
@@ -725,3 +727,77 @@ def test_export_uncovered_endpoint_returns_markdown(tmp_path):
     assert "# 未覆盖部分报告（全部单元）" in body
     assert "## 1. demo.cpp" in body
     assert "## 3. empty.cpp" in body
+
+
+def test_export_artifacts_archive_contains_three_parts(tmp_path):
+    import io
+    import zipfile
+    from app.api.unit_report_routes import _write_artifact_archive
+
+    root = _make_root(tmp_path)
+    report = _build_report(UnitReportRequest(directory=str(root)))
+    archive = _write_artifact_archive(report)
+    try:
+        archive.seek(0)
+        payload = archive.read()
+        with zipfile.ZipFile(io.BytesIO(payload)) as zf:
+            names = zf.namelist()
+            top_level = {name.split("/", 1)[0] for name in names}
+            assert top_level == {
+                "01_测试用例与测试报告",
+                "02_coverage_html",
+                "03_未覆盖报告",
+            }
+            xlsx_names = sorted(
+                name for name in names
+                if name.startswith("01_测试用例与测试报告/") and name.endswith(".xlsx")
+            )
+            assert len(xlsx_names) == 2
+            assert any("单元测试用例_" in name for name in xlsx_names)
+            assert any("单元测试报告_" in name for name in xlsx_names)
+
+            cases_name = next(name for name in xlsx_names if "单元测试用例_" in name)
+            report_name = next(name for name in xlsx_names if "单元测试报告_" in name)
+            cases_wb = __import__("openpyxl").load_workbook(io.BytesIO(zf.read(cases_name)))
+            report_wb = __import__("openpyxl").load_workbook(io.BytesIO(zf.read(report_name)))
+            assert "Summary results of software" not in cases_wb.sheetnames
+            assert "Summary results of software" in report_wb.sheetnames
+
+            # coverage HTML：只包含存在 html 的单元，保留相对目录结构
+            html_names = sorted(
+                name for name in names if name.startswith("02_coverage_html/")
+            )
+            assert "02_coverage_html/1_Demo/1.1_dev/1.1.1_demo/index.html" in html_names
+            assert "02_coverage_html/1_Demo/1.1_dev/1.1.1_demo/style.css" in html_names
+            assert not any("1.1.2_fallback" in name for name in html_names)
+            assert zf.read("02_coverage_html/1_Demo/1.1_dev/1.1.1_demo/index.html") == b"<html>demo</html>\n"
+
+            # 未覆盖报告：整合所有单元的 Markdown
+            uncovered = zf.read("03_未覆盖报告/未覆盖报告.md").decode("utf-8")
+            assert "# 未覆盖部分报告（全部单元）" in uncovered
+            assert "## 1. demo.cpp" in uncovered
+            assert "## 3. empty.cpp" in uncovered
+    finally:
+        archive.close()
+
+
+def test_export_artifacts_endpoint_returns_zip(tmp_path):
+    import io
+    import zipfile
+    from fastapi.testclient import TestClient
+    from app.main import app
+
+    root = _make_root(tmp_path)
+    client = TestClient(app)
+    response = client.post(
+        "/api/casegen/unit-report/export-artifacts",
+        json={"directory": str(root)},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/zip")
+    assert "attachment" in response.headers["content-disposition"]
+    assert "unit_test_artifacts.zip" in response.headers["content-disposition"]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zf:
+        names = zf.namelist()
+        assert any(name.endswith("单元测试报告_") or ".xlsx" in name for name in names)
+        assert any(name.endswith("未覆盖报告.md") for name in names)
