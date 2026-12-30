@@ -1098,6 +1098,29 @@ def _fill_summary_sheet(
             sheet.cell(row_index, column).value = None
 
 
+_VERIFICATION_UNIT_ROWS = (4, 5, 6, 7, 8)  # E4:E8：各测试项的单元数
+_VERIFICATION_UNIT_COLUMN = 5              # E
+
+
+def _unit_count(items: list[dict]) -> int:
+    """按实际源文件统计单元数（同一源文件只计一次，空测试文件也计入）。"""
+    names: set[str] = set()
+    for item in items:
+        name = str(item.get("source_file") or item.get("unit")
+                   or item.get("test_file") or "").strip()
+        if name:
+            names.add(name)
+    return len(names) or len(items)
+
+
+def _fill_verification_sheet(workbook, items: list[dict]) -> None:
+    """Software Unit Verfication A：测试结果统计表的 Number of units 按实际单元数填写。"""
+    sheet = workbook[_VERIFICATION_SHEET_NAME]
+    count = _unit_count(items)
+    for row in _VERIFICATION_UNIT_ROWS:
+        sheet.cell(row, _VERIFICATION_UNIT_COLUMN, count)
+
+
 def _export_workbook(report: dict) -> io.BytesIO:
     """把报告数据填写到项目内的单元测试用例模板，而不是新建工作簿。"""
     from openpyxl import load_workbook
@@ -1129,6 +1152,7 @@ def _export_workbook(report: dict) -> io.BytesIO:
 
     _fill_outline_sheet(workbook, items, titles)
     _fill_summary_sheet(workbook, items, titles)
+    _fill_verification_sheet(workbook, items)
     # 覆盖率统计只为有用例 / 有覆盖率数据的文件生成数据行
     _fill_coverage_sheet(workbook, [item for item in items if item.get("rows")])
 

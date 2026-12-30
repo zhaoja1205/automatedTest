@@ -7,6 +7,15 @@
 
 ---
 
+## [未发布] — 2026-12-30 — Software Unit Verfication A 单元数按实际填写
+
+### 变更 — Test result statistics 表的 Number of units 不再保留模板示例值 40
+
+- **`backend/app/api/unit_report_routes.py`** — 新增 `_unit_count()` 与 `_fill_verification_sheet()`：导出时统计报告中的实际源文件数（同一源文件只计一次，空测试文件也计入），写入 `Software Unit Verfication A` 的 `Number of units/单元数`（E4~E8，走查 / 检查 / 静态代码分析 / 基于需求的测试 / 接口测试）
+- **`backend/tests/test_unit_test_report.py`** — 导出测试新增断言：3 个源文件时 E4~E8 均为 3，41 个源文件时均为 41
+
+---
+
 ## [未发布] — 2026-12-30 — Summary 表填写函数名 / 评审结论 / 验证结论并补齐 "-"
 
 ### 变更 — Summary results of software 按参考报告格式填写

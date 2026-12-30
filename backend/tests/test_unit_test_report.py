@@ -361,6 +361,8 @@ def test_report_export_uses_project_template(tmp_path):
     assert verification["B13"].value == "=SUM('Summary results of software'!N4:N8)"
     assert verification["C13"].value == "=SUM('Summary results of software'!O4:O8)"
     assert verification["D13"].value == "=SUM('Summary results of software'!P4:P8)"
+    # Number of units 按实际源文件数（demo.cpp / fallback.cpp / empty.cpp）填写
+    assert [verification.cell(row, 5).value for row in (4, 5, 6, 7, 8)] == [3] * 5
 
     # 第二个模块表的行数与用例数一致（少于 5 行按 5 行保留）
     fallback = workbook["M02_fallback.cpp"]
@@ -545,6 +547,7 @@ def test_export_extends_coverage_and_summary_rows_beyond_template(tmp_path):
     assert verification["B13"].value == "=SUM('Summary results of software'!N4:N44)"
     assert verification["C13"].value == "=SUM('Summary results of software'!O4:O44)"
     assert verification["D13"].value == "=SUM('Summary results of software'!P4:P44)"
+    assert [verification.cell(row, 5).value for row in (4, 5, 6, 7, 8)] == [41] * 5
 
 
 def test_export_endpoint_is_exempt_from_session_header(tmp_path):
