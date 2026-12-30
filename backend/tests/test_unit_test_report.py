@@ -145,6 +145,11 @@ def test_report_parses_case_blocks_and_results(tmp_path):
     assert rows[2]["conclusion"] == "Skip"
     assert rows[3]["conclusion"] == "Not Run"
     assert rows[3]["actual_output"].startswith("未执行")
+    # 备注只在 Fail / N/A（Skip、Not Run）时填写，Pass 不保留「gtest 耗时」等无效备注
+    assert rows[0]["remark"] == ""
+    assert rows[1]["remark"] == "Assertion"
+    assert rows[2]["remark"] == "gtest 跳过"
+    assert rows[3]["remark"] == "尚未运行"
 
 
 def test_report_falls_back_to_test_macros(tmp_path):
@@ -222,20 +227,29 @@ def test_report_export_uses_project_template(tmp_path):
     assert sheet["S12"].value == "2024-05-01"
     assert sheet["A15"].value == 4
     assert sheet["P15"].value == "Not Run"
+    # 备注列（Q）：Pass 留空，Fail / Skip / Not Run 才填写
+    assert sheet["Q12"].value is None
+    assert sheet["Q13"].value == "Assertion"
+    assert sheet["Q14"].value == "gtest 跳过"
+    assert sheet["Q15"].value == "尚未运行"
     # 只有 4 条用例，但数据表最少保留 5 行（第 12~16 行）
     assert sheet.max_row == 16
 
-    # 新模板统计区位于 O2:Q7，按用例结果覆盖公式引用固定行的问题
-    assert sheet["P3"].value == 4
-    assert sheet["P4"].value == 1
-    assert sheet["Q4"].value == pytest.approx(0.25)
-    assert sheet["P5"].value == 1
-    assert sheet["Q5"].value == pytest.approx(0.25)
-    assert sheet["P6"].value == 1
-    assert sheet["Q6"].value == pytest.approx(0.25)
-    assert sheet["P7"].value == 1
-    assert sheet["Q7"].value == pytest.approx(0.25)
-    assert sheet["P8"].value == 4
+    # 新模板统计区位于 O2:Q8，保留公式并引用实际数据行（12~16），修改判定结论后动态刷新
+    assert sheet["P3"].value == "=COUNTA(B12:B16)"
+    assert sheet["P4"].value == '=COUNTIF(P12:P16,"Pass")'
+    assert sheet["Q4"].value == "=IF(P3=0,0,P4/P3)"
+    assert sheet["P5"].value == '=COUNTIF(P12:P16,"Fail")'
+    assert sheet["Q5"].value == "=IF(P3=0,0,P5/P3)"
+    assert sheet["P6"].value == (
+        '=COUNTIF(P12:P16,"N/A")'
+        '+COUNTIF(P12:P16,"Skip")'
+        '+COUNTIF(P12:P16,"Not Run")'
+    )
+    assert sheet["Q6"].value == "=IF(P3=0,0,P6/P3)"
+    assert sheet["P7"].value == '=COUNTIF(P12:P16,"Block")'
+    assert sheet["Q7"].value == "=IF(P3=0,0,P7/P3)"
+    assert sheet["P8"].value == "=P3"
 
     coverage = workbook["覆盖率结果统计Coverage Statistics"]
     assert coverage["A3"].value == 1
@@ -270,7 +284,7 @@ def test_report_export_uses_project_template(tmp_path):
 
     empty = workbook["M03_empty.cpp"]
     assert empty["A12"].value is None
-    assert empty["P3"].value == 0
+    assert empty["P3"].value == "=COUNTA(B12:B16)"
     assert empty.max_row == 16
     assert empty["A12"].border.left.style == "thin"
 
@@ -393,8 +407,9 @@ def test_export_keeps_empty_module_table_and_outline_for_untested_file(tmp_path)
     # 无用例文件也保留 5 行空白数据行（第 12~16 行）
     assert sheet.max_row == 16
     assert sheet["A12"].value is None
-    assert sheet["P3"].value == 0
-    assert sheet["Q7"].value == 0
+    assert sheet["P3"].value == "=COUNTA(B12:B16)"
+    assert sheet["P4"].value == '=COUNTIF(P12:P16,"Pass")'
+    assert sheet["Q7"].value == "=IF(P3=0,0,P7/P3)"
     assert sheet["A12"].border.left.style == "thin"
 
     outline = workbook["Outline"]

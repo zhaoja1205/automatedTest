@@ -179,19 +179,28 @@ def _report_date(path: Optional[str]) -> str:
 
 
 def _conclusion_of(result: Optional[dict]) -> tuple[str, str, str]:
-    """返回（判定结论, 实际输出, 备注兜底）。"""
+    """返回（判定结论, 实际输出, 备注兜底）。备注只在 Fail / N/A（Skip、Not Run）时填写。"""
     if result is None:
         return "Not Run", "未执行（尚无 gtest 报告）", "尚未运行"
     status = result.get("status")
     message = (result.get("failure_message") or "").strip()
-    duration = int(result.get("time_ms") or 0)
     if status == "failed":
         output = message[:4000] if message else "gtest 断言失败"
-        remark = (result.get("failure_type") or "").strip() or f"gtest 耗时 {duration} ms"
+        remark = (result.get("failure_type") or "").strip() or "gtest 断言失败"
         return "Fail", output, remark
     if status == "skipped":
         return "Skip", message[:4000] if message else "用例被跳过", "gtest 跳过"
-    return "Pass", "断言全部通过", f"gtest 耗时 {duration} ms"
+    return "Pass", "断言全部通过", ""
+
+
+_REMARK_CONCLUSIONS = {"Fail", "Skip", "Not Run", "N/A"}
+
+
+def _row_remark(block_remark: str, conclusion: str, fallback: str) -> str:
+    """仅在 Fail / N/A 时保留备注；Pass 等结论的无效备注直接清空。"""
+    if conclusion not in _REMARK_CONCLUSIONS:
+        return ""
+    return block_remark or fallback
 
 
 def _build_rows(
@@ -254,7 +263,9 @@ def _build_rows(
         if not row_env or row_env.upper() == "N/A":
             row_env = environment or "N/A"
 
-        remark = str(block.get("remark") or "").strip() or remark_fallback
+        conclusion = str(block.get("conclusion") or conclusion)
+        remark = _row_remark(str(block.get("remark") or "").strip(),
+                             conclusion, remark_fallback)
         if block and not test:
             conclusion = "Not Run"
             actual = "未执行（CASE 注释后未找到对应的 TEST 宏）"
@@ -276,7 +287,7 @@ def _build_rows(
             "test_input": str(block.get("test_input") or "N/A"),
             "expected_result": str(block.get("expected_result") or "N/A"),
             "actual_output": str(block.get("actual_output") or actual),
-            "conclusion": str(block.get("conclusion") or conclusion),
+            "conclusion": conclusion,
             "remark": remark,
             "tester": tester or "N/A",
             "test_date": report_date,
@@ -460,7 +471,6 @@ def _ratio(part: int, total: int) -> float:
 def _fill_module_sheet(sheet, item: dict, title: str) -> None:
     sheet.title = title
     rows = item.get("rows") or []
-    totals = item.get("totals") or {}
 
     for index, row in enumerate(rows):
         excel_row = _MODULE_FIRST_DATA_ROW + index
@@ -482,24 +492,25 @@ def _fill_module_sheet(sheet, item: dict, title: str) -> None:
             _MODULE_TEMPLATE_DATA_ROWS - kept_rows,
         )
 
-    total = int(totals.get("cases") or 0)
-    passed = int(totals.get("passed") or 0)
-    failed = int(totals.get("failed") or 0)
-    skipped = int(totals.get("skipped") or 0)
-    not_run = int(totals.get("not_run") or 0)
-
-    # 新模板统计区位于 O2:Q8，公式固定引用 12~33 行；清理空行后改用按实际
-    # 用例统计的结果覆盖，保证行数少于模板预留行时统计仍准确。
-    sheet["P3"] = total
-    sheet["P4"] = passed
-    sheet["Q4"] = _ratio(passed, total)
-    sheet["P5"] = failed
-    sheet["Q5"] = _ratio(failed, total)
-    sheet["P6"] = skipped
-    sheet["Q6"] = _ratio(skipped, total)
-    sheet["P7"] = not_run
-    sheet["Q7"] = _ratio(not_run, total)
-    sheet["P8"] = total
+    # 新模板统计区位于 O2:Q8，沿用模板的公式统计，但引用范围改为实际保留的
+    # 数据行（12 ~ last_row），这样修改「判定结论」列时统计结果会动态更新。
+    first_row = _MODULE_FIRST_DATA_ROW
+    last_row = first_row + kept_rows - 1
+    conclusion_range = f"P{first_row}:P{last_row}"
+    sheet["P3"] = f"=COUNTA(B{first_row}:B{last_row})"
+    sheet["P4"] = f'=COUNTIF({conclusion_range},"Pass")'
+    sheet["Q4"] = "=IF(P3=0,0,P4/P3)"
+    sheet["P5"] = f'=COUNTIF({conclusion_range},"Fail")'
+    sheet["Q5"] = "=IF(P3=0,0,P5/P3)"
+    sheet["P6"] = (
+        f'=COUNTIF({conclusion_range},"N/A")'
+        f'+COUNTIF({conclusion_range},"Skip")'
+        f'+COUNTIF({conclusion_range},"Not Run")'
+    )
+    sheet["Q6"] = "=IF(P3=0,0,P6/P3)"
+    sheet["P7"] = f'=COUNTIF({conclusion_range},"Block")'
+    sheet["Q7"] = "=IF(P3=0,0,P7/P3)"
+    sheet["P8"] = "=P3"
 
 
 _OUTLINE_TABLE_START = 10

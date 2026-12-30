@@ -7,6 +7,24 @@
 
 ---
 
+## [未发布] — 2026-12-29 — 单元测试报告备注仅保留 Fail / N/A 有效内容
+
+### 修复 — 备注列不再写入「gtest 耗时」等无效备注
+
+- **`backend/app/api/unit_report_routes.py`** — `_conclusion_of()` 与新增的 `_row_remark()` 约定备注只在 `Fail` / `Skip` / `Not Run`（N/A）时填写；`Pass` 行备注留空，不再写入 `gtest 耗时 X ms` 等无效备注；`Fail` 仍取 gtest `failure_type`（无则「gtest 断言失败」），`Skip` 为「gtest 跳过」，`Not Run` 为「尚未运行」或「请检查用例代码」
+- **`backend/tests/test_unit_test_report.py`** — 新增备注断言：解析结果中 Pass 备注为空、Fail 为 `Assertion`、Skip 为 `gtest 跳过`、Not Run 为 `尚未运行`；导出 Module 表 Q 列同样只保留 Fail / N/A 备注
+
+---
+
+## [未发布] — 2026-12-29 — Module 表统计区改为动态公式
+
+### 修复 — 下载结果中判定结论列上方的统计区随实际数据动态刷新
+
+- **`backend/app/api/unit_report_routes.py`** — `_fill_module_sheet()` 不再把统计区写成静态数字，改为沿用模板的 `COUNTA` / `COUNTIF` / 占比公式，并将引用范围按实际保留的数据行动态调整为 `12~last_row`：`Pass` 计入通过数、`Fail` 计入失败数、`N/A` / `Skip` / `Not Run` 计入未测试数、`Block` 计入阻碍数；修改「判定结论」列内容或增删行时统计结果和占比会自动重算
+- **`backend/tests/test_unit_test_report.py`** — 更新 Module 表统计区断言为公式及实际行范围
+
+---
+
 ## [未发布] — 2026-12-29 — 判定结论改为英文 Pass / Fail
 
 ### 变更 — 单元测试与集成测试报告判定结论统一使用英文状态值
