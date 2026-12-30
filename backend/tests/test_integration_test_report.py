@@ -166,7 +166,7 @@ def test_report_parses_blocks_results_and_coverage(tmp_path):
     assert rows[0]["api"] == "dev_init"
     assert rows[0]["case_id"] == "TC_cdi_dev_001"
     assert rows[0]["case_name"] == "Init_Normal"
-    assert rows[0]["conclusion"] == "通过"
+    assert rows[0]["conclusion"] == "Pass"
     assert rows[0]["actual_result"] == "断言全部通过"
     assert rows[0]["created_by"] == "张三"
     assert rows[0]["test_date"] == "2024-05-01"
@@ -174,10 +174,10 @@ def test_report_parses_blocks_results_and_coverage(tmp_path):
 
     # Test Procedure 中的字面量 \n 还原为真实换行
     assert rows[1]["procedure"] == "断开电源\n调用 dev_power_on"
-    assert rows[1]["conclusion"] == "失败"
+    assert rows[1]["conclusion"] == "Fail"
     assert "expect_eq failed" in rows[1]["actual_result"]
-    assert rows[2]["conclusion"] == "跳过"
-    assert rows[3]["conclusion"] == "未执行"
+    assert rows[2]["conclusion"] == "Skip"
+    assert rows[3]["conclusion"] == "Not Run"
     assert rows[3]["actual_result"].startswith("未执行")
 
     # 覆盖率从 coverage_uut.info 汇总
@@ -203,7 +203,7 @@ def test_report_falls_back_to_test_macros(tmp_path):
     assert row["case_id"] == "TC_001"
     assert row["module"] == "test_power.cpp"
     # 没有同名 gtest 结果 → 未执行
-    assert row["conclusion"] == "未执行"
+    assert row["conclusion"] == "Not Run"
 
 
 def test_report_marks_empty_test_file(tmp_path):

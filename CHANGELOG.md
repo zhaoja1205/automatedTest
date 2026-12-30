@@ -7,12 +7,25 @@
 
 ---
 
-## [未发布] — 2026-12-29 — 修正单元测试提示词 Unit 字段含义
+## [未发布] — 2026-12-29 — 判定结论改为英文 Pass / Fail
 
-### 修复 — Unit 列应填写所属 Module 类别 / 分区名称而不是器件型号或被测文件名
+### 变更 — 单元测试与集成测试报告判定结论统一使用英文状态值
+
+- **`backend/app/api/unit_report_routes.py`** — `_conclusion_of()` 的判定结论由中文改为 `Pass` / `Fail` / `Skip` / `Not Run`，`_count_rows()` 同步按新值统计
+- **`backend/app/api/integration_report_routes.py`** — 统计逻辑同步适配 `Pass` / `Fail` / `Skip` / `Not Run`
+- **`frontend/src/pages/unittest/UnitTestReportPage.tsx`、`frontend/src/pages/integrationtest/IntegrationTestReportPage.tsx`** — 判定结论标签颜色与筛选选项改为 `Pass` / `Fail` / `Skip` / `Not Run`
+- **`backend/tests/test_unit_test_report.py`、`backend/tests/test_integration_test_report.py`** — 同步更新判定结论断言
+
+---
+
+## [未发布] — 2026-12-29 — 修正单元测试提示词 Unit 与 Test Suite 字段含义
+
+### 修复 — Unit 列、Test Suite 列与测试方法列取值修正
 
 - **`backend/app/api/casegen_routes.py`** — 单文件单元测试提示词（`AI_PROMPT.md`）中 `CASE_BEGIN` 示例的 `// Unit:` 改为当前 Module 类别 `{plan['category']}`（如 `CameraModule`、`Serializer`、`PMIC`），并明确说明 `Unit` 填该源文件所属类别 / 分区名称，不要填写器件型号（如 `imx623`）、测试文件名或被测源文件名
-- **`backend/tests/test_unit_test_scaffold.py`** — 断言生成的提示词包含 `// Unit: Serializer`（类别名）及「不要填写器件型号」等新说明
+- **`backend/app/api/casegen_routes.py`** — `CASE_BEGIN` 示例的 `// Test Suite:` 改为被测源文件名 `{source_name}`，并明确 `Test Suite` 固定填写被测源文件名，不要填写由函数名关键词拼接出的描述；`Test Case` 与实际的 `TEST` / `TEST_F` 第二个参数保持一致
+- **`backend/app/api/casegen_routes.py`** — `CASE_BEGIN` 示例的 `// 测试方法:` 固定为 `接口测试`，并明确该字段只能填写 `接口测试`；`// 测试用例设计方法:` 可选值改为 `需求分析`、`边界值分析`、`错误推测`、`等价类划分`，并要求该字段只能从这四项中取值；`// 测试先决条件:` 固定为 `系统正常运行`；`// Case Type:` 改为填写 `有效输入`、`无效输入` 等输入类型描述，不再填写 `正常`、`异常`、`错误处理` 等
+- **`backend/tests/test_unit_test_scaffold.py`** — 断言生成的提示词包含 `// Unit: Serializer`（类别名）、`// Test Suite: cdi_imx728.c`（被测源文件名）、`// 测试方法: 接口测试` 及对应说明
 - **`backend/app/api/unit_report_routes.py`** — 同步适配当前模板的汇总表行数（改为从模板实际行数动态计算）并在增删行时保留 / 清理行内合并单元格
 
 ---

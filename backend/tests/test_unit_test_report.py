@@ -132,18 +132,18 @@ def test_report_parses_case_blocks_and_results(tmp_path):
     assert rows[0]["design_id"] == "DD-001"
     assert rows[0]["suite"] == "DemoTest"
     assert rows[0]["case_name"] == "Pass_A"
-    assert rows[0]["conclusion"] == "通过"
+    assert rows[0]["conclusion"] == "Pass"
     assert rows[0]["test_input"] == "input=A"
     assert rows[0]["expected_result"] == "返回 OK"
     assert rows[0]["tester"] == "张三"
     assert rows[0]["test_date"] == "2024-05-01"
 
-    assert rows[1]["conclusion"] == "失败"
+    assert rows[1]["conclusion"] == "Fail"
     assert "expect_eq failed" in rows[1]["actual_output"]
     # 注释未填测试环境时使用工作区默认值
     assert rows[1]["environment"] == "host gtest + stubs"
-    assert rows[2]["conclusion"] == "跳过"
-    assert rows[3]["conclusion"] == "未执行"
+    assert rows[2]["conclusion"] == "Skip"
+    assert rows[3]["conclusion"] == "Not Run"
     assert rows[3]["actual_output"].startswith("未执行")
 
 
@@ -157,7 +157,7 @@ def test_report_falls_back_to_test_macros(tmp_path):
     assert fallback["rows"][0]["case_name"] == "OnlyMacro"
     assert fallback["rows"][0]["unit"] == "fallback.cpp"
     # 没有用例名匹配的 gtest 结果 → 未执行
-    assert fallback["rows"][0]["conclusion"] == "未执行"
+    assert fallback["rows"][0]["conclusion"] == "Not Run"
 
 
 def test_report_marks_empty_test_file(tmp_path):
@@ -217,11 +217,11 @@ def test_report_export_uses_project_template(tmp_path):
     assert sheet["A12"].value == 1
     assert sheet["B12"].value == "DD-001"
     assert sheet["F12"].value == "Pass_A"
-    assert sheet["P12"].value == "通过"
+    assert sheet["P12"].value == "Pass"
     assert sheet["R12"].value == "张三"
     assert sheet["S12"].value == "2024-05-01"
     assert sheet["A15"].value == 4
-    assert sheet["P15"].value == "未执行"
+    assert sheet["P15"].value == "Not Run"
     # 只有 4 条用例，但数据表最少保留 5 行（第 12~16 行）
     assert sheet.max_row == 16
 

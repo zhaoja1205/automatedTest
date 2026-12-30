@@ -256,13 +256,13 @@ def _count_rows(rows: list[dict]) -> dict:
     totals = {"cases": len(rows), "passed": 0, "failed": 0, "skipped": 0, "executed": 0}
     for row in rows:
         conclusion = row.get("conclusion")
-        if conclusion == "通过":
+        if conclusion == "Pass":
             totals["passed"] += 1
             totals["executed"] += 1
-        elif conclusion == "失败":
+        elif conclusion == "Fail":
             totals["failed"] += 1
             totals["executed"] += 1
-        elif conclusion == "跳过":
+        elif conclusion == "Skip":
             totals["skipped"] += 1
     totals["not_run"] = totals["cases"] - totals["executed"] - totals["skipped"]
     return totals
@@ -474,13 +474,13 @@ def _module_stats(rows: list[dict]) -> list[dict]:
             api = str(row.get("api") or "").strip()
             if api and api.upper() != "N/A" and api not in apis:
                 apis.append(api)
-        executed_rows = [row for row in group if row.get("conclusion") in {"通过", "失败"}]
+        executed_rows = [row for row in group if row.get("conclusion") in {"Pass", "Fail"}]
         covered_apis: list[str] = []
         for row in executed_rows:
             api = str(row.get("api") or "").strip()
             if api and api.upper() != "N/A" and api not in covered_apis:
                 covered_apis.append(api)
-        passed = sum(1 for row in group if row.get("conclusion") == "通过")
+        passed = sum(1 for row in group if row.get("conclusion") == "Pass")
         stats.append({
             "module": module,
             "api_total": len(apis),

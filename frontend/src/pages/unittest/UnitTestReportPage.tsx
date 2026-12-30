@@ -85,10 +85,10 @@ function errorText(err: unknown, fallback: string): string {
 }
 
 const CONCLUSION_COLORS: Record<string, string> = {
-  通过: 'green',
-  失败: 'red',
-  跳过: 'orange',
-  未执行: 'default',
+  Pass: 'green',
+  Fail: 'red',
+  Skip: 'orange',
+  'Not Run': 'default',
 }
 
 
@@ -215,7 +215,7 @@ const columns: ColumnsType<UnitReportRow> = [
   },
 ]
 
-const CONCLUSION_FILTERS = ['通过', '失败', '跳过', '未执行']
+const CONCLUSION_FILTERS = ['Pass', 'Fail', 'Skip', 'Not Run']
 
 function rowMatches(row: UnitReportRow, keyword: string, conclusion: string): boolean {
   if (conclusion !== 'all' && row.conclusion !== conclusion) return false
@@ -542,7 +542,7 @@ export default function UnitTestReportPage() {
                   style={{ marginBottom: 8 }}
                   type="info"
                   showIcon
-                  message="该源文件尚未生成 gtest 报告，实际输出与判定结论显示为「未执行」"
+                  message="该源文件尚未生成 gtest 报告，实际输出与判定结论显示为「Not Run」"
                 />
               ) : null}
               <Table<UnitReportRow>

@@ -81,10 +81,10 @@ function errorText(err: unknown, fallback: string): string {
 }
 
 const CONCLUSION_COLORS: Record<string, string> = {
-  通过: 'green',
-  失败: 'red',
-  跳过: 'orange',
-  未执行: 'default',
+  Pass: 'green',
+  Fail: 'red',
+  Skip: 'orange',
+  'Not Run': 'default',
 }
 
 const columns: ColumnsType<IntegrationReportRow> = [
@@ -178,7 +178,7 @@ const columns: ColumnsType<IntegrationReportRow> = [
   },
 ]
 
-const CONCLUSION_FILTERS = ['通过', '失败', '跳过', '未执行']
+const CONCLUSION_FILTERS = ['Pass', 'Fail', 'Skip', 'Not Run']
 
 function rowMatches(row: IntegrationReportRow, keyword: string, conclusion: string): boolean {
   if (conclusion !== 'all' && row.conclusion !== conclusion) return false
@@ -440,7 +440,7 @@ export default function IntegrationTestReportPage() {
                     style={{ marginBottom: 8 }}
                     type="info"
                     showIcon
-                    message="该测试文件尚未生成 gtest 报告，实际结果与判定结论显示为「未执行」"
+                    message="该测试文件尚未生成 gtest 报告，实际结果与判定结论显示为「Not Run」"
                   />
                 ) : null}
                 <Table<IntegrationReportRow>

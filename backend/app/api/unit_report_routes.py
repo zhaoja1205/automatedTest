@@ -181,17 +181,17 @@ def _report_date(path: Optional[str]) -> str:
 def _conclusion_of(result: Optional[dict]) -> tuple[str, str, str]:
     """返回（判定结论, 实际输出, 备注兜底）。"""
     if result is None:
-        return "未执行", "未执行（尚无 gtest 报告）", "尚未运行"
+        return "Not Run", "未执行（尚无 gtest 报告）", "尚未运行"
     status = result.get("status")
     message = (result.get("failure_message") or "").strip()
     duration = int(result.get("time_ms") or 0)
     if status == "failed":
         output = message[:4000] if message else "gtest 断言失败"
         remark = (result.get("failure_type") or "").strip() or f"gtest 耗时 {duration} ms"
-        return "失败", output, remark
+        return "Fail", output, remark
     if status == "skipped":
-        return "跳过", message[:4000] if message else "用例被跳过", "gtest 跳过"
-    return "通过", "断言全部通过", f"gtest 耗时 {duration} ms"
+        return "Skip", message[:4000] if message else "用例被跳过", "gtest 跳过"
+    return "Pass", "断言全部通过", f"gtest 耗时 {duration} ms"
 
 
 def _build_rows(
@@ -256,7 +256,7 @@ def _build_rows(
 
         remark = str(block.get("remark") or "").strip() or remark_fallback
         if block and not test:
-            conclusion = "未执行"
+            conclusion = "Not Run"
             actual = "未执行（CASE 注释后未找到对应的 TEST 宏）"
             remark = "请检查用例代码"
 
@@ -317,11 +317,11 @@ def _count_rows(rows: list[dict]) -> dict:
     totals = {"cases": len(rows), "passed": 0, "failed": 0, "skipped": 0, "not_run": 0}
     for row in rows:
         conclusion = row.get("conclusion")
-        if conclusion == "通过":
+        if conclusion == "Pass":
             totals["passed"] += 1
-        elif conclusion == "失败":
+        elif conclusion == "Fail":
             totals["failed"] += 1
-        elif conclusion == "跳过":
+        elif conclusion == "Skip":
             totals["skipped"] += 1
         else:
             totals["not_run"] += 1

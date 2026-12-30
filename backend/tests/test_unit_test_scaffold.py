@@ -145,13 +145,19 @@ def test_generate_creates_fixed_template_and_is_idempotent(tmp_path):
     assert "不要填写器件型号" in prompt
     assert "CameraModule" in prompt and "imx623" in prompt
     assert "// Function:" in prompt
-    assert "// Test Suite:" in prompt
+    assert "// Test Suite: cdi_imx728.c" in prompt
+    assert "被测源文件名" in prompt
+    assert "函数名关键词拼接" in prompt
     assert "// Test Case:" in prompt
-    assert "// 测试用例设计方法:" in prompt
-    assert "// 测试方法:" in prompt
-    assert "// 测试先决条件:" in prompt
+    assert "// 测试用例设计方法: <需求分析 / 边界值分析 / 错误推测 / 等价类划分>" in prompt
+    assert "`测试用例设计方法` 只能填写" in prompt
+    assert "// 测试方法: 接口测试" in prompt
+    assert "`测试方法` 固定填写 `接口测试`" in prompt
+    assert "// 测试先决条件: 系统正常运行" in prompt
+    assert "`测试先决条件` 固定填写 `系统正常运行`" in prompt
     assert "// 测试环境:" in prompt
-    assert "// Case Type:" in prompt
+    assert "// Case Type: <有效输入 / 无效输入 等>" in prompt
+    assert "`Case Type` 填写输入类型描述" in prompt
     assert "// Priority:" in prompt
     assert "// Test Input:" in prompt
     assert "// Expected Result:" in prompt
