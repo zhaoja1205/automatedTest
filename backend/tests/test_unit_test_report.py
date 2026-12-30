@@ -143,6 +143,10 @@ def _make_root(tmp_path: Path) -> Path:
     _write(case / "doc" / "coverage_summary.txt", _COVERAGE_SUMMARY)
     _write(case / "mirror" / "demo.cpp", "int Run() { return 0; }\n")
     _write(case / "doc" / "UNCOVERED_REPORT.md", _UNCOVERED_DEMO)
+    _write(case / "Makefile", "all:\n\t@true\n")
+    _write(case / "run.sh", "#!/usr/bin/env bash\necho run\n")
+    _write(case / "stubs" / "stub_demo.c", "int stub_ok(void) { return 1; }\n")
+    _write(case / "build" / "test_runner", "binary")
     _write(case / "doc" / "coverage" / "html" / "index.html", "<html>demo</html>\n")
     _write(case / "doc" / "coverage" / "html" / "style.css", "body { color: #000; }\n")
 
@@ -747,6 +751,7 @@ def test_export_artifacts_archive_contains_three_parts(tmp_path):
                 "01_测试用例与测试报告",
                 "02_coverage_html",
                 "03_未覆盖报告",
+                "04_测试代码",
             }
             xlsx_names = sorted(
                 name for name in names
@@ -777,6 +782,29 @@ def test_export_artifacts_archive_contains_three_parts(tmp_path):
             assert "# 未覆盖部分报告（全部单元）" in uncovered
             assert "## 1. demo.cpp" in uncovered
             assert "## 3. empty.cpp" in uncovered
+
+            # 测试代码：代码 + Makefile + run.sh，跳过 doc/ 与 build/
+            code_names = sorted(
+                name for name in names if name.startswith("04_测试代码/")
+            )
+            code_prefix = "04_测试代码/1_Demo/1.1_dev/1.1.1_demo"
+            assert f"{code_prefix}/test_demo.cpp" in code_names
+            assert f"{code_prefix}/mirror/demo.cpp" in code_names
+            assert f"{code_prefix}/stubs/stub_demo.c" in code_names
+            assert f"{code_prefix}/Makefile" in code_names
+            assert f"{code_prefix}/run.sh" in code_names
+            assert not any("/doc/" in name for name in code_names)
+            assert not any("/build/" in name for name in code_names)
+            assert f"{code_prefix}/doc/" not in code_names
+            assert f"{code_prefix}/build/" not in code_names
+            assert zf.read(f"{code_prefix}/run.sh") == b"#!/usr/bin/env bash\necho run\n"
+            # 工具链随测试代码一起打包，解压后可直接在单元目录执行 bash run.sh
+            assert "04_测试代码/tools/gtest/" in code_names
+            assert "04_测试代码/tools/lcov/" in code_names
+            assert "04_测试代码/tools/gtest/include/gtest/gtest.h" in code_names
+            assert "04_测试代码/tools/gtest/lib/libgtest.a" in code_names
+            assert "04_测试代码/tools/lcov/bin/lcov" in code_names
+            assert zf.read("04_测试代码/tools/gtest/include/gtest/gtest.h")
     finally:
         archive.close()
 

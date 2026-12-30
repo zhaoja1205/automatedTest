@@ -1390,6 +1390,13 @@ _ARTIFACT_SPOOL_BYTES = 64 * 1024 * 1024
 _ARTIFACT_CASE_DIR = "01_测试用例与测试报告"
 _ARTIFACT_COVERAGE_DIR = "02_coverage_html"
 _ARTIFACT_UNCOVERED_DIR = "03_未覆盖报告"
+_ARTIFACT_CODE_DIR = "04_测试代码"
+# 测试代码部分不打包运行产物与提示词：doc/（gtest 结果与覆盖率）、build/（编译产物）、AI_PROMPT.md
+_ARTIFACT_CODE_SKIP_DIRS = {"doc", "build", "__pycache__"}
+_ARTIFACT_CODE_SKIP_FILES = {"AI_PROMPT.md"}
+_ARTIFACT_TOOLS_DIR = "tools"
+# 内置工具链：测试目录根 tools/ 下的 gtest 与 lcov（与生成测试目录时复制的一致）
+_ARTIFACT_TOOL_NAMES = ("gtest", "lcov")
 
 
 def _artifact_unit_relative(item: dict) -> str:
@@ -1425,15 +1432,86 @@ def _write_coverage_html(zf: zipfile.ZipFile, item: dict, prefix: str) -> None:
             zf.write(full, arcname=f"{arc_dir}/{name}")
 
 
+def _write_test_code(zf: zipfile.ZipFile, item: dict, prefix: str) -> None:
+    """把单个单元的测试代码写入压缩包：test_*.cpp、stubs/、mirror/、Makefile、run.sh 等。
+
+    跳过 doc/、build/ 等运行产物目录与 AI_PROMPT.md，保留测试目录内的相对结构。
+    """
+    case_dir = item.get("directory") or ""
+    if not os.path.isdir(case_dir):
+        return
+    case_real = os.path.realpath(case_dir)
+    for current, dirs, names in os.walk(case_dir, topdown=True):
+        rel_dir = os.path.relpath(current, case_dir).replace(os.sep, "/")
+        if rel_dir == ".":
+            dirs[:] = sorted(
+                name for name in dirs
+                if name not in _ARTIFACT_CODE_SKIP_DIRS
+                and not os.path.islink(os.path.join(current, name))
+            )
+        else:
+            dirs[:] = sorted(
+                name for name in dirs
+                if not os.path.islink(os.path.join(current, name))
+            )
+        arc_dir = prefix if rel_dir == "." else f"{prefix}/{rel_dir}"
+        zf.writestr(arc_dir + "/", b"")
+        for name in sorted(names):
+            if rel_dir == "." and name in _ARTIFACT_CODE_SKIP_FILES:
+                continue
+            full = os.path.join(current, name)
+            if os.path.islink(full) or not os.path.isfile(full):
+                continue
+            try:
+                if os.path.commonpath([case_real, os.path.realpath(full)]) != case_real:
+                    continue
+            except ValueError:
+                continue
+            zf.write(full, arcname=f"{arc_dir}/{name}")
+
+
+def _write_toolchain(zf: zipfile.ZipFile, prefix: str) -> None:
+    """把内置工具链（gtest / lcov）写入压缩包，保证解压后 04_测试代码 可直接 bash run.sh。"""
+    template_root = os.path.dirname(_TEMPLATE_PATH)
+    for tool_name in _ARTIFACT_TOOL_NAMES:
+        tool_src = os.path.join(template_root, tool_name)
+        if not os.path.isdir(tool_src):
+            continue
+        tool_real = os.path.realpath(tool_src)
+        zf.writestr(f"{prefix}/{tool_name}/", b"")
+        for current, dirs, names in os.walk(tool_src, topdown=True):
+            dirs[:] = sorted(
+                name for name in dirs
+                if not os.path.islink(os.path.join(current, name))
+            )
+            rel_dir = os.path.relpath(current, tool_src).replace(os.sep, "/")
+            arc_dir = (
+                f"{prefix}/{tool_name}" if rel_dir == "."
+                else f"{prefix}/{tool_name}/{rel_dir}"
+            )
+            zf.writestr(arc_dir + "/", b"")
+            for name in sorted(names):
+                full = os.path.join(current, name)
+                if os.path.islink(full) or not os.path.isfile(full):
+                    continue
+                try:
+                    if os.path.commonpath([tool_real, os.path.realpath(full)]) != tool_real:
+                        continue
+                except ValueError:
+                    continue
+                zf.write(full, arcname=f"{arc_dir}/{name}")
+
+
 def _write_artifact_archive(report: dict) -> io.BytesIO | tempfile.SpooledTemporaryFile:
-    """生成产物压缩包：只包含三部分 —— 测试用例/测试报告文档、coverage HTML、未覆盖报告。"""
+    """生成产物压缩包：测试用例/测试报告文档、coverage HTML、未覆盖报告、测试代码（含 gtest / lcov 工具链）。"""
     stamp = datetime.now().strftime(_ARTIFACT_TIME_FORMAT)
     archive = tempfile.SpooledTemporaryFile(max_size=_ARTIFACT_SPOOL_BYTES)
     try:
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as zf:
-            # 三部分目录始终存在（即使某一类内容为空）
+            # 四个部分目录始终存在（即使某一类内容为空）
             for folder in (
-                _ARTIFACT_CASE_DIR, _ARTIFACT_COVERAGE_DIR, _ARTIFACT_UNCOVERED_DIR,
+                _ARTIFACT_CASE_DIR, _ARTIFACT_COVERAGE_DIR,
+                _ARTIFACT_UNCOVERED_DIR, _ARTIFACT_CODE_DIR,
             ):
                 zf.writestr(folder + "/", b"")
 
@@ -1461,6 +1539,15 @@ def _write_artifact_archive(report: dict) -> io.BytesIO | tempfile.SpooledTempor
                 f"{_ARTIFACT_UNCOVERED_DIR}/未覆盖报告.md",
                 _build_uncovered_report(report).encode("utf-8"),
             )
+
+            # 4) 测试代码：测试源码、stubs/、mirror/、Makefile、run.sh
+            for item in report.get("files") or []:
+                prefix = (
+                    f"{_ARTIFACT_CODE_DIR}/{_artifact_unit_relative(item)}"
+                )
+                _write_test_code(zf, item, prefix)
+            # 工具链：04_测试代码/tools/{gtest,lcov}，与用例目录的 ../../.. 相对路径对应
+            _write_toolchain(zf, f"{_ARTIFACT_CODE_DIR}/{_ARTIFACT_TOOLS_DIR}")
         archive.seek(0)
         return archive
     except Exception:
@@ -1470,7 +1557,7 @@ def _write_artifact_archive(report: dict) -> io.BytesIO | tempfile.SpooledTempor
 
 @router.post("/export-artifacts")
 def export_unit_test_artifacts(payload: UnitReportRequest, request: Request):
-    """下载产物压缩包：测试用例/报告文档 + coverage HTML + 未覆盖报告。"""
+    """下载产物压缩包：测试用例/报告文档 + coverage HTML + 未覆盖报告 + 测试代码。"""
     report = _build_report(payload, request)
     archive = _write_artifact_archive(report)
     filename = f"单元测试产物_{datetime.now().strftime(_ARTIFACT_TIME_FORMAT)}.zip"

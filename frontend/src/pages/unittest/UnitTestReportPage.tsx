@@ -477,7 +477,7 @@ export default function UnitTestReportPage() {
                 下载未覆盖报告
               </Button>
             </Tooltip>
-            <Tooltip title="打包下载产物：测试用例文档 + 测试报告文档、coverage HTML 覆盖率文件、未覆盖报告说明文档">
+            <Tooltip title="打包下载产物：测试用例文档 + 测试报告文档、coverage HTML 覆盖率文件、未覆盖报告说明文档、测试代码（代码 + Makefile + run.sh + gtest/lcov 工具链）">
               <Button
                 icon={<DownloadOutlined />}
                 disabled={!report}

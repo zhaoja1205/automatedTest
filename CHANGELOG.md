@@ -7,6 +7,27 @@
 
 ---
 
+## [未发布] — 2026-12-30 — 产物压缩包附带 gtest / lcov 工具链，解压即可运行
+
+### 变更 — `04_测试代码/tools/` 内置 gtest 与 lcov
+
+- **`backend/app/api/unit_report_routes.py`** — 新增 `_write_toolchain()`：把模板目录下的 `gtest/`、`lcov/` 一并写入 `04_测试代码/tools/`（与测试目录根 `tools/` 结构一致，`Makefile` 的 `UT_ROOT := ../../..` 可直接解析），跳过符号链接；解压压缩包后进入任意单元目录执行 `bash run.sh` 即可完成 build / gtest / coverage
+- **`backend/tests/test_unit_test_report.py`** — 产物压缩包测试补充断言：`04_测试代码/tools/gtest/` 与 `tools/lcov/` 存在且包含 `gtest.h`、`libgtest.a`、`lcov`
+- **`backend/app/templates/unit_test/README.md`** — 补充工具链随压缩包分发说明
+
+---
+
+## [未发布] — 2026-12-30 — 「下载产物」压缩包新增测试代码部分
+
+### 变更 — 产物压缩包增加 `04_测试代码/`
+
+- **`backend/app/api/unit_report_routes.py`** — `_write_artifact_archive()` 新增第四部分 `04_测试代码/<单元相对目录>/`（`_write_test_code()`）：打包各单元的测试代码（`test_*.cpp`、`stubs/`、`mirror/` 等）以及 `Makefile` 与 `run.sh`，保留测试目录内的相对结构；跳过 `doc/`、`build/` 等运行产物目录与 `AI_PROMPT.md`，并跳过符号链接
+- **`frontend/src/pages/unittest/UnitTestReportPage.tsx`** — 「下载产物」按钮提示补充测试代码（代码 + Makefile + run.sh）
+- **`backend/tests/test_unit_test_report.py`** — 产物压缩包测试补充断言：顶层共四个目录；`04_测试代码/...` 包含 test 源码、`mirror/`、`stubs/`、`Makefile`、`run.sh`，不包含 `doc/` 与 `build/`
+- **`backend/app/templates/unit_test/README.md`** — 补充 `04_测试代码/` 说明
+
+---
+
 ## [未发布] — 2026-12-30 — 新增「下载产物」压缩包（用例/报告文档 + coverage HTML + 未覆盖报告）
 
 ### 新增 — 单元测试报告页面一键下载产物压缩包
