@@ -936,6 +936,18 @@ def _fill_outline_sheet(workbook, items: list[dict], titles: list[str]) -> None:
         end_row=new_ref_row, end_column=18)
 
 
+_COVER_SHEET_NAME = "文件封面Cover"
+_COVER_TITLE_CELL = "A15"
+_COVER_CASE_TITLE = "Software Unit Test Case软件单元测试用例"
+_COVER_REPORT_TITLE = "Software Unit Test Report软件单元测试报告"
+
+
+def _fill_cover_sheet(workbook, cases_only: bool = False) -> None:
+    """完整测试报告封面标题为「测试报告」，下载用例保持「测试用例」。"""
+    sheet = workbook[_COVER_SHEET_NAME]
+    sheet[_COVER_TITLE_CELL] = _COVER_CASE_TITLE if cases_only else _COVER_REPORT_TITLE
+
+
 _COVERAGE_SHEET_NAME = "覆盖率结果统计Coverage Statistics"
 _COVERAGE_FIRST_DATA_ROW = 3
 _COVERAGE_TEMPLATE_DATA_ROWS = 40  # 模板 3~42 行
@@ -1226,6 +1238,7 @@ def _export_workbook(report: dict, cases_only: bool = False) -> io.BytesIO:
     for sheet, item, title in zip(module_sheets, items, titles):
         _fill_module_sheet(sheet, item, title, cases_only=cases_only)
 
+    _fill_cover_sheet(workbook, cases_only=cases_only)
     _fill_outline_sheet(workbook, items, titles)
     _fill_change_control_sheet(workbook, report)
     if cases_only:

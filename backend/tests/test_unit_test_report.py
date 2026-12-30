@@ -312,7 +312,7 @@ def test_report_export_uses_project_template(tmp_path):
     ]
     assert workbook.sheetnames[-1] == "模板修改版本"
     cover = workbook["文件封面Cover"]
-    assert cover["A15"].value == "Software Unit Test Case软件单元测试用例"
+    assert cover["A15"].value == "Software Unit Test Report软件单元测试报告"
 
     # 文件修改控制第一行：V0.1 / 草稿/Draft / 报告日期 / 测试人员
     control = workbook["文件修改控制Document Change Control"]
@@ -633,6 +633,8 @@ def test_export_cases_only_removes_summary_sheets(tmp_path):
         "M01_demo.cpp", "M02_fallback.cpp", "M03_empty.cpp",
         "模板修改版本",
     ]
+    # 下载用例：封面保持「测试用例」
+    assert workbook["文件封面Cover"]["A15"].value == "Software Unit Test Case软件单元测试用例"
     case_sheet = workbook["M01_demo.cpp"]
     assert case_sheet["A12"].value == 1
     assert case_sheet["F12"].value == "Pass_A"

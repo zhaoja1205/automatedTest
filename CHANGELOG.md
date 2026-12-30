@@ -7,6 +7,15 @@
 
 ---
 
+## [未发布] — 2026-12-30 — 完整测试报告封面标题改为「软件单元测试报告」
+
+### 变更 — 封面 A15 标题按导出类型区分
+
+- **`backend/app/api/unit_report_routes.py`** — 新增 `_fill_cover_sheet()`：完整测试报告（导出 Excel / 产物压缩包中的测试报告）封面 A15 填写 `Software Unit Test Report软件单元测试报告`；「下载用例」保持模板原有 `Software Unit Test Case软件单元测试用例`
+- **`backend/tests/test_unit_test_report.py`** — 完整报告断言封面为测试报告标题，`cases_only` 断言封面仍为测试用例标题
+
+---
+
 ## [未发布] — 2026-12-30 — 仅「下载用例」留空实测列，完整测试报告保持填写
 
 ### 修复 — 实际输出 / 判定结论 / 备注 / 测试人员 / 测试日期与覆盖率列只在下载用例时留空
