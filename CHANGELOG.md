@@ -7,6 +7,16 @@
 
 ---
 
+## [未发布] — 2026-12-30 — Summary 表填写函数名 / 评审结论 / 验证结论并补齐 "-"
+
+### 变更 — Summary results of software 按参考报告格式填写
+
+- **`backend/app/api/unit_report_routes.py`** — 新增 `_source_function_names()` / `_source_functions()`：从每个测试目录的 `mirror/<被测源文件>` 提取全部函数定义名（类成员带 `Class::` 作用域，含构造函数与析构函数），写入 Summary results of software 的 `Function name/函数名`（G 列，多个以 `, ` 分隔；无源文件时回退用例 `Function` 列，仍无则填 `-`）
+- **`backend/app/api/unit_report_routes.py`** — Summary results of software 的 `Review Conclusion/评审结论`（E 列）与 `Verification Conclusion/验证结论`（L 列）固定填 `Pass`；`is it related to a specific function/是否与特定功能相关`（T 列）固定填 `No`；`Test conclusion/测试结论`（X 列）按单元测试用例执行结果填写（全部通过 `Pass`、存在失败 `Fail`、存在未执行 `Not Run`、存在跳过 `Skip`、无用例 `-`）；`Comprehensive conclusion/综合结论`（Y 列）综合评审 / 验证 / 测试结论（全部通过 `Pass`、任一失败 `Fail`、否则取未通过项）；`Unit/单元`（C 列）填对应 Module sheet 名（如 `M01_xxx.cpp`），`File/文件`（D 列）填被测源文件名；其余未填写的单元格（B、F、H~K、S、U~W）仅在有数据的行统一填 `-`；无内容的保留行（最少 5 行中的空行）清空不补 `-`
+- **`backend/tests/test_unit_test_report.py`** — 新增源文件函数名提取测试与测试结论 / 综合结论测试，并更新 Summary 表断言（C/D/E/G/L/T/X/Y 列与未填列 `-`、空行保持为空）
+
+---
+
 ## [未发布] — 2026-12-29 — 单元测试报告备注仅保留 Fail / N/A 有效内容
 
 ### 修复 — 备注列不再写入「gtest 耗时」等无效备注

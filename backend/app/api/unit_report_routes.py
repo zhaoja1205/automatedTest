@@ -363,6 +363,7 @@ def _build_report(req: UnitReportRequest, request: Optional[Request] = None) -> 
     for test_file in test_files:
         blocks, tests = _parse_test_source(test_file)
         case_dir = os.path.dirname(test_file)
+        unit_name = _unit_name(test_file)
         results_path = os.path.join(case_dir, "doc", "test_results.xml")
         results = _parse_gtest_results(results_path) if os.path.isfile(results_path) else None
         lookup = _result_lookup(results)
@@ -370,7 +371,7 @@ def _build_report(req: UnitReportRequest, request: Optional[Request] = None) -> 
             results_path if os.path.isfile(results_path) else None)
         rows, warning = _build_rows(
             blocks, tests, lookup, report_date,
-            tester, (req.environment or "").strip(), _unit_name(test_file),
+            tester, (req.environment or "").strip(), unit_name,
             )
         coverage_path = os.path.join(case_dir, "doc", "coverage_summary.txt")
         coverage_summary = (
@@ -382,8 +383,9 @@ def _build_report(req: UnitReportRequest, request: Optional[Request] = None) -> 
             "directory": case_dir,
             "relative_directory": relative_directory,
             "test_file": os.path.basename(test_file),
-            "unit": _unit_name(test_file),
-            "source_file": _unit_name(test_file),
+            "unit": unit_name,
+            "source_file": unit_name,
+            "functions": _source_functions(case_dir, unit_name),
             "has_report": results is not None,
             "report_generated_at": (
                 _iso(os.stat(results_path).st_mtime)
@@ -547,6 +549,240 @@ def _unique_functions(item: dict) -> list[str]:
     return names
 
 
+# ---------------------------------------------------------------------------
+# 被测源文件函数名提取（用于 Summary results of software 的 Function name 列）
+# ---------------------------------------------------------------------------
+_FN_KEYWORDS = {
+    "if", "else", "for", "while", "do", "switch", "case", "default", "break",
+    "continue", "return", "goto", "try", "catch", "throw", "sizeof", "alignof",
+    "decltype", "static_assert", "namespace", "using", "typedef", "class",
+    "struct", "union", "enum", "template", "typename", "operator",
+}
+_FN_RETURN_MODIFIERS = {
+    "virtual", "static", "inline", "explicit", "constexpr", "consteval",
+    "friend", "extern", "register", "thread_local",
+}
+_FN_TAIL_RE = re.compile(
+    r"^(?:(?:const|volatile|mutable|override|final|try)\b|"
+    r"noexcept(?:\s*\([^()]*\))?|throw\s*\([^()]*\)|"
+    r"__attribute__\s*\(\([^()]*\)\)|&|&&|\s)*"
+    r"(?:->\s*[^;{}]+)?"
+    r"(?:(?<!:):(?!:)[^;{}]*)?$",
+    re.S,
+)
+
+
+def _strip_c_literals(text: str) -> str:
+    """去掉注释与字符串/字符字面量内容，保留换行以维持语句边界。"""
+    out: list[str] = []
+    i = 0
+    length = len(text)
+    while i < length:
+        ch = text[i]
+        if ch == "/" and i + 1 < length and text[i + 1] == "/":
+            end = text.find("\n", i)
+            if end < 0:
+                break
+            out.append("\n")
+            i = end + 1
+            continue
+        if ch == "/" and i + 1 < length and text[i + 1] == "*":
+            end = text.find("*/", i + 2)
+            stop = end + 2 if end >= 0 else length
+            out.append("\n" * text.count("\n", i, stop))
+            i = stop
+            continue
+        if ch in ('"', "'"):
+            quote = ch
+            out.append(quote)
+            i += 1
+            while i < length:
+                current = text[i]
+                if current == "\\":
+                    i += 2
+                    continue
+                if current == quote:
+                    out.append(quote)
+                    i += 1
+                    break
+                if current == "\n":
+                    out.append("\n")
+                i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _strip_preprocessor_lines(text: str) -> str:
+    out: list[str] = []
+    continuation = False
+    for line in text.split("\n"):
+        if continuation or line.lstrip().startswith("#"):
+            continuation = line.rstrip().endswith("\\")
+            out.append("")
+            continue
+        out.append(line)
+    return "\n".join(out)
+
+
+def _matching_pair(text: str, start: int, open_ch: str, close_ch: str) -> int:
+    depth = 0
+    for index in range(start, len(text)):
+        if text[index] == open_ch:
+            depth += 1
+        elif text[index] == close_ch:
+            depth -= 1
+            if depth == 0:
+                return index
+    return len(text) - 1
+
+
+def _strip_template_and_labels(header: str) -> str:
+    while True:
+        matched = re.match(r"^\s*template\s*<", header)
+        if not matched:
+            break
+        start = header.find("<", matched.start())
+        header = header[_matching_pair(header, start, "<", ">") + 1:]
+    return re.sub(
+        r"^(?:\s*(?:public|private|protected)\s*:\s*)+", "", header)
+
+
+def _scope_of_header(header: str) -> tuple[Optional[str], str]:
+    if re.match(r"^(?:inline\s+)?namespace\b", header):
+        matched = re.search(r"\bnamespace\s+([A-Za-z_]\w*)", header)
+        return "namespace", matched.group(1) if matched else ""
+    if re.match(r"^extern\b", header) and "(" not in header:
+        return "namespace", ""
+    matched = re.match(
+        r"^(?:typedef\s+)?(?:class|struct|union|enum(?:\s+class)?)\b", header)
+    if matched:
+        name = re.match(r"\s+([A-Za-z_]\w*)", header[matched.end():])
+        return "class", name.group(1) if name else ""
+    return None, ""
+
+
+def _function_name_of_header(header: str, scopes: list[tuple[str, str]]) -> Optional[str]:
+    header = _strip_template_and_labels(header).strip()
+    if not header:
+        return None
+    scope_kind, _ = _scope_of_header(header)
+    if scope_kind:
+        return None
+    paren = None
+    angle = 0
+    bracket = 0
+    for index, ch in enumerate(header):
+        if ch == "<":
+            angle += 1
+        elif ch == ">" and angle > 0:
+            angle -= 1
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch == "(" and angle == 0 and bracket == 0:
+            paren = index
+            break
+    if paren is None:
+        return None
+    close = _matching_pair(header, paren, "(", ")")
+    if close >= len(header):
+        return None
+    tail = header[close + 1:].strip()
+    if tail and not _FN_TAIL_RE.match(tail):
+        return None
+    prefix = header[:paren].rstrip()
+    matched = re.search(
+        r"(?:(?P<qual>[A-Za-z_]\w*(?:\s*::\s*[A-Za-z_]\w*)*)\s*::\s*)?"
+        r"(?P<name>~?[A-Za-z_]\w*)\s*$", prefix)
+    if not matched:
+        return None
+    name = matched.group("name")
+    if name in _FN_KEYWORDS:
+        return None
+    qualifier = re.sub(r"\s+", "", matched.group("qual") or "")
+    ret_prefix = prefix[:matched.start()].strip()
+    ret_tokens = [token for token in re.split(r"\s+", ret_prefix) if token]
+    while ret_tokens and ret_tokens[-1] in _FN_RETURN_MODIFIERS:
+        ret_tokens.pop()
+    while ret_tokens and ret_tokens[0] in _FN_RETURN_MODIFIERS:
+        ret_tokens.pop(0)
+    has_return_type = bool(ret_tokens)
+    if ret_prefix.endswith((".", "->", "=")):
+        return None
+    active_class = next(
+        (name for kind, name in reversed(scopes) if kind == "class" and name), "")
+    active_namespaces = [
+        name for kind, name in scopes if kind == "namespace" and name]
+    if qualifier:
+        parts = qualifier.split("::")
+        while parts and parts[0] in active_namespaces:
+            parts.pop(0)
+        return "::".join(parts + [name])
+    if active_class:
+        if not has_return_type and name not in (active_class, f"~{active_class}"):
+            return None
+        return f"{active_class}::{name}"
+    if not has_return_type:
+        return None
+    return name
+
+
+def _source_function_names(text: str) -> list[str]:
+    """提取 C/C++ 源文件中定义的全部函数名（类成员带 Class:: 作用域）。"""
+    cleaned = _strip_preprocessor_lines(_strip_c_literals(text))
+    names: list[str] = []
+    scopes: list[tuple[str, str]] = []
+    stmt_start = 0
+    index = 0
+    length = len(cleaned)
+    while index < length:
+        ch = cleaned[index]
+        if ch == "{":
+            header = cleaned[stmt_start:index]
+            scope_kind, scope_name = _scope_of_header(
+                _strip_template_and_labels(header).strip())
+            if scope_kind:
+                scopes.append((scope_kind, scope_name))
+                index += 1
+                stmt_start = index
+                continue
+            function = _function_name_of_header(header, scopes)
+            if function:
+                if function not in names:
+                    names.append(function)
+                index = _matching_pair(cleaned, index, "{", "}") + 1
+                stmt_start = index
+                continue
+            scopes.append(("block", ""))
+            index += 1
+            stmt_start = index
+            continue
+        if ch == "}":
+            if scopes:
+                scopes.pop()
+            index += 1
+            stmt_start = index
+            continue
+        if ch == ";":
+            stmt_start = index + 1
+        index += 1
+    return names
+
+
+def _source_functions(case_dir: str, unit: str) -> list[str]:
+    path = os.path.join(case_dir, "mirror", os.path.basename(unit or ""))
+    if not os.path.isfile(path):
+        return []
+    try:
+        with open(path, "r", encoding="utf-8", errors="ignore") as handle:
+            return _source_function_names(handle.read())
+    except OSError:
+        return []
+
+
 def _outline_layout(items: list[dict], titles: list[str]) -> list[dict]:
     layout: list[dict] = []
     cursor = _OUTLINE_TABLE_START
@@ -693,20 +929,6 @@ _COVERAGE_TEMPLATE_DATA_ROWS = 40  # 模板 3~42 行
 _COVERAGE_COLUMNS = 8              # A~H：Number + 文件 + 覆盖率和命中数
 
 
-def _coverage_remark(item: dict) -> str:
-    totals = item.get("totals") or {}
-    coverage = item.get("coverage") or {}
-    remark_parts = [f"用例 {totals.get('cases', 0)}",
-                    f"通过 {totals.get('passed', 0)}"]
-    if totals.get("failed"):
-        remark_parts.append(f"失败 {totals.get('failed')}")
-    if totals.get("not_run"):
-        remark_parts.append(f"未执行 {totals.get('not_run')}")
-    if not coverage:
-        remark_parts.append("无覆盖率报告")
-    return "，".join(remark_parts)
-
-
 def _resize_template_rows(
     sheet, first_row: int, template_rows: int, needed_rows: int,
     max_column: int,
@@ -776,9 +998,38 @@ _SUMMARY_SHEET_NAME = "Summary results of software"
 _VERIFICATION_SHEET_NAME = "Software Unit Verfication A"
 _SUMMARY_FIRST_DATA_ROW = 4
 _SUMMARY_LAST_COLUMN = 31         # A~AE
+_SUMMARY_MAIN_LAST_COLUMN = 25    # A~Y：未填写的单元格统一补 "-"
 
 
-def _fill_summary_sheet(workbook, items: list[dict]) -> None:
+def _unit_test_conclusion(totals: dict) -> str:
+    """根据单元测试用例执行结果给出测试结论，与逐条用例的判定结论取值一致。"""
+    cases = int(totals.get("cases") or 0)
+    if cases <= 0:
+        return "-"
+    if int(totals.get("failed") or 0) > 0:
+        return "Fail"
+    if int(totals.get("not_run") or 0) > 0:
+        return "Not Run"
+    if int(totals.get("skipped") or 0) > 0:
+        return "Skip"
+    return "Pass"
+
+
+def _comprehensive_conclusion(conclusions: list[str]) -> str:
+    """综合评审 / 验证 / 测试结论：全部通过为 Pass，任一失败为 Fail，否则取未通过项。"""
+    values = [value for value in conclusions if value and value != "-"]
+    if not values:
+        return "-"
+    if any(value == "Fail" for value in values):
+        return "Fail"
+    if all(value == "Pass" for value in values):
+        return "Pass"
+    return next(value for value in values if value != "Pass")
+
+
+def _fill_summary_sheet(
+    workbook, items: list[dict], titles: Optional[list[str]] = None,
+) -> None:
     """填写 Summary results of software，并同步 Software Unit Verfication A 的合计公式。"""
     sheet = workbook[_SUMMARY_SHEET_NAME]
     template_rows = max(
@@ -797,6 +1048,7 @@ def _fill_summary_sheet(workbook, items: list[dict]) -> None:
         verification["D13"] = (
             f"=SUM('{_SUMMARY_SHEET_NAME}'!P{_SUMMARY_FIRST_DATA_ROW}:P{last_row})")
 
+    titles = list(titles or [])
     for index, item in enumerate(items):
         row_index = _SUMMARY_FIRST_DATA_ROW + index
         coverage = item.get("coverage") or {}
@@ -806,9 +1058,18 @@ def _fill_summary_sheet(workbook, items: list[dict]) -> None:
         passed = int(totals.get("passed") or 0)
         not_run = int(totals.get("not_run") or 0)
         executed = max(0, cases - not_run)
+        functions = list(item.get("functions") or []) or _unique_functions(item)
+        title = titles[index] if index < len(titles) else item.get("unit", "")
+        review_conclusion = "Pass"
+        verification_conclusion = "Pass"
+        test_conclusion = _unit_test_conclusion(totals)
 
-        sheet.cell(row_index, 3, item.get("unit", ""))
-        sheet.cell(row_index, 4, item.get("unit", ""))
+        sheet.cell(row_index, 3, title)
+        sheet.cell(row_index, 4, item.get("source_file") or item.get("unit", ""))
+        sheet.cell(row_index, 5, review_conclusion)
+        sheet.cell(row_index, 7, ", ".join(functions) or "-")
+        sheet.cell(row_index, 12, verification_conclusion)
+        sheet.cell(row_index, 20, "No")   # T 列：是否与特定功能相关
         if branches.get("pct") is not None:
             sheet.cell(row_index, 13, float(branches["pct"]) / 100.0)
         sheet.cell(row_index, 14, cases)
@@ -816,7 +1077,25 @@ def _fill_summary_sheet(workbook, items: list[dict]) -> None:
         sheet.cell(row_index, 16, passed)
         sheet.cell(row_index, 17, _ratio(executed, cases))
         sheet.cell(row_index, 18, _ratio(passed, cases))
-        sheet.cell(row_index, 19, _coverage_remark(item))
+        sheet.cell(row_index, 24, test_conclusion)
+        sheet.cell(row_index, 25, _comprehensive_conclusion([
+            review_conclusion, verification_conclusion, test_conclusion,
+        ]))
+
+    # 有用例数据的行：未填写的单元格统一填 "-"
+    for row_index in range(
+            _SUMMARY_FIRST_DATA_ROW, _SUMMARY_FIRST_DATA_ROW + len(items)):
+        for column in range(2, _SUMMARY_MAIN_LAST_COLUMN + 1):
+            cell = sheet.cell(row_index, column)
+            if cell.value is None or cell.value == "":
+                cell.value = "-"
+
+    # 无内容的保留行不补 "-"，清空模板自带的占位符，保持整行为空
+    for row_index in range(
+            _SUMMARY_FIRST_DATA_ROW + len(items),
+            _SUMMARY_FIRST_DATA_ROW + kept_rows):
+        for column in range(2, _SUMMARY_MAIN_LAST_COLUMN + 1):
+            sheet.cell(row_index, column).value = None
 
 
 def _export_workbook(report: dict) -> io.BytesIO:
@@ -849,7 +1128,7 @@ def _export_workbook(report: dict) -> io.BytesIO:
         _fill_module_sheet(sheet, item, title)
 
     _fill_outline_sheet(workbook, items, titles)
-    _fill_summary_sheet(workbook, items)
+    _fill_summary_sheet(workbook, items, titles)
     # 覆盖率统计只为有用例 / 有覆盖率数据的文件生成数据行
     _fill_coverage_sheet(workbook, [item for item in items if item.get("rows")])
 

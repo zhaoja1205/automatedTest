@@ -11,7 +11,7 @@
 | `stubs/` | 参考 `unit_test/tests/cdi_br24h128/stubs` 的 mock / 头文件 shadow 模板，仅作为后续补充时的参考资料，生成时不复制 |
 | `Makefile.template` | 每个源文件测试目录的 Makefile 模板 |
 | `run.sh.template` | build + gtest + coverage 执行脚本模板 |
-| `单元测试用例模板.xlsx` | 单元测试报告导出模板（V1.1）：封面、修改控制、简介、Outline、Summary results of software、Software Unit Verfication A、覆盖率统计与 M01 用例表；导出时每个源文件复制一张 Module 表并填写数据（页签命名为 `M01_<源文件名>`，没有测试的文件也生成一张保留空白数据行的空表），填写模板统计区与 Summary results of software（各数据表按实际内容行数自动增删模板行，最少保留 5 行），同时按 Module 层级填写 Outline「2.2 Test object」（C=类别、D:G=器件、H=源文件名、I=单元测试 sheet 名、J:R=被测函数，包含空测试文件）并删除多余模块行，不再新建工作簿 |
+| `单元测试用例模板.xlsx` | 单元测试报告导出模板（V1.1）：封面、修改控制、简介、Outline、Summary results of software、Software Unit Verfication A、覆盖率统计与 M01 用例表；导出时每个源文件复制一张 Module 表并填写数据（页签命名为 `M01_<源文件名>`，没有测试的文件也生成一张保留空白数据行的空表），填写模板统计区与 Summary results of software（Unit 填 Module sheet 名、File 填源文件名、Review/Verification Conclusion 填 `Pass`、Function name 填被测源文件中的全部函数名、是否与特定功能相关填 `No`、测试结论按用例结果填写、综合结论综合评审 / 验证 / 测试结论填写、其余未填单元格在有数据的行填 `-`（空行不补）；各数据表按实际内容行数自动增删模板行，最少保留 5 行），同时按 Module 层级填写 Outline「2.2 Test object」（C=类别、D:G=器件、H=源文件名、I=单元测试 sheet 名、J:R=被测函数，包含空测试文件）并删除多余模块行，不再新建工作簿 |
 
 ## 生成时的复制规则
 

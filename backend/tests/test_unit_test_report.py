@@ -13,7 +13,10 @@ from app.api.unit_report_routes import (  # noqa: E402
     REPORT_COLUMNS,
     UnitReportRequest,
     _build_report,
+    _comprehensive_conclusion,
     _export_workbook,
+    _source_function_names,
+    _unit_test_conclusion,
     _TEMPLATE_PATH,
 )
 
@@ -174,6 +177,66 @@ def test_report_marks_empty_test_file(tmp_path):
     assert empty["has_report"] is False
 
 
+def test_source_function_names_extracts_class_and_free_functions():
+    source = """#include "foo.hpp"
+namespace nvsipl
+{
+class Foo {
+public:
+    Foo(int value);
+    ~Foo();
+    int Inline() { return 3; }
+};
+
+Foo::Foo(int value) : m_value(value) {
+    Init();
+}
+
+Foo::~Foo() {
+}
+
+int Foo::Bar(int value) const
+{
+    return value;
+}
+
+Foo* Foo::Create() {
+    return new Foo(1);
+}
+
+static void Helper() {}
+
+int freeFunction(int value)
+{
+    return value;
+}
+}
+"""
+    assert _source_function_names(source) == [
+        "Foo::Inline",
+        "Foo::Foo",
+        "Foo::~Foo",
+        "Foo::Bar",
+        "Foo::Create",
+        "Helper",
+        "freeFunction",
+    ]
+
+
+def test_summary_test_and_comprehensive_conclusions():
+    assert _unit_test_conclusion({"cases": 3, "passed": 3}) == "Pass"
+    assert _unit_test_conclusion({"cases": 3, "passed": 2, "failed": 1}) == "Fail"
+    assert _unit_test_conclusion({"cases": 2, "passed": 1, "not_run": 1}) == "Not Run"
+    assert _unit_test_conclusion({"cases": 2, "passed": 1, "skipped": 1}) == "Skip"
+    assert _unit_test_conclusion({"cases": 0}) == "-"
+
+    assert _comprehensive_conclusion(["Pass", "Pass", "Pass"]) == "Pass"
+    assert _comprehensive_conclusion(["Pass", "Pass", "Fail"]) == "Fail"
+    assert _comprehensive_conclusion(["Pass", "Pass", "Not Run"]) == "Not Run"
+    assert _comprehensive_conclusion(["Pass", "Pass", "-"]) == "Pass"
+    assert _comprehensive_conclusion(["-", "-", "-"]) == "-"
+
+
 def test_report_requires_test_files(tmp_path):
     root = tmp_path / "nothing"
     root.mkdir()
@@ -262,16 +325,38 @@ def test_report_export_uses_project_template(tmp_path):
 
     # Summary results of software 按源文件填写（供 Software Unit Verfication A 汇总）
     summary = workbook["Summary results of software"]
-    assert summary["C4"].value == "demo.cpp"
+    assert summary["C4"].value == "M01_demo.cpp"
     assert summary["D4"].value == "demo.cpp"
+    assert summary["E4"].value == "Pass"
+    assert summary["G4"].value == "Run"
+    assert summary["L4"].value == "Pass"
+    # 是否与特定功能相关（T 列）填 No
+    assert summary["T4"].value == "No"
+    assert summary["T5"].value == "No"
+    # 未填写的列统一填 "-"（B/F/H~K/S/U~W）
+    for column in ("B", "F", "H", "I", "J", "K", "S", "U", "V", "W"):
+        assert summary[f"{column}4"].value == "-"
+    # 测试结论按单元测试结果（含 Fail）为 Fail，综合结论据此综合为 Fail
+    assert summary["X4"].value == "Fail"
+    assert summary["Y4"].value == "Fail"
     assert summary["M4"].value == pytest.approx(0.885)
     assert summary["N4"].value == 4
     assert summary["O4"].value == 3
     assert summary["P4"].value == 1
     assert summary["Q4"].value == pytest.approx(0.75)
     assert summary["R4"].value == pytest.approx(0.25)
-    # 3 个源文件按最少 5 行保留（第 4~8 行），汇总公式范围同步收窄到第 8 行
+    # 没有 mirror 源文件时 Function name 回退到用例中的 Function，缺失时填 "-"
+    assert summary["G5"].value == "-"
+    assert summary["E5"].value == "Pass"
+    assert summary["L5"].value == "Pass"
+    # 仅有一条未执行用例：测试结论 / 综合结论为 Not Run
+    assert summary["X5"].value == "Not Run"
+    assert summary["Y5"].value == "Not Run"
+    # 3 个源文件按最少 5 行保留（第 4~8 行），完全无内容的保留行不补 "-"
     assert summary.max_row == 8
+    for column in range(2, 26):
+        assert summary.cell(7, column).value is None
+        assert summary.cell(8, column).value is None
     verification = workbook["Software Unit Verfication A"]
     assert verification["B13"].value == "=SUM('Summary results of software'!N4:N8)"
     assert verification["C13"].value == "=SUM('Summary results of software'!O4:O8)"
@@ -448,7 +533,12 @@ def test_export_extends_coverage_and_summary_rows_beyond_template(tmp_path):
 
     summary = workbook["Summary results of software"]
     assert summary.max_row == 44
-    assert summary["C44"].value == expected_units[-1]
+    assert summary["C44"].value == f"M41_{expected_units[-1]}"
+    assert summary["D44"].value == expected_units[-1]
+    assert summary["E44"].value == "Pass"
+    assert summary["L44"].value == "Pass"
+    assert summary["X44"].value == "Not Run"
+    assert summary["Y44"].value == "Not Run"
     assert summary["N44"].value == 1
     assert summary.cell(44, 25).border.bottom.style == "thin"
     verification = workbook["Software Unit Verfication A"]
