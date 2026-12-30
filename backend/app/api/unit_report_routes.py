@@ -38,7 +38,7 @@ _NEAR_LINE_DISTANCE = 20
 # CASE_BEGIN 注释字段 → 报告列
 _BLOCK_FIELDS = {
     "case序号": "case_no",
-    "详细设计id": "design_id",
+    "id": "design_id",
     "unit": "unit",
     "function": "function",
     "testsuite": "suite",
@@ -61,7 +61,7 @@ _BLOCK_FIELDS = {
 # 报告列（顺序与页面 / Excel 一致）
 REPORT_COLUMNS = [
     ("Case 序号", "case_no"),
-    ("详细设计ID", "design_id"),
+    ("ID", "design_id"),
     ("Unit", "unit"),
     ("Function", "function"),
     ("Test Suite", "suite"),

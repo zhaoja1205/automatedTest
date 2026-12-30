@@ -1609,7 +1609,7 @@ void *UT_Addr_getHandlePrivBR24H128(void)
 ```cpp
 // CASE_BEGIN
 // Case 序号: 1
-// 详细设计ID: N/A
+// ID: D004-F086.001
 // Unit: {plan['category']}
 // Function: <被测函数名>
 // Test Suite: {source_name}
@@ -1629,7 +1629,7 @@ TEST_F(ExampleSuite, ExampleCase) {{
 ```
 
 - `Case 序号` 在同一文件中从 1 开始递增，必须唯一。
-- 如果本次任务用户提供了详细设计文档（例如给出了路径或编号），请先阅读并把每个用例映射到对应的详细设计ID；未提供时统一填 `N/A`。
+- `ID` 按 `D<Module Number>-F<Function Number>.<Case Number>` 的格式填写，例如 `D004-F086.001`：`D004` 为 Module Number，`F086` 为 Function Number（`F` 表示 Function），`001` 为 Case Number；各段数字不足 3 位时前面补 0，Function Number 与 Case Number 按顺序从 `001` 开始递增。不要填写 `N/A` 或其他格式。
 - `Unit` 填该源文件所属的 Module 类别 / 分区名称（例如 `CameraModule`、`Serializer`、`PMIC`），不要填写器件型号（如 `imx623`）、测试文件名或被测源文件名；本测试目录对应的类别为 `{plan['category']}`。
 - `Test Suite` 固定填写被测源文件名（即 `{source_name}`），不要填写由函数名关键词拼接出的描述；`Test Case` 填测试用例名，建议与实际的 `TEST` / `TEST_F` 第二个参数一致，使两者能唯一定位该用例。
 - `测试方法` 固定填写 `接口测试`，不要填写其他值。

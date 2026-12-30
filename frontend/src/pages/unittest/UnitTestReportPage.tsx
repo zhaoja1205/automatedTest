@@ -103,7 +103,7 @@ const columns: ColumnsType<UnitReportRow> = [
     render: value => <Text strong>{String(value)}</Text>,
   },
   {
-    title: '详细设计ID',
+    title: 'ID',
     dataIndex: 'design_id',
     width: 110,
     ellipsis: { showTitle: true },

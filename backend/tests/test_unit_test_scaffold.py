@@ -140,7 +140,8 @@ def test_generate_creates_fixed_template_and_is_idempotent(tmp_path):
     assert "尽可能高覆盖率" in prompt
     assert "// CASE_BEGIN" in prompt
     assert "// Case 序号:" in prompt
-    assert "// 详细设计ID:" in prompt
+    assert "// ID: D004-F086.001" in prompt
+    assert "D<Module Number>-F<Function Number>.<Case Number>" in prompt
     assert "// Unit: Serializer" in prompt
     assert "不要填写器件型号" in prompt
     assert "CameraModule" in prompt and "imx623" in prompt

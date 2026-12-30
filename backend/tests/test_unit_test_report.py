@@ -37,7 +37,7 @@ _TEST_XML = """<?xml version="1.0" encoding="UTF-8"?>
 
 _BLOCK = """// CASE_BEGIN
 // Case 序号: {case_no}
-// 详细设计ID: {design_id}
+// ID: {design_id}
 // Unit: demo.cpp
 // Function: Run
 // Test Suite: DemoTest
