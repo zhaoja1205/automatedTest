@@ -478,7 +478,9 @@ def _ratio(part: int, total: int) -> float:
     return part / total
 
 
-def _fill_module_sheet(sheet, item: dict, title: str) -> None:
+def _fill_module_sheet(
+    sheet, item: dict, title: str, cases_only: bool = False,
+) -> None:
     sheet.title = title
     rows = item.get("rows") or []
 
@@ -489,7 +491,8 @@ def _fill_module_sheet(sheet, item: dict, title: str) -> None:
             _copy_row_style(
                 sheet, _MODULE_FIRST_DATA_ROW, excel_row, _MODULE_TABLE_COLUMNS)
         for column, key in enumerate(_MODULE_COLUMN_KEYS, 1):
-            if key in _MODULE_BLANK_KEYS:
+            # 只有「下载用例」模式留空实测填写列，完整测试报告仍填写全部字段
+            if cases_only and key in _MODULE_BLANK_KEYS:
                 continue
             value = row.get(key, "")
             if key == "case_no" and isinstance(value, str) and value.isdigit():
@@ -968,7 +971,9 @@ def _resize_template_rows(
         sheet.delete_rows(delete_at, -delta)
 
 
-def _fill_coverage_sheet(workbook, items: list[dict]) -> None:
+def _fill_coverage_sheet(
+    workbook, items: list[dict], cases_only: bool = False,
+) -> None:
     sheet = workbook[_COVERAGE_SHEET_NAME]
     template_rows = max(
         sheet.max_row - _COVERAGE_FIRST_DATA_ROW + 1, 0)
@@ -981,13 +986,39 @@ def _fill_coverage_sheet(workbook, items: list[dict]) -> None:
             sheet.cell(_COVERAGE_FIRST_DATA_ROW, column).value = None
         return
 
-    # 覆盖率统计只填 Number（A 列序号）与文件名称（B 列），覆盖率列留空由测试人员填写
+    if cases_only:
+        # 下载用例：覆盖率统计只填 Number（A 列序号）与文件名称（B 列），
+        # 覆盖率列留空由测试人员填写
+        for index, item in enumerate(items):
+            row_index = _COVERAGE_FIRST_DATA_ROW + index
+            for column in range(1, _COVERAGE_COLUMNS + 1):
+                sheet.cell(row_index, column).value = None
+            sheet.cell(row_index, 1, index + 1)
+            sheet.cell(row_index, 2, item.get("unit", ""))
+        return
+
+    # 完整测试报告：填写覆盖率与命中数
     for index, item in enumerate(items):
         row_index = _COVERAGE_FIRST_DATA_ROW + index
-        for column in range(1, _COVERAGE_COLUMNS + 1):
-            sheet.cell(row_index, column).value = None
+        coverage = item.get("coverage") or {}
+        lines = coverage.get("lines") or {}
+        functions = coverage.get("functions") or {}
+        branches = coverage.get("branches") or {}
+
         sheet.cell(row_index, 1, index + 1)
         sheet.cell(row_index, 2, item.get("unit", ""))
+        sheet.cell(row_index, 3,
+                   f"{lines.get('pct')}%" if lines.get("pct") is not None else "")
+        sheet.cell(row_index, 4,
+                   f"{lines.get('hit', 0)}/{lines.get('total', 0)}" if lines else "")
+        sheet.cell(row_index, 5,
+                   f"{functions.get('pct')}%" if functions.get("pct") is not None else "")
+        sheet.cell(row_index, 6,
+                   f"{functions.get('hit', 0)}/{functions.get('total', 0)}" if functions else "")
+        sheet.cell(row_index, 7,
+                   f"{branches.get('pct')}%" if branches.get("pct") is not None else "")
+        sheet.cell(row_index, 8,
+                   f"{branches.get('hit', 0)}/{branches.get('total', 0)}" if branches else "")
 
 
 _SUMMARY_SHEET_NAME = "Summary results of software"
@@ -1193,7 +1224,7 @@ def _export_workbook(report: dict, cases_only: bool = False) -> io.BytesIO:
     module_sheets = [workbook.copy_worksheet(module_template) for _ in items]
     workbook.remove(module_template)
     for sheet, item, title in zip(module_sheets, items, titles):
-        _fill_module_sheet(sheet, item, title)
+        _fill_module_sheet(sheet, item, title, cases_only=cases_only)
 
     _fill_outline_sheet(workbook, items, titles)
     _fill_change_control_sheet(workbook, report)
@@ -1205,7 +1236,9 @@ def _export_workbook(report: dict, cases_only: bool = False) -> io.BytesIO:
         _fill_summary_sheet(workbook, items, titles)
         _fill_verification_sheet(workbook, items)
     # 覆盖率统计只为有用例 / 有覆盖率数据的文件生成数据行
-    _fill_coverage_sheet(workbook, [item for item in items if item.get("rows")])
+    _fill_coverage_sheet(
+        workbook, [item for item in items if item.get("rows")],
+        cases_only=cases_only)
     # 模板修改版本始终放在最后（用例下载与完整报告一致）
     _move_sheet_to_end(workbook, _TEMPLATE_VERSION_SHEET_NAME)
 

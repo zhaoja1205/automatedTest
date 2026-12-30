@@ -344,11 +344,17 @@ def test_report_export_uses_project_template(tmp_path):
     assert sheet["A12"].value == 1
     assert sheet["B12"].value == "DD-001"
     assert sheet["F12"].value == "Pass_A"
+    assert sheet["P12"].value == "Pass"
+    assert sheet["R12"].value == "张三"
+    assert sheet["S12"].value == "2024-05-01"
     assert sheet["A15"].value == 4
-    # 实际输出 / 判定结论 / 备注 / 测试人员 / 测试日期（O~S 列）导出时留空
-    for row in range(12, 16):
-        for column in range(15, 20):
-            assert sheet.cell(row, column).value is None
+    assert sheet["P15"].value == "Not Run"
+    # 完整测试报告保留实际输出与备注
+    assert sheet["O12"].value == "断言全部通过"
+    assert sheet["Q12"].value is None
+    assert sheet["Q13"].value == "Assertion"
+    assert sheet["Q14"].value == "gtest 跳过"
+    assert sheet["Q15"].value == "尚未运行"
     # 只有 4 条用例，但数据表最少保留 5 行（第 12~16 行）
     assert sheet.max_row == 16
 
@@ -369,13 +375,14 @@ def test_report_export_uses_project_template(tmp_path):
     assert sheet["P8"].value == "=P3"
 
     coverage = workbook["覆盖率结果统计Coverage Statistics"]
-    # 覆盖率统计填 Number（A 列序号）与文件名称（B 列），覆盖率列留空
+    # 完整测试报告填写覆盖率与命中数
     assert coverage["A3"].value == 1
     assert coverage["B3"].value == "demo.cpp"
+    assert coverage["C3"].value == "100.0%"
+    assert coverage["D3"].value == "22/22"
+    assert coverage["G3"].value == "88.5%"
     assert coverage["A4"].value == 2
     assert coverage["B4"].value == "fallback.cpp"
-    for column in (3, 4, 5, 6, 7, 8):
-        assert coverage.cell(3, column).value is None
     # 只有 2 个有用例的文件，模板多余空行已删除，最少保留 5 行（第 3~7 行）
     assert coverage.max_row == 7
 
@@ -468,10 +475,10 @@ def test_export_fills_coverage_rows_for_multiple_files(tmp_path):
     assert [coverage.cell(row, 2).value for row in (3, 4, 5)] == [
         "demo.cpp", "fallback.cpp", "third.cpp",
     ]
-    # 覆盖率统计填序号与文件名称，C~H 列覆盖率留空
-    for row in (3, 4, 5):
-        for column in range(3, 9):
-            assert coverage.cell(row, column).value is None
+    # 完整测试报告填写 demo.cpp 的覆盖率与命中数
+    assert coverage["C3"].value == "100.0%"
+    assert coverage["D3"].value == "22/22"
+    assert coverage["G3"].value == "88.5%"
     # 新模板覆盖率统计表没有脚注行，按 3 个文件内容行自动裁掉多余空行并保留最少 5 行
     assert coverage.max_row == 7
     assert coverage.cell(7, 8).value is None
@@ -629,8 +636,17 @@ def test_export_cases_only_removes_summary_sheets(tmp_path):
     case_sheet = workbook["M01_demo.cpp"]
     assert case_sheet["A12"].value == 1
     assert case_sheet["F12"].value == "Pass_A"
+    # 下载用例：实际输出 / 判定结论 / 备注 / 测试人员 / 测试日期（O~S 列）留空
+    for row in range(12, 16):
+        for column in range(15, 20):
+            assert case_sheet.cell(row, column).value is None
     assert workbook["Outline"]["I10"].value == "M01_demo.cpp"
-    assert workbook["覆盖率结果统计Coverage Statistics"]["B3"].value == "demo.cpp"
+    # 下载用例：覆盖率统计只填序号与文件名称，覆盖率列留空
+    coverage = workbook["覆盖率结果统计Coverage Statistics"]
+    assert coverage["A3"].value == 1
+    assert coverage["B3"].value == "demo.cpp"
+    for column in range(3, 9):
+        assert coverage.cell(3, column).value is None
     # 修改控制表第一行同样填写
     control = workbook["文件修改控制Document Change Control"]
     assert control["B4"].value == "V0.1"

@@ -7,6 +7,15 @@
 
 ---
 
+## [未发布] — 2026-12-30 — 仅「下载用例」留空实测列，完整测试报告保持填写
+
+### 修复 — 实际输出 / 判定结论 / 备注 / 测试人员 / 测试日期与覆盖率列只在下载用例时留空
+
+- **`backend/app/api/unit_report_routes.py`** — `_fill_module_sheet()` / `_fill_coverage_sheet()` 新增 `cases_only` 参数：只有「下载用例」模式跳过 O~S 列（实际输出 / 判定结论 / 备注 / 测试人员 / 测试日期）并只填覆盖率统计的序号与文件名称；完整测试报告（导出 Excel / 产物压缩包中的测试报告）仍填写全部字段与覆盖率 / 命中数
+- **`backend/tests/test_unit_test_report.py`** — 区分完整报告与 `cases_only` 断言：完整报告保留 P/R/S 列、备注与覆盖率数值，`cases_only` 模式 O~S 列与覆盖率列留空
+
+---
+
 ## [未发布] — 2026-12-30 — 产物压缩包附带 gtest / lcov 工具链，解压即可运行
 
 ### 变更 — `04_测试代码/tools/` 内置 gtest 与 lcov
